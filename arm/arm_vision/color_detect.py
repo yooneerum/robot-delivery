@@ -9,9 +9,11 @@
 #   python color_detect.py 사진1.jpg 사진2.jpg   ← 사진 파일로 시험
 #   python color_detect.py --camera              ← 설정 파일의 카메라 주소로 시험 (Ctrl+C로 종료)
 #   python color_detect.py --camera 0            ← 카메라 번호를 직접 정해서 시험
+#   python color_detect.py --camera --save       ← 카메라 사진도 한 장 저장 (~/arm_snapshots/)
 
 import os
 import sys
+import time
 
 import cv2           # OpenCV: 사진·카메라를 다루는 라이브러리
 import numpy as np   # 숫자 배열 계산용
@@ -89,14 +91,35 @@ def open_camera(source=None):
     return cv2.VideoCapture(source, backend)
 
 
+def save_snapshot(frame, tag):
+    """사진을 ~/arm_snapshots/<tag>_<날짜시간>.jpg 로 저장하고 저장한 경로를 돌려준다."""
+    folder = os.path.expanduser(cfg.SNAPSHOT_DIR)        # ~ 를 실제 홈 폴더 경로로 바꿈
+    os.makedirs(folder, exist_ok=True)                   # 폴더가 없으면 만듦
+    path = os.path.join(folder, f"{tag}_{time.strftime('%Y%m%d_%H%M%S')}.jpg")
+    cv2.imwrite(path, frame)
+    print(f"사진 저장: {path}")
+    return path
+
+
+def draw_roi(frame):
+    """사진 위에 색을 보는 영역(ROI)을 노란 네모로 그린 복사본을 돌려준다."""
+    out = frame.copy()                                   # 원본은 건드리지 않음
+    h, w = out.shape[:2]
+    left, top, right, bottom = cfg.ROI
+    cv2.rectangle(out, (int(left * w), int(top * h)),
+                  (int(right * w) - 1, int(bottom * h) - 1), (0, 255, 255), 2)
+    return out
+
+
 def skip_warmup(cap):
     """카메라가 켜진 직후 밝기·색을 맞추는 동안의 사진은 버린다."""
     for _ in range(cfg.WARMUP_FRAMES):
         cap.read()                               # 읽기만 하고 판단에는 안 씀
 
 
-def run_on_camera(source=None):
-    """카메라로 VOTE_FRAMES장을 보고 최종 색을 정한다. Ctrl+C로 안전하게 끝난다."""
+def run_on_camera(source=None, save=False):
+    """카메라로 VOTE_FRAMES장을 보고 최종 색을 정한다. Ctrl+C로 안전하게 끝난다.
+    save=True면 첫 장을 사진으로 저장한다 (노란 네모 = 색을 보는 영역)."""
     cap = open_camera(source)
     if not cap.isOpened():
         print("카메라를 열 수 없음")
@@ -108,6 +131,8 @@ def run_on_camera(source=None):
             ok, frame = cap.read()
             if not ok:
                 continue                         # 한 장 못 읽으면 다음 장
+            if save and not results:             # 첫 장만 저장
+                save_snapshot(draw_roi(frame), "color")
             color, r, b = detect_color(frame)
             results.append(color)
             print(f"{len(results):2d}장: {color}  (빨강 {r:.1%}, 파랑 {b:.1%})")
@@ -120,10 +145,12 @@ def run_on_camera(source=None):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    save = "--save" in args                      # --save가 있으면 사진 저장
+    args = [a for a in args if a != "--save"]
     if args and args[0] == "--camera":
         # "--camera"만 쓰면 설정 파일의 주소, "--camera 0"처럼 쓰면 그 번호
-        run_on_camera(int(args[1]) if len(args) > 1 else None)
+        run_on_camera(int(args[1]) if len(args) > 1 else None, save)
     elif args:
         run_on_images(args)
     else:
-        print("사용법: python color_detect.py 사진.jpg ...  또는  python color_detect.py --camera [번호]")
+        print("사용법: python color_detect.py 사진.jpg ...  또는  python color_detect.py --camera [번호] [--save]")

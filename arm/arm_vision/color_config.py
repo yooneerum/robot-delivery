@@ -32,6 +32,10 @@ CAMERA_DEVICE   = "/dev/v4l/by-id/usb-icSpring_icspring_camera-video-index0"
 CAMERA_FALLBACK = 0     # 위 주소가 없을 때(다른 PC 등) 대신 쓸 카메라 번호
 WARMUP_FRAMES   = 10    # 카메라를 켠 직후 밝기·색을 맞추는 동안의 장수. 이만큼은 버리고 판단한다  # TODO: 실기 확인 필요
 
+# ===== 카메라 사진 저장 (--save) =====
+# 저장소(robot-delivery) 밖에 저장해서, 사진이 실수로 GitHub에 올라가지 않게 한다.
+SNAPSHOT_DIR = "~/arm_snapshots"   # ~ 는 홈 폴더 (Pi에서는 /home/intel/arm_snapshots)
+
 # ===== 여러 장을 보고 최종 결정 (오인식 -20 방지) =====
 VOTE_FRAMES   = 15      # 몇 장을 볼지
 VOTE_REQUIRED = 12      # 그중 같은 색이 몇 장 이상이어야 확정할지

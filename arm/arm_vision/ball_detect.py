@@ -7,13 +7,15 @@
 #   python ball_detect.py 사진.jpg        ← 사진 파일로 시험
 #   python ball_detect.py --camera        ← 설정 파일의 카메라 주소로 시험 (Ctrl+C로 종료)
 #   python ball_detect.py --camera 0      ← 카메라 번호를 직접 정해서 시험
+#   python ball_detect.py --camera --save ← 찾은 공을 표시한 사진도 한 장 저장 (~/arm_snapshots/)
 
 import sys
 
 import cv2
 
 import color_config as cfg
-from color_detect import BLUE, RED, color_mask, open_camera, skip_warmup  # 색 인식 쪽 함수를 같이 쓴다
+from color_detect import (BLUE, RED, color_mask, open_camera,  # 색 인식 쪽 함수를 같이 쓴다
+                          save_snapshot, skip_warmup)
 
 
 def find_ball(hsv, ranges):
@@ -53,6 +55,23 @@ def detect_balls(frame):
     return result
 
 
+def draw_balls(frame, result):
+    """찾은 공에 동그라미와 이름을 그리고, 공을 찾는 영역(BALL_ROI)을 노란 네모로 그린 복사본."""
+    out = frame.copy()                                       # 원본은 건드리지 않음
+    h, w = out.shape[:2]
+    left, top, right, bottom = cfg.BALL_ROI
+    cv2.rectangle(out, (int(left * w), int(top * h)),
+                  (int(right * w) - 1, int(bottom * h) - 1), (0, 255, 255), 2)
+    for color, ball in result.items():
+        if ball is None:
+            continue                                         # 못 찾은 공은 안 그림
+        x, y, r = ball
+        cv2.circle(out, (x, y), r, (0, 255, 0), 2)           # 초록 동그라미
+        cv2.putText(out, color, (x - r, y - r - 5),          # 공 위에 RED / BLUE 글자
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+    return out
+
+
 def run_on_images(paths):
     """사진 파일들로 시험한다."""
     for path in paths:
@@ -63,8 +82,9 @@ def run_on_images(paths):
         print(f"{path}: {detect_balls(frame)}")
 
 
-def run_on_camera(source=None):
-    """카메라로 계속 공 위치를 출력한다. Ctrl+C로 안전하게 끝난다."""
+def run_on_camera(source=None, save=False):
+    """카메라로 계속 공 위치를 출력한다. Ctrl+C로 안전하게 끝난다.
+    save=True면 첫 장을 찾은 공 표시와 함께 사진으로 저장한다."""
     cap = open_camera(source)                                # 이름 주소 → 없으면 번호로 연다
     if not cap.isOpened():
         print("카메라를 열 수 없음")
@@ -74,7 +94,11 @@ def run_on_camera(source=None):
         while True:
             ok, frame = cap.read()
             if ok:
-                print(detect_balls(frame))
+                result = detect_balls(frame)
+                if save:                                     # 첫 장만 저장
+                    save_snapshot(draw_balls(frame, result), "ball")
+                    save = False
+                print(result)
     except KeyboardInterrupt:
         print("\nCtrl+C: 종료합니다")
     finally:
@@ -83,10 +107,12 @@ def run_on_camera(source=None):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    save = "--save" in args                                  # --save가 있으면 사진 저장
+    args = [a for a in args if a != "--save"]
     if args and args[0] == "--camera":
         # "--camera"만 쓰면 설정 파일의 주소, "--camera 0"처럼 쓰면 그 번호
-        run_on_camera(int(args[1]) if len(args) > 1 else None)
+        run_on_camera(int(args[1]) if len(args) > 1 else None, save)
     elif args:
         run_on_images(args)
     else:
-        print("사용법: python ball_detect.py 사진.jpg ...  또는  python ball_detect.py --camera [번호]")
+        print("사용법: python ball_detect.py 사진.jpg ...  또는  python ball_detect.py --camera [번호] [--save]")
