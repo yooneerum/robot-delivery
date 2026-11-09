@@ -289,7 +289,7 @@ class Arm:
         return True, basket_shift
 
     # ── 1.5 재시도 ───────────────────────────────────────────────────
-    def load_with_retry(self, color, is_loaded):
+    def load_with_retry(self, color, is_loaded, basket_shift=None):
         """1.5 최대 MAX_TRIES 번까지 공 싣기를 시도한다.
 
         is_loaded: 바구니에 공이 들어갔으면 True 를 돌려주는 함수.
@@ -297,7 +297,7 @@ class Arm:
         돌려주는 값: (성공했는지, 몇 번 시도했는지)
             → 자동차에 보낼 결과: 성공이면 "success", 3번 모두 실패면 "fail"
         """
-        basket_shift = None      # 한 번 찾은 바구니 위치는 다음 시도에도 쓴다 (자동차는 멈춰 있음)
+        # 한 번 찾은 바구니 위치는 다음 시도에도 쓴다 (자동차는 멈춰 있음). 미리 찾아 뒀으면 그것을 쓴다
         for attempt in range(1, cfg.MAX_TRIES + 1):
             print(f"[arm] {color} 공 싣기 {attempt}차 시도")
             done, basket_shift = self.load_ball(color, basket_shift)

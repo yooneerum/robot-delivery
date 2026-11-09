@@ -29,8 +29,12 @@ import arm_config as cfg
 VISION_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "arm_vision")
 sys.path.insert(0, os.path.abspath(VISION_DIR))
 
+import color_config as vision_cfg  # noqa: E402  (B 설정: 투표 장수 등)
 from ball_detect import detect_balls  # noqa: E402  (B 코드)
-from color_detect import open_camera, skip_warmup  # noqa: E402  (B 코드)
+from color_detect import decide_color, detect_color, open_camera, skip_warmup  # noqa: E402  (B 코드)
+
+# B 코드의 색 이름 → A 코드의 공 이름
+COLOR_NAME = {"RED": "red", "BLUE": "blue"}
 
 
 def find_basket_in(frame):
@@ -86,6 +90,19 @@ def find_basket(frame):
     return x1, y1, x2, y2
 
 
+def basket_color_in(frame):
+    """사진 한 장에서 바구니 안 반쪽 공의 색: "RED" / "BLUE" / None.
+    바구니 네모(find_basket) 안만 잘라서 B의 detect_color 에 넘긴다 (바구니 밖 물건이 섞이지 않게).
+    TODO: B가 #18 대로 color_detect 에 네모를 받는 기능을 만들면 그것으로 바꾼다
+    """
+    box = find_basket(frame)
+    if box is None:
+        return None
+    x1, y1, x2, y2 = box
+    color, _red, _blue = detect_color(frame[y1:y2, x1:x2])
+    return color
+
+
 def draw_basket(frame, found):
     """찾은 바구니를 초록 네모로, 집게 때문에 뺀 곳을 노란 네모로 그린 복사본"""
     out = frame.copy()
@@ -138,6 +155,23 @@ class BallEye:
         if len(xs) <= cfg.CAMERA_FRAMES // 2:
             return None
         return statistics.median(xs), statistics.median(ys)
+
+    def read_basket_color(self):
+        """바구니 안 반쪽 공의 색을 여러 장 보고 정한다: "red" / "blue" / None(확실하지 않음).
+        B의 투표 규칙을 그대로 쓴다: VOTE_FRAMES 장 중 VOTE_REQUIRED 장 이상 같은 색이어야 확정.
+        None 이면 공을 집지 않는다 (틀린 공을 넣으면 -20).
+        """
+        time.sleep(cfg.CAMERA_SETTLE_SEC)
+        results = []
+        while len(results) < vision_cfg.VOTE_FRAMES:
+            ok, frame = self.cap.read()
+            if not ok:
+                continue
+            results.append(basket_color_in(frame))
+        final = decide_color(results)
+        print(f"[eye] 바구니 공 색 투표: 빨강 {results.count('RED')}, 파랑 {results.count('BLUE')}, "
+              f"모름 {results.count(None)} → {final}")
+        return COLOR_NAME.get(final)
 
     def close(self):
         self.cap.release()
