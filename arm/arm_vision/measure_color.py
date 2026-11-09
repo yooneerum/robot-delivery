@@ -97,7 +97,7 @@ def print_result(result):
 
 
 def append_log(label, result):
-    """측정 결과를 ~/arm_snapshots/measure_log.csv 에 한 줄씩 쌓는다."""
+    """측정 결과를 snapshots/measure_log.csv 에 한 줄씩 쌓는다."""
     os.makedirs(os.path.dirname(LOG_FILE), exist_ok=True)
     new = not os.path.exists(LOG_FILE)
     with open(LOG_FILE, "a", newline="", encoding="utf-8") as f:
