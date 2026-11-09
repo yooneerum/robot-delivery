@@ -17,11 +17,11 @@ import cv2
 
 import arm_config as cfg
 
-PAGE = b"""<!doctype html><html><head><meta charset="utf-8"><title>arm camera</title>
+PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>arm camera</title>
 <style>body{margin:0;background:#111;color:#eee;font-family:sans-serif;text-align:center}
 img{max-width:100%;height:auto;margin-top:8px}</style></head>
 <body><div>로봇팔 그리퍼 카메라 (초록 네모 = 찾은 바구니, 노란 네모 = 집게 때문에 안 보는 곳)</div>
-<img src="/stream"></body></html>"""
+<img src="/stream"></body></html>""".encode("utf-8")   # 한글이 있어서 글자로 쓰고 바이트로 바꾼다
 
 
 class LiveView:
