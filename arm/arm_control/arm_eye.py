@@ -43,50 +43,49 @@ def blur_color(frame):
 
 
 def find_basket_in(frame):
-    """사진 한 장에서 바구니를 찾는다. 돌려주는 값: (가운데 x, 가운데 y, 바구니 네 꼭짓점) 또는 None"""
+    """사진 한 장에서 바구니를 찾는다. 돌려주는 값: (가운데 x, 가운데 y, 네 꼭짓점) 또는 None
+
+    생각: 바구니는 '밝은 회색 + 매끈한' 플라스틱이다.
+          테이블도 회색이지만 결(무늬)이 거칠고, 자동차는 어둡다.
+          그리고 바구니 안에는 항상 빨강/파랑 반쪽 공이 있다.
+      1) 반쪽 공(빨강/파랑 덩어리)을 찾는다 → 없으면 바구니도 없다
+      2) '밝은 회색이면서 매끈한' 점들을 고른다 (주변 9x9 밝기 표준편차가 작으면 매끈함)
+      3) 공과 이어진 매끈한 덩어리 = 바구니 안쪽. 그 덩어리를 감싸는 네모를 돌려준다
+    (경계선으로 네모를 찾던 방식은 자동차·전선이 섞이면 엉뚱한 네모를 잡아서 바꿨다, 2026-11-09 실기)
+    """
     h, w = frame.shape[:2]
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    blur = cv2.GaussianBlur(gray, (7, 7), 0)                 # 테이블 무늬 같은 잔잔한 결을 흐리게
-    low, high = cfg.BASKET_CANNY
-    edges = cv2.Canny(blur, low, high)                       # 밝기가 갑자기 바뀌는 곳 = 경계선
-    edges = cv2.dilate(edges, np.ones((3, 3), np.uint8))     # 끊긴 선을 조금 이어 준다
-
-    # 집게 날이 보이는 곳의 경계선은 지운다 (바구니와 붙어서 모양이 망가지지 않게)
-    left, top, right, bottom = cfg.BASKET_IGNORE_BOX
-    edges[int(top * h):int(bottom * h), int(left * w):int(right * w)] = 0
-
-    # 바깥 윤곽만 보면 자동차 몸체 경계선과 바구니가 한 덩어리로 붙어 '너무 큼'으로 걸러진다
-    # (2026-11-09 실기) → 안쪽 윤곽까지 모두 후보로 본다
-    contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-
-    # 빨강 또는 파랑인 점 (B의 색 범위) — 바구니 안 반쪽 공을 확인하는 데 쓴다
     hsv = cv2.cvtColor(blur_color(frame), cv2.COLOR_BGR2HSV)
-    colored = color_mask(hsv, vision_cfg.RED_RANGES) | color_mask(hsv, vision_cfg.BLUE_RANGES)
 
-    best = None
-    for c in contours:
-        # 선이 조금 끊겨 있어도 되도록, 덩어리를 감싸는 볼록한 테두리(hull)로 본다
-        hull = cv2.convexHull(c)
-        area = cv2.contourArea(hull)
-        if not (cfg.BASKET_MIN_AREA_PX <= area <= cfg.BASKET_MAX_AREA_PX):
-            continue
-        (cx, cy), (bw, bh), _angle = cv2.minAreaRect(hull)   # 감싸는 가장 작은 (기울어진) 네모
-        if min(bw, bh) == 0 or max(bw, bh) / min(bw, bh) > cfg.BASKET_MAX_ASPECT:
-            continue                                         # 너무 길쭉하면 바구니가 아님
-        if area / (bw * bh) < 0.7:
-            continue                                         # 네모를 잘 채우지 못하면 (삼각형 등) 아님
-        # 네모 안에 빨강/파랑(반쪽 공)이 충분히 있어야 바구니
-        inside = np.zeros(edges.shape, np.uint8)
-        cv2.drawContours(inside, [hull], -1, 255, -1)
-        color_ratio = cv2.countNonZero(colored & inside) / max(1.0, area)
-        if color_ratio < cfg.BASKET_MIN_COLOR_RATIO:
-            continue
-        if best is None or area > best[0]:
-            corners = cv2.boxPoints(((cx, cy), (bw, bh), _angle)).astype(int)
-            best = (area, cx, cy, corners)
-    if best is None:
+    # 1) 반쪽 공 (B의 색 범위)
+    ball = color_mask(hsv, vision_cfg.RED_RANGES) | color_mask(hsv, vision_cfg.BLUE_RANGES)
+    if cv2.countNonZero(ball) < cfg.BASKET_MIN_BALL_AREA_PX:
         return None
-    return best[1], best[2], best[3]
+
+    # 2) 밝은 회색 + 매끈한 점
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    mean = cv2.blur(gray, (9, 9))
+    std = np.sqrt(np.maximum(cv2.blur(gray * gray, (9, 9)) - mean * mean, 0))   # 주변 밝기가 얼마나 들쭉날쭉한지
+    smooth = ((hsv[:, :, 1] < cfg.BASKET_MAX_SAT) & (hsv[:, :, 2] > cfg.BASKET_MIN_VAL)
+              & (std < cfg.BASKET_MAX_STD)).astype(np.uint8) * 255
+    left, top, right, bottom = cfg.BASKET_IGNORE_BOX                    # 집게 날(역시 매끈한 회색)은 뺀다
+    smooth[int(top * h):int(bottom * h), int(left * w):int(right * w)] = 0
+    smooth = cv2.morphologyEx(smooth, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))     # 자잘한 점 지우기
+
+    # 3) 공과 이어진 덩어리
+    combo = cv2.morphologyEx(smooth | ball, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))  # 작은 틈 메우기
+    count, labels, stats, _centers = cv2.connectedComponentsWithStats(combo)
+    ys, xs = np.nonzero(ball)
+    overlap = np.bincount(labels[ys, xs], minlength=count)
+    overlap[0] = 0                                                     # 0 = 배경
+    k = int(overlap.argmax())
+    if overlap[k] == 0:
+        return None
+    x, y, bw, bh, area = stats[k]
+    # 테이블과 이어져 너무 커지거나, 공 테두리뿐이면 바구니가 아님
+    if not (cfg.BASKET_MIN_AREA_PX <= area <= cfg.BASKET_MAX_AREA_PX):
+        return None
+    corners = np.array([[x, y], [x + bw, y], [x + bw, y + bh], [x, y + bh]], dtype=int)
+    return x + bw / 2.0, y + bh / 2.0, corners
 
 
 def find_basket(frame):

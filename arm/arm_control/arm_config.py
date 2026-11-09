@@ -101,16 +101,15 @@ BASKET_FALLBACK_TAUGHT = True        # False 면 못 찾았을 때 공을 싣지
 # 틀린 색이면 -20 이므로, 화면에 다른 빨강·파랑 물건이 보이는 자세라면 False 로 바꾼다
 COLOR_FALLBACK_FULL_FRAME = True
 
-# 바구니 찾기 (arm_eye.find_basket): 사진의 경계선 중 바구니 크기·모양인 네모를 고른다
-# 화면 크기 640x480 기준. TODO: 실기 확인 필요 (above_basket 을 다시 티칭한 뒤 사진으로 맞춘다)
-BASKET_CANNY = (30, 90)              # 경계선 찾기 기준 (낮음, 높음)
-BASKET_MIN_AREA_PX = 8000            # 바구니로 볼 최소 넓이 (픽셀²)
-BASKET_MAX_AREA_PX = 200000          # 최대 넓이 (화면 전체 307200)
-BASKET_MAX_ASPECT = 2.0              # 가로:세로 비율이 이보다 길쭉하면 바구니가 아님
-BASKET_IGNORE_BOX = (0.15, 0.75, 0.50, 1.0)   # 집게 날이 보이는 곳 (왼, 위, 오른, 아래 비율) — 경계선에서 뺀다
-# 바구니 안에는 항상 빨강/파랑 반쪽 공이 있다 → 네모 안에 그 색이 이 비율 이상 있어야 바구니로 본다
-# (자동차 몸체 같은 다른 네모를 바구니로 잘못 잡지 않게, 2026-11-09 실기)  # TODO: 실기 확인 필요
-BASKET_MIN_COLOR_RATIO = 0.02
+# 바구니 찾기 (arm_eye.find_basket_in): 반쪽 공과 이어진 '밝은 회색 + 매끈한' 덩어리 = 바구니 안쪽
+# 화면 크기 640x480 기준. TODO: 실기 확인 필요 (scripts/live_basket.py 화면을 보며 맞춘다)
+BASKET_MIN_BALL_AREA_PX = 800        # 반쪽 공(빨강/파랑)으로 볼 최소 넓이 (픽셀²)
+BASKET_MAX_SAT = 60                  # 회색으로 볼 최대 채도 (0~255, 작을수록 무채색)
+BASKET_MIN_VAL = 80                  # 너무 어두운 곳(자동차·그림자)은 뺀다 (밝기 0~255)
+BASKET_MAX_STD = 6                   # 매끈함 기준: 주변 9x9 밝기 표준편차가 이보다 작으면 매끈 (테이블 결은 더 큼)
+BASKET_MIN_AREA_PX = 8000            # 바구니로 볼 최소 넓이 (픽셀²) — 공 테두리뿐인 덩어리 제외
+BASKET_MAX_AREA_PX = 120000          # 최대 넓이 — 이보다 크면 테이블과 이어진 것 (화면 전체 307200)
+BASKET_IGNORE_BOX = (0.15, 0.75, 0.50, 1.0)   # 집게 날이 보이는 곳 (왼, 위, 오른, 아래 비율) — 매끈한 회색이라 뺀다
 
 # 실시간 화면 (live_view.py): PC 브라우저에서 http://<로봇팔 Pi IP>:<포트> 로 본다
 LIVE_VIEW_PORT = 8080
