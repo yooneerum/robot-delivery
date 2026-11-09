@@ -87,7 +87,10 @@ CAMERA_TARGETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "
 # 시간 줄이기 (2026-11-09): 카메라가 뒤에서 계속 새 화면을 읽으므로 오래 기다릴 필요가 없다
 CAMERA_SETTLE_SEC = 0.25       # 팔이 멈춘 뒤 화면이 흔들리지 않을 때까지 기다림 (0.5 → 0.25)
 CAMERA_FRAMES = 3              # 위치를 이만큼 찍어서 가운데값을 쓴다 (5 → 3, 초당 약 15장)
-CENTER_TOLERANCE_PX = 12       # 목표 위치와 이만큼(픽셀) 안이면 '맞음'  # TODO: 실기 확인 필요
+# 목표 위치와 이만큼(픽셀) 안이면 '맞음'. 30px ≈ 바구니 위치로 약 1cm (뻗기 1cm ≈ 29px, 몸통 1칸 ≈ 1.4px)
+# 12px 은 모터가 멈추는 정확도(약 1°)보다 작아서, 맞추기가 ±25px 에서 끝없이 왔다 갔다 했다 — 2026-11-09
+CENTER_TOLERANCE_PX = 25
+CENTER_ACCEPT_PX = 45          # 정해진 횟수 안에 못 들어와도, 가장 가까웠던 자리가 이 안이면 그 자리를 쓴다
 CENTER_MAX_STEPS = 6           # 맞추기를 최대 몇 번 반복할지
 CENTER_GAIN = 0.8              # 처음에는 계산한 이동량의 이 비율만큼 (오차가 잘 안 줄면 스스로 절반씩 줄인다)
 CENTER_SPEED = 350             # 맞추기할 때 팔 속도 (80 → 200 → 350)

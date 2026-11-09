@@ -207,6 +207,7 @@ class Arm:
         prev_seen = prev_err = None
         prev_move = None
         stuck = 0                                   # 한계에 걸린 채 오차가 줄지 않은 횟수
+        best = None                                 # 가장 가까웠던 (오차 크기, 옮김)
         for step in range(1, cfg.CENTER_MAX_STEPS + 1):
             seen = self.eye.find(target)
             if seen is None:
@@ -214,6 +215,8 @@ class Arm:
                 return None
             seen = np.array(seen, dtype=float)
             err = seen - np.array([tx, ty])            # 목표에서 벗어난 픽셀
+            if best is None or np.abs(err).max() < best[0]:
+                best = (float(np.abs(err).max()), shift.copy())
             print(f"[arm] 맞추기 {step}: {target} 화면 위치 ({seen[0]:.0f}, {seen[1]:.0f}), 벗어남 ({err[0]:+.0f}, {err[1]:+.0f})")
 
             # 방금 옮긴 만큼 화면이 실제로 얼마나 움직였는지 보고 비율(J)을 고친다 (Broyden 방법)
@@ -258,10 +261,17 @@ class Arm:
                 stuck = 0
             prev_move, prev_seen, prev_err = new_shift - shift, seen, err
             shift = new_shift
-            # 카메라로 볼 자리라 1° 안까지는 기다리지만, 처짐 보정은 하지 않는다 (카메라가 직접 맞추므로)
+            # 카메라로 볼 자리라 0.5° 안까지 기다린다 (처짐 보정은 하지 않음 — 카메라가 직접 맞추므로)
             self.go_shifted(f"above_{target}", (shift[0], shift[1]), target, cfg.CENTER_SPEED,
-                            precise=False, tolerance=cfg.LOOK_TOLERANCE_DEG)
+                            precise=False, tolerance=cfg.PRECISE_TOLERANCE_DEG)
 
+        # 정해진 횟수 안에 못 들어왔어도, 가장 가까웠던 자리가 충분히 가까우면 그 자리를 쓴다
+        # (예전에는 ±25px 에서 버렸다가 처음부터 다시 둘러봐서 1분 넘게 걸렸다 — 2026-11-09)
+        if best is not None and best[0] <= cfg.CENTER_ACCEPT_PX:
+            print(f"[arm] 가장 가까웠던 자리(오차 {best[0]:.0f}px)를 씁니다")
+            self.go_shifted(f"above_{target}", (best[1][0], best[1][1]), target, cfg.CENTER_SPEED,
+                            precise=False, tolerance=cfg.PRECISE_TOLERANCE_DEG)
+            return float(best[1][0]), float(best[1][1])
         print(f"[arm] {cfg.CENTER_MAX_STEPS}번 맞춰도 목표에 못 들어왔습니다")
         return None
 
