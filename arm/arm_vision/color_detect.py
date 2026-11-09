@@ -1,6 +1,7 @@
 # arm/arm_vision/color_detect.py  ← B 담당
-# [작업 1.7] 자동차 바구니에 붙은 포스트잇 색(빨강/파랑)을 알아내는 코드.
-# 관련 감점: 포스트잇 색 오인식 -20
+# [작업 1.7] 자동차의 회색 바구니 안에 넣어 둔 "반쪽 공"의 색(빨강/파랑)을 알아내는 코드.
+#   (2026-11-09 결정: 원래 포스트잇이었으나 빛 반사 때문에 반으로 자른 공으로 바뀜)
+# 관련 감점: 색 오인식 -20 (규정 문서에는 "포스트잇 색 오인식"으로 적혀 있음)
 #   → 애매하면 "모름(None)"을 돌려주고, 여러 장을 보고 확실할 때만 색을 확정한다.
 #
 # 아직 ROS는 쓰지 않는다. 나중에 ROS 노드에서 이 함수들을 가져다 쓴다.
@@ -9,7 +10,7 @@
 #   python color_detect.py 사진1.jpg 사진2.jpg   ← 사진 파일로 시험
 #   python color_detect.py --camera              ← 설정 파일의 카메라 주소로 시험 (Ctrl+C로 종료)
 #   python color_detect.py --camera 0            ← 카메라 번호를 직접 정해서 시험
-#   python color_detect.py --camera --save       ← 카메라 사진도 한 장 저장 (~/arm_snapshots/)
+#   python color_detect.py --camera --save       ← 카메라 사진도 한 장 저장 (arm/arm_vision/snapshots/)
 
 import os
 import sys
@@ -67,7 +68,7 @@ def decide_color(results):
 
 
 def color_to_side(color):
-    """포스트잇 색을 집을 공 위치로 바꾼다. "RED" → "LEFT", "BLUE" → "RIGHT", 모름 → None.
+    """바구니 안 반쪽 공의 색을 집을 공 위치로 바꾼다. "RED" → "LEFT", "BLUE" → "RIGHT", 모름 → None.
     None이면 아무 공도 집지 않는다 (틀린 공을 넣으면 -20이므로)."""
     return cfg.COLOR_TO_SIDE.get(color)
 
@@ -98,8 +99,8 @@ def open_camera(source=None):
 
 
 def save_snapshot(frame, tag):
-    """사진을 ~/arm_snapshots/<tag>_<날짜시간>.jpg 로 저장하고 저장한 경로를 돌려준다."""
-    folder = os.path.expanduser(cfg.SNAPSHOT_DIR)        # ~ 를 실제 홈 폴더 경로로 바꿈
+    """사진을 snapshots/<tag>_<날짜시간>.jpg 로 저장하고 저장한 경로를 돌려준다."""
+    folder = os.path.expanduser(cfg.SNAPSHOT_DIR)        # 혹시 ~ 가 들어 있으면 실제 경로로 바꿈
     os.makedirs(folder, exist_ok=True)                   # 폴더가 없으면 만듦
     path = os.path.join(folder, f"{tag}_{time.strftime('%Y%m%d_%H%M%S')}.jpg")
     cv2.imwrite(path, frame)

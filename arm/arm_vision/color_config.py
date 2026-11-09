@@ -1,5 +1,5 @@
 # arm/arm_vision/color_config.py  ← B 담당
-# [작업 1.7] 포스트잇 색 인식에 쓰는 숫자들을 한곳에 모은 설정 파일.
+# [작업 1.7] 바구니 안 반쪽 공의 색 인식에 쓰는 숫자들을 한곳에 모은 설정 파일.
 # 여기 숫자는 모두 "임시값"이다. 실제 카메라·조명에서 찍은 사진을 보고 바꿔야 한다.
 #
 # 색 표현 방식: HSV
@@ -22,7 +22,7 @@ BLUE_RANGES = [
 ]
 
 # ===== 한 장(프레임)에서 판단하는 기준 =====
-MIN_AREA_RATIO = 0.02   # 화면에서 이 비율(2%) 이상 색이 보여야 "포스트잇이 있다"고 본다  # TODO: 실기 확인 필요
+MIN_AREA_RATIO = 0.02   # 화면에서 이 비율(2%) 이상 색이 보여야 "반쪽 공이 있다"고 본다  # TODO: 실기 확인 필요
 WIN_RATIO      = 3.0    # 한 색이 다른 색보다 3배 이상 많아야 그 색으로 판단 (애매하면 판단 안 함)
 
 # ===== 관심 영역(ROI): 바구니가 보이는 부분만 잘라서 본다 =====
@@ -36,16 +36,20 @@ CAMERA_DEVICE   = "/dev/v4l/by-id/usb-icSpring_icspring_camera-video-index0"
 CAMERA_FALLBACK = 0     # 위 주소가 없을 때(다른 PC 등) 대신 쓸 카메라 번호
 WARMUP_FRAMES   = 10    # 카메라를 켠 직후 밝기·색을 맞추는 동안의 장수. 이만큼은 버리고 판단한다  # TODO: 실기 확인 필요
 
-# ===== 카메라 사진 저장 (--save) =====
-# 저장소(robot-delivery) 밖에 저장해서, 사진이 실수로 GitHub에 올라가지 않게 한다.
-SNAPSHOT_DIR = "~/arm_snapshots"   # ~ 는 홈 폴더 (Pi에서는 /home/intel/arm_snapshots)
+# ===== 카메라 사진·측정 기록 저장 위치 (--save, measure_color.py) =====
+# 이 파일과 같은 폴더의 snapshots/ (= arm/arm_vision/snapshots/)
+# - Docker 컨테이너는 저장소 폴더를 Pi와 함께 쓰므로, 컨테이너가 끝나도 사진이 Pi에 남는다
+#   (~/ 에 저장하면 컨테이너 안의 홈 폴더라서 --rm 으로 끝날 때 같이 지워졌다)
+# - snapshots/ 는 같은 폴더의 .gitignore 에 적어서 GitHub에 올라가지 않는다
+import os as _os
+SNAPSHOT_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "snapshots")
 
 # ===== 여러 장을 보고 최종 결정 (오인식 -20 방지) =====
 VOTE_FRAMES   = 15      # 몇 장을 볼지
 VOTE_REQUIRED = 12      # 그중 같은 색이 몇 장 이상이어야 확정할지
 UNSURE_EXTRA_SEC = 1.0  # [B+5] 애매하면 바로 포기하지 않고 이만큼(초) 더 보면서 다시 판단
 
-# ===== 포스트잇 색 → 집을 공 위치 =====
+# ===== 바구니 안 반쪽 공 색 → 받침대에서 집을 공 위치 =====
 # 대회 때는 카메라에 공이 보이지 않으므로, 공 위치는 규칙대로 고정한다.
 # (상차 구역 규정: 빨간 공은 받침대 왼쪽, 파란 공은 오른쪽, 위치 유지)
 # 왼쪽/오른쪽은 "로봇팔 기준" (2026-11-09 확정):

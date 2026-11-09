@@ -1,0 +1,110 @@
+# 🚗 car_control (C · 윤이름) 진행 상황 — 2026-11-09 기준
+
+> 큰 변동이 생기거나 PR을 올릴 때마다 이 파일을 갱신한다. 맨 위 날짜와 "한 줄 요약"을 먼저 고친다.
+
+## 한 줄 요약
+자동차가 **KEY1 버튼으로 출발해 바깥 노란 선을 따라 트랙을 안정적으로 도는 것**까지 실기로 확인했다.
+표지판·상차·주차는 주행 쪽 틀만 있고, D의 인식 노드와 합친 뒤 시험해야 한다.
+PR [yooneerum/robot-delivery#17](https://github.com/yooneerum/robot-delivery/pull/17) (`feature/C-drive-node` → `dev`)이 D의 리뷰를 기다리는 중이다.
+
+---
+
+## 1. 환경
+| 항목 | 값 |
+|---|---|
+| 자동차 Pi | `ssh pi@192.168.0.137` (hostname `chocopi`, IP는 바뀔 수 있음) |
+| 저장소 위치 (Pi 본체) | `~/docker/shared/team_ws/src/robot-delivery` |
+| 저장소 위치 (컨테이너) | `/shared/team_ws/src/robot-delivery` |
+| 컨테이너 진입 | Pi 본체에서 `./exec_ros.sh` |
+| ROS_DOMAIN_ID | 4 (확인함) |
+| 카메라 | ascamera, 640x480 @ **15fps** |
+| 작업 브랜치 | `feature/C-drive-node` |
+
+## 2. 실행 방법
+```bash
+# 🍓 Pi 본체
+cd ~/docker/shared/team_ws/src/robot-delivery && git pull
+./exec_ros.sh
+# 🐳 컨테이너
+cd /shared/team_ws && colcon build --symlink-install --packages-select car_control
+source /shared/team_ws/install/setup.zsh
+~/.stop_ros.sh
+ros2 launch car_control car_control.launch.py video:=true
+```
+- 출발: KEY1 버튼 (또는 `ros2 topic pub --once /start_switch std_msgs/msg/Empty`)
+- 노트북으로 화면 보기: `http://192.168.0.137:8080/stream?topic=/car_drive/image_result`
+  (카메라 원본: `topic=/ascamera/camera_publisher/rgb0/image`)
+
+---
+
+## 3. 원본 자율주행 코드 분석 (`recovered/self_driving/`)
+Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
+
+| 문제 | 원인 | 관련 규정 |
+|---|---|---|
+| 교차로에서 초록 섬 위로 올라가 같은 자리를 맴돎 | 섬 테두리도 노란색, 가장 오른쪽 노란 덩어리를 차선으로 씀 | 주행 1 |
+| 우회전 표지판을 무시함 | `right`/`go`를 인식만 하고 쓰는 코드가 없음 | 주행 8 |
+| 엉뚱한 곳에서 주차 | 주차 표지판을 한 번 보면 잊지 않고, 처음 만난 가까운 횡단보도에서 주차 | 주행 10 |
+| 주차 후 다시 출발 | 초록 신호를 보면 정지 플래그가 풀림 | 주행 10·11 |
+| 횡단보도에서 안 멈춤 | 감속만 하고, 감속 속도도 보통 속도와 같음 | 주행 6 |
+| 실행하면 바로 출발 | 출발 스위치 기능 없음 | 주행 2·3 |
+| 바닥 화살표 | yolov5 모델에 화살표 클래스 자체가 없음 | 주행 7 |
+
+---
+
+## 4. 우리 코드 (`car/car_control/`)에서 한 것
+- **상태 관리**: 대기 → 출발 → 주행 / 상차 정지(`/car/stopped`, ACK, 90초 상한) / 횡단보도 정지 / 신호등 정지 / 표지판·화살표 회전 / 주차 후 계속 정지
+- **차선 추종**
+  - 따라가던 선을 추적함 (처음에는 가장 왼쪽 = 바깥 선). 80px 넘게 튄 덩어리는 다른 선으로 보고 무시
+  - 찾는 영역을 화면 전체 폭으로 넓힘 (원본은 왼쪽 절반)
+  - 강한 우회전(-0.35)은 연속 3프레임일 때만
+  - 우회전 중 선을 놓치면 1.5초 동안 천천히 계속 회전하고, 그래도 없으면 정지
+  - 조향 PID를 비례 동작으로 바꿈 (KP 0.006, KD 0.0005, ±0.3)
+- **안전**: 차선을 놓치면 정지, 카메라가 끊기면 정지, Ctrl+C 시 정지
+- **버튼**: KEY1 = `id 1, state 1` (실기 확인), 실행 후 2초 동안 버튼 메시지 무시
+- **LED**: 직접 켜지 않음. `/led_cmd`로만 요청 (`TURN LEFT/RIGHT`, `TURN OFF`, `PARKED`)
+- 실측이 필요한 숫자는 모두 `config.py`에 모음
+
+---
+
+## 5. 실기 시험 결과
+| 항목 | 결과 |
+|---|---|
+| KEY1 버튼 출발, 혼자 출발 안 함 | ✅ |
+| 바깥 선 따라 직선·횡단보도·코너 주행 | ✅ 섬으로 안 올라감, 우회전 중 안 멈춤 |
+| 카메라 원본 웹 스트림 | ✅ |
+| 결과 영상(선 추적 상자) 웹 스트림 | ⬜ 미확인 |
+| 표지판·화살표·횡단보도·신호등 반응 | ⬜ D 인식과 합친 뒤 |
+| 상차 정지·ACK | ⬜ 로봇팔과 통신 시험 때 |
+| 주차 | ⬜ |
+
+---
+
+## 6. 다음 할 일
+**C**
+- [ ] PR #17 리뷰 반영 → D가 승인·merge
+- [ ] 교차로 회전 동작 값 실측 (`TURN_SEC`, `TURN_ANGULAR`, `STRAIGHT_THROUGH_SEC`). 지금은 시간 기반 임시값
+- [ ] 표지판을 본 순간이 아니라 **교차로에 도착했을 때** 회전하도록 하기 (트랙 보고 결정)
+- [ ] 주차 동작 (`PARK_*`) 실측
+- [ ] 신호등 초록을 끝내 못 받을 때의 대책
+- [ ] 속도 올리기는 감점 0으로 완주한 뒤에
+
+**D에게 요청한 것**
+- [ ] `/car/sign`은 표지판이 **충분히 가까울 때만** 보내고, 지나간 표지판은 잊기
+- [ ] 바닥 화살표 인식 새로 만들기 (원본 모델에 없음)
+- [ ] 신호등 판단 조건 다시 보기 (원본은 빨간불 박스가 작을 때만 정지)
+
+**dev → main**
+- 표지판·상차·LED까지 합친 뒤 전체 트랙 주행이 확인되면 C가 반영
+
+---
+
+## 7. 커밋 기록 (`feature/C-drive-node`)
+| 커밋 | 내용 |
+|---|---|
+| `410ceb5` | car_control 주행 노드 뼈대 |
+| `5ec0f76` | 원본 self_driving 코드 복구 + CLAUDE.md 복구 기록 |
+| `40365cc` | 차선 추적 + 조향 값 조정 (섬 테두리 문제) |
+| `f8511ee` | 버튼 출발 값, 우회전 중 멈춤 수정, 카메라 웹 스트림 옵션 |
+| `87c33b0` | car_control 개인 작업 지침(CLAUDE.md) 추가 |
+| (이 파일 추가 커밋) | 진행 상황 문서(PROGRESS.md) + C 전용 갱신 규칙 |
