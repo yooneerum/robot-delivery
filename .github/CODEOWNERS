@@ -1,27 +1,29 @@
-# 폴더별 주인 (CLAUDE.md 2절, 7절)
-# 아래쪽 규칙이 위쪽보다 우선한다.
+# 리뷰어 지정 (CLAUDE.md 7절)
+# - 모든 PR의 리뷰어는 C(@yooneerum)
+# - C 자신의 PR은 D(@sungwan0520)가 승인 (자기 PR은 자기가 승인할 수 없음)
+# - 폴더 주인도 함께 적어 둔다. 아래쪽 규칙이 위쪽보다 우선한다.
 
-# 기본: Git 관리자 (C)
-*                    @yooneerum
+# 기본
+*                    @yooneerum @sungwan0520
 
 # 로봇팔
-/arm/arm_control/    @yeonju38
-/arm/arm_vision/     @mehama000-ooo
+/arm/arm_control/    @yooneerum @yeonju38
+/arm/arm_vision/     @yooneerum @mehama000-ooo
 
 # 통신 약속 (B)
-/interfaces/         @mehama000-ooo
+/interfaces/         @yooneerum @mehama000-ooo
 
 # 자동차
-/car/car_control/    @yooneerum
-/car/car_vision/     @sungwan0520
-/car/car_comm/       @sungwan0520
+/car/car_control/    @yooneerum @sungwan0520
+/car/car_vision/     @yooneerum @sungwan0520
+/car/car_comm/       @yooneerum @sungwan0520
 
 # Docker (A)
-/docker/             @yeonju38
+/docker/             @yooneerum @yeonju38
 
 # 기존 이미지 원본 코드 (C + D 복구 담당)
 /recovered/          @yooneerum @sungwan0520
 
 # 팀 공동 지침과 CODEOWNERS 자체
-/CLAUDE.md           @yooneerum
-/.github/            @yooneerum
+/CLAUDE.md           @yooneerum @sungwan0520
+/.github/            @yooneerum @sungwan0520

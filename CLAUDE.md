@@ -215,12 +215,18 @@ team-repo/
 - `feature/<담당>-<기능>`: 개인 작업 (예: `feature/C-lane-follow`, `feature/D-led-bridge`)
 - 작업 전 항상 `git pull`
 - PR은 하루 두 번만 `dev`에 합친다: **11:30, 17:00**
-- 같은 파트 팀원 1명이 확인한 뒤 합친다 (로봇팔 A↔B, 자동차 C↔D)
+- **리뷰어는 C(이름, `@yooneerum`)다.** 모든 PR은 C가 확인·승인한 뒤 C가 `dev`에 합친다.
+  - 단, C 자신의 PR은 D(성완, `@sungwan0520`)가 확인·승인한다 (자기 PR은 자기가 승인할 수 없음).
+  - `dev` → `main` 반영도 C가 한다.
+- PR 설명에 무엇을 바꿨는지, 어떤 감점 규정에 영향이 있는지, 실기에서 시험했는지를 적는다.
+- `.github/CODEOWNERS`가 PR마다 리뷰어를 자동으로 지정한다.
 
 ### Claude가 지킬 Git 규칙
 - `main`이나 `dev`에 직접 commit/push하지 않는다. 항상 `feature/` 브랜치에서 작업한다.
 - 사용자가 요청하지 않으면 push하지 않는다.
 - 다른 사람 폴더의 파일이 diff에 섞여 있으면 commit 전에 사용자에게 알린다.
+- PR을 만들 때 리뷰어는 C(`@yooneerum`)로 지정한다. 사용자가 C이면 D(`@sungwan0520`)로 지정한다.
+- PR을 직접 merge하지 않는다. merge는 리뷰어가 한다.
 
 ---
 
