@@ -95,6 +95,11 @@ TURN_LINEAR = 0.08
 TURN_SEC = 1.5
 STRAIGHT_THROUGH_SEC = 1.5     # 교차로 직진 시 차선 무시하고 직진하는 시간
 SIGN_LEAD_SEC = 0.0            # 우회전 표지판: 점멸 켠 뒤 회전 전까지 직진하는 시간. 0 이면 점멸과 동시에 회전. TODO: 실측
+# 차선 커브 깜빡이: 조향이 이 값 이상으로 CURVE_LED_ON_SEC 동안 이어지면 그 방향 점멸, 펴진 뒤 CURVE_LED_OFF_SEC 지나면 끔
+# 강한 우회전 TURN_RIGHT_ANGULAR(-0.35)는 항상 켜짐, 왼쪽은 PID 출력(최대 ±0.3)이라 0.2 이상일 때. TODO: 실측 (직선에서 깜빡이면 ↑)
+CURVE_LED_ANGULAR = 0.2
+CURVE_LED_ON_SEC = 0.3
+CURVE_LED_OFF_SEC = 0.5
 ARROW_LEAD_SEC = 1.5           # /car/arrow 수신 후 노랑 점멸을 켠 채 회전 전까지 직진하는 시간 (D 인식이 화살표 몇 초 전에 옴). 0 이면 바로 회전. TODO: 실측
 
 # ===== 주차 (규정 10) — Mecanum 옆이동 =====

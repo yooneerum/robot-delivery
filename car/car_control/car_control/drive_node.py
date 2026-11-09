@@ -119,6 +119,10 @@ class DriveNode(Node):
         self.maneuver_step_start = 0.0
         self.maneuver_after = DRIVE
         self.maneuver_led_off = False
+        # 차선 커브 깜빡이 (규정 7 확장: 노란 선이 굽어 꺾을 때도 그 방향 노랑 점멸)
+        self.curve_led = None             # 지금 켠 방향: None / 'LEFT' / 'RIGHT'
+        self.curve_want = None            # 지금 조향이 원하는 방향
+        self.curve_want_since = 0.0
         self.last_reception_sent = 0.0
         self.node_start_time = time.monotonic()
 
@@ -133,6 +137,8 @@ class DriveNode(Node):
     # ================= 상태 전환 =================
     def set_state(self, new_state):
         if new_state != self.state:
+            if self.state == DRIVE:
+                self.clear_curve_led()    # 차선 주행을 벗어나면 커브 깜빡이 끔
             self.get_logger().info(f'{self.state} -> {new_state}')
             self.state = new_state
             self.state_since = time.monotonic()
@@ -141,6 +147,7 @@ class DriveNode(Node):
         return time.monotonic() - self.state_since
 
     def start_maneuver(self, steps, after=DRIVE, led=None):
+        self.clear_curve_led()            # 표지판·화살표 깜빡이가 커브 깜빡이보다 우선
         if led:
             self.send_led(led)
         self.maneuver_led_off = led is not None
@@ -151,6 +158,36 @@ class DriveNode(Node):
 
     def send_led(self, cmd):
         self.led_pub.publish(String(data=cmd))
+
+    def clear_curve_led(self):
+        if self.curve_led is not None:
+            self.send_led('TURN OFF')
+        self.curve_led = None
+        self.curve_want = None
+
+    def update_curve_led(self, twist, now):
+        """차선 따라 꺾는 중이면 그 방향 깜빡이. 잠깐 흔들린 조향에는 안 켜고, 펴진 뒤 조금 있다 끈다."""
+        az = twist.angular.z
+        if twist.linear.x <= 0.0:
+            want = None                   # 서 있으면 깜빡이 안 켬
+        elif az <= -C.CURVE_LED_ANGULAR:
+            want = 'RIGHT'
+        elif az >= C.CURVE_LED_ANGULAR:
+            want = 'LEFT'
+        else:
+            want = None
+        if want != self.curve_want:
+            self.curve_want = want
+            self.curve_want_since = now
+        held = now - self.curve_want_since
+        if want == self.curve_led:
+            return
+        if want is not None and held >= C.CURVE_LED_ON_SEC:
+            self.send_led('TURN ' + want)
+            self.curve_led = want
+        elif want is None and held >= C.CURVE_LED_OFF_SEC:
+            self.send_led('TURN OFF')
+            self.curve_led = None
 
     # ================= 콜백 =================
     def on_image(self, msg):
@@ -324,6 +361,7 @@ class DriveNode(Node):
 
         elif self.state == DRIVE:
             twist = self.lane_follow(now)
+            self.update_curve_led(twist, now)
 
         elif self.state == LOADING:
             # 정지 유지 → 멈춘 뒤 /car/stopped True 반복 전송 → 결과 대기 (상한 시간)
