@@ -29,10 +29,16 @@ LANE_COLOR = 'yellow'
 LAB_CONFIG_PATH = '/home/ubuntu/software/lab_tool/lab_config.yaml'
 LANE_SETPOINT_X = 130      # 차가 차선 가운데 있을 때 노란 선의 x (ROI 0~320 기준)
 LANE_TURN_RIGHT_X = 150    # 이보다 크면 강한 우회전
-LANE_TURN_RIGHT_COUNT = 5  # 연속 프레임 수
-TURN_RIGHT_ANGULAR = -0.45
-PID_KP, PID_KI, PID_KD = 0.4, 0.0, 0.05
-PID_OUTPUT_LIMIT = 0.1
+LANE_TURN_RIGHT_COUNT = 5  # 이 프레임 수만큼 연속으로 넘어야 강한 우회전 (원본은 1프레임) TODO: 실측
+TURN_RIGHT_ANGULAR = -0.35 # 원본 -0.45 는 0.1m/s 에서 반지름 약 0.22m 라 코너 안쪽(섬)을 밟았음. TODO: 실측
+# 원본 0.4/0.0/0.05 + 출력 ±0.1 은 오차 1픽셀만 넘어도 한계에 걸려 사실상 ±0.1 켜고 끄기였고,
+# 그래서 왼쪽 커브를 충분히 못 돌았다. 오차에 비례하도록 게인을 낮추고 한계를 넓혔다.
+# 오차 50px → 0.3 rad/s. 흔들리면 KP 를 줄이고, 커브를 못 돌면 늘린다. TODO: 실측
+# 원본과 똑같이 돌리려면 0.4, 0.0, 0.05 / 0.1 로 되돌린다.
+PID_KP, PID_KI, PID_KD = 0.006, 0.0, 0.0005
+PID_OUTPUT_LIMIT = 0.3
+LANE_MAX_JUMP_PX = 40      # 따라가던 선에서 한 프레임에 이보다 멀리 있는 덩어리는 다른 선(섬 테두리 등). TODO: 실측
+LANE_TRACK_RESET_FRAMES = 10  # 이 프레임 수만큼 선을 놓치면 추적을 버리고 가장 왼쪽 선을 다시 잡음
 LANE_LOST_GRACE_SEC = 0.5  # 차선을 놓쳐도 이 시간 동안은 마지막 명령 유지, 넘으면 정지 (규정 1)
 IMAGE_TIMEOUT_SEC = 1.0    # 카메라 영상이 이 시간 넘게 안 오면 정지
 

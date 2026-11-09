@@ -79,7 +79,9 @@ class DriveNode(Node):
 
         # ----- lane -----
         self.bridge = CvBridge()
-        self.lane = LaneDetector(C.LANE_COLOR, C.LAB_CONFIG_PATH)
+        self.lane = LaneDetector(C.LANE_COLOR, C.LAB_CONFIG_PATH,
+                                 max_jump=C.LANE_MAX_JUMP_PX, reset_frames=C.LANE_TRACK_RESET_FRAMES)
+        self.turn_right_count = 0         # lane_x > LANE_TURN_RIGHT_X 연속 프레임 수
         self.pid = PID(C.PID_KP, C.PID_KI, C.PID_KD, setpoint=C.LANE_SETPOINT_X)
         self.latest_image = None
         self.latest_image_time = 0.0
@@ -274,6 +276,9 @@ class DriveNode(Node):
         if self.maneuver_led_off:
             self.send_led('TURN OFF')
         self.pid.clear()
+        # 회전 뒤에는 선 위치가 크게 바뀌므로 추적을 버리고 바깥 선(가장 왼쪽)부터 다시 잡는다
+        self.lane.reset()
+        self.turn_right_count = 0
         if self.maneuver_after == PARKED:
             self.send_led('PARKED')  # 규정 11: D 가 전체 LED 점멸
         self.set_state(self.maneuver_after)
@@ -301,8 +306,9 @@ class DriveNode(Node):
 
         twist = Twist()
         twist.linear.x = C.NORMAL_SPEED
-        if lane_x > C.LANE_TURN_RIGHT_X:
-            # 원본과 같은 강한 우회전. TODO: 좌회전 커브는 PID ±0.1 로만 돌아서 약함
+        self.turn_right_count = self.turn_right_count + 1 if lane_x > C.LANE_TURN_RIGHT_X else 0
+        if self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT:
+            # 오른쪽 커브: 연속으로 확인됐을 때만 강한 우회전 (한두 프레임 잘못 잡힌 선에 끌려가지 않게)
             twist.angular.z = C.TURN_RIGHT_ANGULAR
         else:
             twist.angular.z = clamp(self.pid.update(lane_x), -C.PID_OUTPUT_LIMIT, C.PID_OUTPUT_LIMIT)

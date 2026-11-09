@@ -1,11 +1,19 @@
 """차선(노란 선) 검출.
 
-원본: recovered 의 example/self_driving/lane_detect.py (LaneDetector)
+원본: recovered/self_driving/lane_detect.py (LaneDetector)
 바꾼 점
 - DEPTH_CAMERA_TYPE 환경변수가 없어도 KeyError 가 나지 않게 기본값 ascamera
 - LAB 기준값 yaml 경로를 인자로 받음
 - 디버그용 함수(add_horizontal_line 등)는 주행에 안 쓰여서 뺌
-- 반환값: (그림, angle, max_center_x). max_center_x 가 -1 이면 차선 없음
+- 선 고르기 (원본 실기 주행 영상에서 확인한 문제)
+  원본은 ROI 마다 가장 큰 덩어리를 고르고, 그중 가장 오른쪽 x(max_center_x)를 썼다.
+  교차로에서 차가 방향을 틀면 초록 섬의 노란 테두리가 화면 왼쪽 절반에 들어오는데,
+  이 테두리가 오른쪽에 잡히면 강한 우회전이 걸려 섬 위로 올라갔다.
+  → ROI 마다 '지금까지 따라가던 선'에 가장 가까운 덩어리를 고른다 (추적).
+    처음이거나 오래 놓쳤으면 가장 왼쪽 덩어리(바깥 선)를 고른다.
+    직전 위치에서 max_jump 픽셀보다 멀리 있는 덩어리는 다른 선으로 보고 무시한다.
+  → 차선 위치는 찾은 ROI 들의 가중 평균 (가까운 ROI 가중치가 큼)
+- 반환값: (그림, angle, lane_x). lane_x 가 -1 이면 차선 없음
 """
 import math
 import os
@@ -17,11 +25,13 @@ import yaml
 # (y시작, y끝, x시작, x끝, 가중치). 화면 왼쪽 절반(0~320)만 본다 → 왼쪽 노란 선 추종
 ROIS_ASCAMERA = ((338, 360, 0, 320, 0.7), (292, 315, 0, 320, 0.2), (248, 270, 0, 320, 0.1))
 ROIS_OTHER = ((450, 480, 0, 320, 0.7), (390, 480, 0, 320, 0.2), (330, 480, 0, 320, 0.1))
-# TODO: 실기 확인 필요 — 카메라 이미지 크기(640x480?)와 노란 선이 정말 차 왼쪽에 있는지
+# TODO: 실기 확인 필요 — 카메라 이미지 크기(640x480?)
+
+MIN_AREA = 30  # 원본과 같은 값. 이보다 작은 덩어리는 잡음으로 본다
 
 
 class LaneDetector:
-    def __init__(self, color, lab_config_path):
+    def __init__(self, color, lab_config_path, max_jump=40, reset_frames=10):
         with open(lab_config_path, 'r') as f:
             lab_data = yaml.safe_load(f)
         rng = lab_data['lab']['Stereo'][color]
@@ -29,6 +39,14 @@ class LaneDetector:
         self.lab_max = tuple(rng['max'])
         camera = os.environ.get('DEPTH_CAMERA_TYPE', 'ascamera')
         self.rois = ROIS_ASCAMERA if camera == 'ascamera' else ROIS_OTHER
+        self.max_jump = max_jump          # 한 번에 이만큼 넘게 움직인 덩어리는 다른 선
+        self.reset_frames = reset_frames  # 이 프레임 수만큼 놓치면 추적을 버리고 다시 가장 왼쪽 선
+        self.reset()
+
+    def reset(self):
+        """추적 초기화. 회전 동작이 끝난 뒤처럼 선 위치가 크게 바뀌었을 때 부른다."""
+        self.track = [None] * len(self.rois)
+        self.miss = [0] * len(self.rois)
 
     def get_binary(self, rgb_image):
         img_lab = cv2.cvtColor(rgb_image, cv2.COLOR_RGB2LAB)
@@ -38,38 +56,49 @@ class LaneDetector:
         return cv2.dilate(cv2.erode(mask, kernel), kernel)
 
     @staticmethod
-    def _max_contour(contours, threshold):
-        best, best_area = None, threshold
+    def _blobs(binary_roi, x0, y0):
+        """ROI 안의 덩어리들 → [(중심 x, 화면 좌표 상자)]"""
+        contours = cv2.findContours(binary_roi, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_TC89_L1)[-2]
+        out = []
         for c in contours:
-            area = math.fabs(cv2.contourArea(c))
-            if area > best_area:
-                best, best_area = c, area
-        return best
-
-    def __call__(self, binary, result_image):
-        h, w = binary.shape[:2]
-        centers = []
-        for y0, y1, x0, x1, _ in self.rois:
-            blob = binary[y0:y1, x0:x1]
-            contours = cv2.findContours(blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_TC89_L1)[-2]
-            c = self._max_contour(contours, 30)
-            if c is None:
-                centers.append(-1)
+            if math.fabs(cv2.contourArea(c)) <= MIN_AREA:
                 continue
             box = np.intp(cv2.boxPoints(cv2.minAreaRect(c)))
             box[:, 0] += x0
             box[:, 1] += y0
-            cv2.drawContours(result_image, [box], -1, (255, 255, 0), 2)
-            cx = (box[0, 0] + box[2, 0]) / 2
-            cy = (box[0, 1] + box[2, 1]) / 2
-            cv2.circle(result_image, (int(cx), int(cy)), 5, (0, 0, 255), -1)
-            centers.append(cx)
+            out.append(((box[0, 0] + box[2, 0]) / 2.0, box))
+        return out
 
-        found = [(c, roi[-1]) for c, roi in zip(centers, self.rois) if c != -1]
+    def _pick(self, i, blobs):
+        """ROI i 에서 따라갈 덩어리 하나 고르기. 없으면 None."""
+        prev = self.track[i]
+        if prev is None:
+            return min(blobs, key=lambda b: b[0]) if blobs else None  # 가장 왼쪽 = 바깥 선
+        near = [b for b in blobs if abs(b[0] - prev) <= self.max_jump]
+        return min(near, key=lambda b: abs(b[0] - prev)) if near else None
+
+    def __call__(self, binary, result_image):
+        h, w = binary.shape[:2]
+        found = []  # (x, 가중치)
+        for i, (y0, y1, x0, x1, weight) in enumerate(self.rois):
+            blobs = self._blobs(binary[y0:y1, x0:x1], x0, y0)
+            for _, box in blobs:  # 후보는 얇게, 고른 선은 굵게
+                cv2.drawContours(result_image, [box], -1, (120, 120, 0), 1)
+            chosen = self._pick(i, blobs)
+            if chosen is None:
+                self.miss[i] += 1
+                if self.miss[i] >= self.reset_frames:
+                    self.track[i] = None
+                continue
+            cx, box = chosen
+            self.track[i] = cx
+            self.miss[i] = 0
+            cv2.drawContours(result_image, [box], -1, (255, 255, 0), 2)
+            cv2.circle(result_image, (int(cx), int((y0 + y1) / 2)), 5, (0, 0, 255), -1)
+            found.append((cx, weight))
+
         if not found:
             return result_image, None, -1
-        # 원본은 찾은 ROI 만 더하고 1.0 으로 나눠 치우쳤음 → 찾은 ROI 가중치 합으로 나눈다
-        center_pos = sum(c * wgt for c, wgt in found) / sum(wgt for _, wgt in found)
-        angle = math.degrees(-math.atan((center_pos - w / 2.0) / (h / 2.0)))
-        max_center_x = max(c for c, _ in found)  # 원본 self_driving 이 쓰는 값
-        return result_image, angle, max_center_x
+        lane_x = sum(x * wgt for x, wgt in found) / sum(wgt for _, wgt in found)
+        angle = math.degrees(-math.atan((lane_x - w / 2.0) / (h / 2.0)))
+        return result_image, angle, lane_x
