@@ -7,3 +7,6 @@ data/recordings/*.json
 
 # 확인용 카메라 사진
 snapshots/
+
+# 자세 파일을 고치기 전에 남긴 백업
+data/*.bak*
