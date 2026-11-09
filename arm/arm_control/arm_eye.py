@@ -108,29 +108,56 @@ def find_basket(frame):
     return x1, y1, x2, y2
 
 
-def basket_color_in(frame):
-    """사진 한 장에서 바구니 안 반쪽 공의 색: "RED" / "BLUE" / None.
-    바구니 네모(find_basket) 안만 잘라서 B의 detect_color 에 넘긴다 (바구니 밖 물건이 섞이지 않게).
-    TODO: B가 #18 대로 color_detect 에 네모를 받는 기능을 만들면 그것으로 바꾼다
+def find_ball_in(frame):
+    """사진 한 장에서 바구니 안 공(빨강/파랑)을 찾는다. 돌려주는 값: (가운데 x, 가운데 y, 넓이) 또는 None
+
+    바구니 모양 대신 '공 색'으로 찾는다 (사용자 결정, 2026-11-09):
+    바구니를 찾으려다 보니 공이 보여도 '못 찾음'으로 보고 계속 둘러봤다.
+    화면 가장자리에 공이 조금만 걸려도 찾음으로 보고, 그쪽으로 팔을 옮겨 가운데로 맞춘다.
     """
-    box = find_basket(frame)
-    if box is None:
-        if not cfg.COLOR_FALLBACK_FULL_FRAME:
-            return None
-        color, _red, _blue = detect_color(frame)     # 바구니를 못 찾으면 화면 전체로 (B 방식 그대로)
-        return color
-    x1, y1, x2, y2 = box
+    h, w = frame.shape[:2]
+    hsv = cv2.cvtColor(blur_color(frame), cv2.COLOR_BGR2HSV)
+    mask = color_mask(hsv, vision_cfg.RED_RANGES) | color_mask(hsv, vision_cfg.BLUE_RANGES)
+    left, top, right, bottom = cfg.BASKET_IGNORE_BOX                 # 집게 날 쪽은 뺀다
+    mask[int(top * h):int(bottom * h), int(left * w):int(right * w)] = 0
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))   # 자잘한 점 지우기
+    blobs, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not blobs:
+        return None
+    ball = max(blobs, key=cv2.contourArea)
+    area = cv2.contourArea(ball)
+    if area < cfg.BALL_MIN_AREA_PX:
+        return None
+    m = cv2.moments(ball)
+    return m["m10"] / m["m00"], m["m01"] / m["m00"], area
+
+
+def _ball_box(frame, found):
+    """공 가운데를 중심으로 한 BALL_BOX_PX 크기 네모 (x1, y1, x2, y2) — 화면 밖은 잘라 낸다"""
+    h, w = frame.shape[:2]
+    half = cfg.BALL_BOX_PX // 2
+    cx, cy = int(found[0]), int(found[1])
+    return max(0, cx - half), max(0, cy - half), min(w, cx + half), min(h, cy + half)
+
+
+def basket_color_in(frame):
+    """사진 한 장에서 바구니 안 공의 색: "RED" / "BLUE" / None.
+    공 주변 네모 안만 잘라서 B의 detect_color 에 넘긴다 (멀리 있는 다른 물건이 섞이지 않게)."""
+    found = find_ball_in(frame)
+    if found is None:
+        return None
+    x1, y1, x2, y2 = _ball_box(frame, found)
     color, _red, _blue = detect_color(frame[y1:y2, x1:x2])
     return color
 
 
 def basket_fill_in(frame, color):
-    """사진 한 장에서 바구니 네모 안을 color("red"/"blue")가 차지하는 비율 (0~1). 바구니를 못 찾으면 None.
-    공을 넣기 전·후를 비교해서 공이 들어갔는지 본다 (들어가면 그 색이 확 늘어난다)."""
-    box = find_basket(frame)
-    if box is None:
+    """공 주변 네모 안을 color("red"/"blue")가 차지하는 비율 (0~1). 공이 안 보이면 None.
+    공을 넣기 전·후를 비교해서 들어갔는지 본다 (들어가면 그 색이 늘어난다)."""
+    found = find_ball_in(frame)
+    if found is None:
         return None
-    x1, y1, x2, y2 = box
+    x1, y1, x2, y2 = _ball_box(frame, found)
     roi = frame[y1:y2, x1:x2]
     hsv = cv2.cvtColor(cv2.GaussianBlur(roi, (5, 5), 0), cv2.COLOR_BGR2HSV)
     ranges = vision_cfg.RED_RANGES if color == "red" else vision_cfg.BLUE_RANGES   # B의 색 범위
@@ -152,17 +179,20 @@ def draw_basket(frame, found):
 
 
 def annotate_basket(frame):
-    """실시간 화면용: 바구니 네모·가운데·색을 그린 복사본과 찾은 결과를 돌려준다.
+    """실시간 화면용: 바구니 안 공(가운데 점·주변 네모)과 색을 그린 복사본과 찾은 결과를 돌려준다.
     (글자는 OpenCV 가 한글을 못 그려서 영어로 쓴다)"""
-    found = find_basket_in(frame)
-    out = draw_basket(frame, found)
+    found = find_ball_in(frame)
+    out = draw_basket(frame, None)               # 집게 영역(노란 네모)만 그린다
     h, w = out.shape[:2]
     cv2.drawMarker(out, (w // 2, h // 2), (255, 255, 255), cv2.MARKER_CROSS, 20, 1)   # 화면 가운데
     if found is None:
-        text, color = "BASKET: NOT FOUND", (0, 0, 255)
+        text, color = "BALL: NOT FOUND", (0, 0, 255)
     else:
+        x1, y1, x2, y2 = _ball_box(frame, found)
+        cv2.rectangle(out, (x1, y1), (x2 - 1, y2 - 1), (0, 255, 0), 2)
+        cv2.circle(out, (int(found[0]), int(found[1])), 6, (0, 255, 0), -1)
         ball = basket_color_in(frame)
-        text, color = f"BASKET ({found[0]:.0f},{found[1]:.0f})  color: {ball}", (0, 255, 0)
+        text, color = f"BALL ({found[0]:.0f},{found[1]:.0f})  color: {ball}", (0, 255, 0)
     cv2.rectangle(out, (0, 0), (w, 30), (0, 0, 0), -1)
     cv2.putText(out, text, (8, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.65, color, 2)
     return out, found
@@ -229,7 +259,7 @@ class BallEye:
     def _locate(self, target, frame):
         """사진 한 장에서 target("basket" / "red" / "blue")의 화면 위치 (x, y). 없으면 None"""
         if target == cfg.BASKET_TARGET:
-            found = find_basket_in(frame)
+            found = find_ball_in(frame)          # 바구니는 그 안의 공(빨강/파랑)으로 찾는다
             return None if found is None else (found[0], found[1])
         ball = detect_balls(frame).get(target.upper())   # B 코드는 "RED"/"BLUE" 로 돌려준다
         return None if ball is None else (ball[0], ball[1])

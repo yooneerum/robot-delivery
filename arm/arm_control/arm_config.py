@@ -121,7 +121,13 @@ BASKET_FALLBACK_TAUGHT = True        # False 면 못 찾았을 때 공을 싣지
 # 틀린 색이면 -20 이므로, 화면에 다른 빨강·파랑 물건이 보이는 자세라면 False 로 바꾼다
 COLOR_FALLBACK_FULL_FRAME = True
 
-# 바구니 찾기 (arm_eye.find_basket_in): 반쪽 공과 이어진 '밝은 회색 + 매끈한' 덩어리 = 바구니 안쪽
+# 바구니 안 공으로 찾기 (arm_eye.find_ball_in) — 실제 상차에서 쓰는 방법 (2026-11-09 사용자 결정)
+#   빨강/파랑 덩어리 중 가장 큰 것의 가운데를 바구니 자리로 본다. 화면 가장자리에 조금만 걸려도 찾음.
+BALL_MIN_AREA_PX = 300         # 이보다 작은 색 점은 잡티로 본다 (가장자리에 공이 조금 걸린 것은 찾도록 작게)
+BALL_BOX_PX = 240              # 색·넣었는지 비율을 볼 때 공 가운데를 중심으로 이 크기 네모 안만 본다
+
+# 바구니 모양으로 찾기 (arm_eye.find_basket_in): 반쪽 공과 이어진 '밝은 회색 + 매끈한' 덩어리 = 바구니 안쪽
+#   지금은 B의 색 인식용 네모(find_basket, #18)에만 쓴다
 # 화면 크기 640x480 기준. TODO: 실기 확인 필요 (scripts/live_basket.py 화면을 보며 맞춘다)
 BASKET_MIN_BALL_AREA_PX = 800        # 반쪽 공(빨강/파랑)으로 볼 최소 넓이 (픽셀²)
 BASKET_MAX_SAT = 60                  # 회색으로 볼 최대 채도 (0~255, 작을수록 무채색)
