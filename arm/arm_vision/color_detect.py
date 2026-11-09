@@ -66,6 +66,12 @@ def decide_color(results):
     return None
 
 
+def color_to_side(color):
+    """포스트잇 색을 집을 공 위치로 바꾼다. "RED" → "LEFT", "BLUE" → "RIGHT", 모름 → None.
+    None이면 아무 공도 집지 않는다 (틀린 공을 넣으면 -20이므로)."""
+    return cfg.COLOR_TO_SIDE.get(color)
+
+
 def run_on_images(paths):
     """사진 파일들로 시험한다."""
     for path in paths:
@@ -155,7 +161,9 @@ def run_on_camera(source=None, save=False):
         return
     try:
         skip_warmup(cap)                         # 처음 몇 장은 버림 (색이 흔들리는 구간)
-        print("최종 결정:", read_color(cap, save))
+        color = read_color(cap, save)
+        print("최종 결정:", color)
+        print("집을 공 위치:", color_to_side(color))  # LEFT / RIGHT / None(집지 않음)
     except KeyboardInterrupt:
         print("\nCtrl+C: 종료합니다")
     finally:
