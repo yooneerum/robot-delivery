@@ -5,14 +5,15 @@
 #
 # 사용 예:
 #   python ball_detect.py 사진.jpg        ← 사진 파일로 시험
-#   python ball_detect.py --camera 0      ← 카메라로 시험 (Ctrl+C로 종료)
+#   python ball_detect.py --camera        ← 설정 파일의 카메라 주소로 시험 (Ctrl+C로 종료)
+#   python ball_detect.py --camera 0      ← 카메라 번호를 직접 정해서 시험
 
 import sys
 
 import cv2
 
 import color_config as cfg
-from color_detect import BLUE, RED, color_mask  # 색 범위로 점을 골라내는 함수를 같이 쓴다
+from color_detect import BLUE, RED, color_mask, open_camera, skip_warmup  # 색 인식 쪽 함수를 같이 쓴다
 
 
 def find_ball(hsv, ranges):
@@ -62,13 +63,14 @@ def run_on_images(paths):
         print(f"{path}: {detect_balls(frame)}")
 
 
-def run_on_camera(index):
+def run_on_camera(source=None):
     """카메라로 계속 공 위치를 출력한다. Ctrl+C로 안전하게 끝난다."""
-    cap = cv2.VideoCapture(index)                            # TODO: 실기 확인 필요 (카메라 번호)
+    cap = open_camera(source)                                # 이름 주소 → 없으면 번호로 연다
     if not cap.isOpened():
         print("카메라를 열 수 없음")
         return
     try:
+        skip_warmup(cap)                                     # 처음 몇 장은 버림
         while True:
             ok, frame = cap.read()
             if ok:
@@ -81,9 +83,10 @@ def run_on_camera(index):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    if len(args) == 2 and args[0] == "--camera":
-        run_on_camera(int(args[1]))
+    if args and args[0] == "--camera":
+        # "--camera"만 쓰면 설정 파일의 주소, "--camera 0"처럼 쓰면 그 번호
+        run_on_camera(int(args[1]) if len(args) > 1 else None)
     elif args:
         run_on_images(args)
     else:
-        print("사용법: python ball_detect.py 사진.jpg ...  또는  python ball_detect.py --camera 0")
+        print("사용법: python ball_detect.py 사진.jpg ...  또는  python ball_detect.py --camera [번호]")

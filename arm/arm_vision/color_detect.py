@@ -7,8 +7,10 @@
 #
 # 사용 예 (이 PC나 Pi에서):
 #   python color_detect.py 사진1.jpg 사진2.jpg   ← 사진 파일로 시험
-#   python color_detect.py --camera 0            ← 카메라로 시험 (Ctrl+C로 종료)
+#   python color_detect.py --camera              ← 설정 파일의 카메라 주소로 시험 (Ctrl+C로 종료)
+#   python color_detect.py --camera 0            ← 카메라 번호를 직접 정해서 시험
 
+import os
 import sys
 
 import cv2           # OpenCV: 사진·카메라를 다루는 라이브러리
@@ -73,13 +75,31 @@ def run_on_images(paths):
         print(f"{path}: {color}  (빨강 {r:.1%}, 파랑 {b:.1%})")
 
 
-def run_on_camera(index):
+def open_camera(source=None):
+    """카메라를 연다. source를 안 주면 설정 파일의 이름 주소 → 없으면 대신 번호 순서로 시도."""
+    if source is None:
+        if os.path.exists(cfg.CAMERA_DEVICE):    # 로봇팔 Pi처럼 이름 주소가 있으면
+            source = cfg.CAMERA_DEVICE
+        else:                                    # 없으면(다른 PC 등) 번호로
+            source = cfg.CAMERA_FALLBACK
+    print(f"카메라 열기: {source}")
+    return cv2.VideoCapture(source)
+
+
+def skip_warmup(cap):
+    """카메라가 켜진 직후 밝기·색을 맞추는 동안의 사진은 버린다."""
+    for _ in range(cfg.WARMUP_FRAMES):
+        cap.read()                               # 읽기만 하고 판단에는 안 씀
+
+
+def run_on_camera(source=None):
     """카메라로 VOTE_FRAMES장을 보고 최종 색을 정한다. Ctrl+C로 안전하게 끝난다."""
-    cap = cv2.VideoCapture(index)                # TODO: 실기 확인 필요 (카메라 번호 / 장치 경로)
+    cap = open_camera(source)
     if not cap.isOpened():
         print("카메라를 열 수 없음")
         return
     try:
+        skip_warmup(cap)                         # 처음 몇 장은 버림 (색이 흔들리는 구간)
         results = []
         while len(results) < cfg.VOTE_FRAMES:
             ok, frame = cap.read()
@@ -97,9 +117,10 @@ def run_on_camera(index):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    if len(args) == 2 and args[0] == "--camera":
-        run_on_camera(int(args[1]))
+    if args and args[0] == "--camera":
+        # "--camera"만 쓰면 설정 파일의 주소, "--camera 0"처럼 쓰면 그 번호
+        run_on_camera(int(args[1]) if len(args) > 1 else None)
     elif args:
         run_on_images(args)
     else:
-        print("사용법: python color_detect.py 사진.jpg ...  또는  python color_detect.py --camera 0")
+        print("사용법: python color_detect.py 사진.jpg ...  또는  python color_detect.py --camera [번호]")

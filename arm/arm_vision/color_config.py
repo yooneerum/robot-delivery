@@ -25,6 +25,13 @@ WIN_RATIO      = 3.0    # 한 색이 다른 색보다 3배 이상 많아야 그 
 # 화면 전체 대비 비율 (왼쪽, 위, 오른쪽, 아래). 기본값은 화면 전체.
 ROI = (0.0, 0.0, 1.0, 1.0)  # TODO: 실기 확인 필요 (대기 자세에서 바구니가 보이는 위치)
 
+# ===== 카메라 =====
+# 번호(0, 1...)는 재부팅·USB 재연결 때 바뀔 수 있어서, 바뀌지 않는 이름 주소로 연다.
+# 로봇팔 Pi에서 `ls -l /dev/v4l/by-id/`로 확인함 (icSpring 카메라, 영상 통로 index0 = video0)
+CAMERA_DEVICE   = "/dev/v4l/by-id/usb-icSpring_icspring_camera-video-index0"
+CAMERA_FALLBACK = 0     # 위 주소가 없을 때(다른 PC 등) 대신 쓸 카메라 번호
+WARMUP_FRAMES   = 10    # 카메라를 켠 직후 밝기·색을 맞추는 동안의 장수. 이만큼은 버리고 판단한다  # TODO: 실기 확인 필요
+
 # ===== 여러 장을 보고 최종 결정 (오인식 -20 방지) =====
 VOTE_FRAMES   = 15      # 몇 장을 볼지
 VOTE_REQUIRED = 12      # 그중 같은 색이 몇 장 이상이어야 확정할지
