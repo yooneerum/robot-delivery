@@ -83,7 +83,10 @@ def open_camera(source=None):
         else:                                    # 없으면(다른 PC 등) 번호로
             source = cfg.CAMERA_FALLBACK
     print(f"카메라 열기: {source}")
-    return cv2.VideoCapture(source)
+    # 리눅스(Pi)에서는 기본 카메라 방식(V4L2)으로 직접 연다.
+    # 지정하지 않으면 OpenCV가 GStreamer 방식부터 시도해서 경고가 뜬다.
+    backend = cv2.CAP_V4L2 if sys.platform.startswith("linux") else cv2.CAP_ANY
+    return cv2.VideoCapture(source, backend)
 
 
 def skip_warmup(cap):
