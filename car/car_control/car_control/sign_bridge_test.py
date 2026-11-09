@@ -21,10 +21,13 @@
       · 최근 SB_PAIR_MEMORY_SEC 안에 '두 개가 같이 보임'이 있었을 때만 가까운 횡단보도에서 True 를 보내고
       · 보낸 뒤에는 횡단보도가 하나도 안 보이는 시간이 SB_CROSSWALK_CLEAR_SEC 이어질 때까지
         (= 앞 횡단보도 + 건너편 횡단보도를 다 지날 때까지) 다시 보내지 않는다
+    2026-11-09 실기: yolov5 노드는 물체 하나마다 메시지를 따로 보낸다 (같은 프레임의 횡단보도 둘이 3ms 간격 두 메시지).
+    그래서 '같이 보임'은 메시지 하나가 아니라 최근 SB_PAIR_WINDOW_SEC 동안 받은 횡단보도들로 판단한다.
 
 숫자 기준값은 모두 config.py 의 'SB_' 로 시작하는 값이다. 로그의 '[인식]' 줄을 보고 실측해서 바꾼다.
 """
 import time
+from collections import deque
 
 import rclpy
 from interfaces.msg import ObjectsInfo  # Hiwonder 원본 메시지 패키지 (팀 team_interfaces 와 다름)
@@ -63,6 +66,8 @@ class SignBridgeTest(Node):
         self.cw_pair_seen_at = -1e9  # 횡단보도 두 개가 한 화면에 같이 보인 마지막 시각
         self.cw_last_any = -1e9      # 횡단보도가 하나라도 보인 마지막 시각
         self.cw_passing_since = None  # 정지 요청을 보낸 뒤 교차로를 지나는 중이면 그 시각
+        self.cw_recent = deque()     # 최근 SB_PAIR_WINDOW_SEC 동안 받은 횡단보도 (시각, 중심 y)
+        self.create_timer(0.5, self.update_crosswalk_passing)
         self.last_msg_time = None
         self.get_logger().warn('[시험용] 원본 yolov5 → /car/sign 브리지. D 인식 노드와 같이 켜지 마세요')
 
@@ -124,11 +129,19 @@ class SignBridgeTest(Node):
         # ----- 횡단보도 (규정 6) / 주차 (규정 10) -----
         if close('park', C.SB_PARK_MIN_AREA):
             self.park_seen_at = now
-        crosswalk_ys.sort(reverse=True)            # y 가 클수록 가까움
-        cw_y = crosswalk_ys[0] if crosswalk_ys else -1
-        self.update_crosswalk_passing(now, bool(crosswalk_ys))
-        if self.cw_passing_since is None and len(crosswalk_ys) >= 2                 and crosswalk_ys[0] - crosswalk_ys[-1] >= C.SB_PAIR_MIN_DY:
+        # 물체마다 메시지가 따로 오므로 최근 메시지들의 횡단보도를 모아서 본다
+        for y in crosswalk_ys:
+            self.cw_recent.append((now, y))
+        while self.cw_recent and now - self.cw_recent[0][0] > C.SB_PAIR_WINDOW_SEC:
+            self.cw_recent.popleft()
+        recent_ys = [y for _, y in self.cw_recent]
+        cw_y = max(recent_ys) if crosswalk_ys else -1   # y 가 클수록 가까움 (이번 메시지에 횡단보도가 있을 때만)
+        if crosswalk_ys:
+            self.cw_last_any = now
+        if self.cw_passing_since is None and len(recent_ys) >= 2 and max(recent_ys) - min(recent_ys) >= C.SB_PAIR_MIN_DY:
             # 교차로를 지나는 중에 보이는 쌍(밟고 있는 앞 횡단보도 + 건너편)은 세지 않는다
+            if self.cw_pair_seen_at < now - 1.0:
+                self.get_logger().info(f'횡단보도 두 개 같이 보임 (y={max(recent_ys):.0f}, {min(recent_ys):.0f}) → 교차로 앞')
             self.cw_pair_seen_at = now
         park_recent = now - self.park_seen_at < C.SB_PARK_MEMORY_SEC
 
@@ -136,7 +149,7 @@ class SignBridgeTest(Node):
         if park_n >= C.SB_PARK_FRAMES:
             # drive_node 가 횡단보도 정지 중이면 무시하므로 조건이 이어지는 동안 계속 보낸다 (drive_node 쪽 3초 쿨다운)
             self.publish_sign('PARKING')
-        elif self._streak('crosswalk', cw_y >= C.SB_CROSSWALK_Y) >= C.SB_CROSSWALK_FRAMES                 and self.cw_passing_since is None:
+        elif self._streak('crosswalk', cw_y >= C.SB_CROSSWALK_Y) >= C.SB_CROSSWALK_FRAMES and self.cw_passing_since is None:
             pair_recent = now - self.cw_pair_seen_at <= C.SB_PAIR_MEMORY_SEC
             if pair_recent or not C.SB_CROSSWALK_REQUIRE_PAIR:
                 self.crosswalk_pub.publish(Bool(data=True))
@@ -153,14 +166,13 @@ class SignBridgeTest(Node):
         elif self._streak('green', 'green' in best) >= C.SB_TRAFFIC_FRAMES:
             self.publish_traffic('GREEN')
 
-    def update_crosswalk_passing(self, now, any_crosswalk):
-        if any_crosswalk:
-            self.cw_last_any = now
+    def update_crosswalk_passing(self):
+        # 타이머로 확인: yolov5 가 아무것도 없을 때 메시지를 보내는지 확실하지 않아서 메시지에 기대지 않는다
         if self.cw_passing_since is None:
             return
-        # 횡단보도가 '안 보이는 프레임'이 왔을 때만 끝낼 수 있다 (인식이 느려 프레임 사이가 길어진 것과 구분)
+        now = time.monotonic()
         gap = now - self.cw_last_any
-        if not any_crosswalk and gap >= C.SB_CROSSWALK_CLEAR_SEC:
+        if gap >= C.SB_CROSSWALK_CLEAR_SEC:
             self.get_logger().info(f'횡단보도가 {gap:.1f}초 안 보임 → 교차로 다 지남, 다음 횡단보도 다시 판단')
             self.cw_passing_since = None
         elif now - self.cw_passing_since >= C.SB_CROSSWALK_PASS_MAX_SEC:

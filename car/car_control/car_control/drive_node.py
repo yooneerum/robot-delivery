@@ -41,6 +41,12 @@ from car_control.pid import PID
 from car_control.topics import SOURCE as TOPICS_SOURCE
 from car_control.topics import T
 
+try:
+    # 결과 영상에 yolov5 인식 상자를 그리기 위한 Hiwonder 원본 메시지 (화면 표시에만 씀, 없으면 상자 안 그림)
+    from interfaces.msg import ObjectsInfo
+except ImportError:
+    ObjectsInfo = None
+
 WAIT_START = 'WAIT_START'
 DRIVE = 'DRIVE'
 LOADING = 'LOADING'
@@ -83,6 +89,9 @@ class DriveNode(Node):
         self.create_subscription(UInt16, C.BATTERY_TOPIC, self.on_battery, 1)
         self.battery_mv = None
         self.battery_time = 0.0
+        self.detections = []              # [(받은 시각, class_name, score, box)] 결과 영상 표시용
+        if ObjectsInfo is not None:
+            self.create_subscription(ObjectsInfo, C.SB_DETECT_TOPIC, self.on_detections, 10)
 
         # ----- lane -----
         self.bridge = CvBridge()
@@ -151,6 +160,35 @@ class DriveNode(Node):
     def on_battery(self, msg):
         self.battery_mv = msg.data
         self.battery_time = time.monotonic()
+
+    def on_detections(self, msg):
+        now = time.monotonic()
+        # yolov5 는 물체마다 메시지를 따로 보내므로 덮어쓰지 않고 쌓았다가 오래된 것만 지운다
+        self.detections = [d for d in self.detections if now - d[0] <= C.OVERLAY_KEEP_SEC]
+        for obj in msg.objects:
+            self.detections.append((now, obj.class_name, obj.score, list(obj.box)))
+
+    def draw_overlay(self, img, now):
+        """결과 영상에 yolov5 인식 상자 + 라벨, 왼쪽 위에 주행 상태 (img 는 RGB)."""
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        for t, name, score, box in self.detections:
+            if now - t > C.OVERLAY_KEEP_SEC:
+                continue
+            color = C.OVERLAY_COLORS.get(name, (255, 255, 255))
+            x1, y1, x2, y2 = (int(v) for v in box)
+            weak = score < C.SB_MIN_SCORE   # 브리지가 무시하는 낮은 확신도는 얇게
+            cv2.rectangle(img, (x1, y1), (x2, y2), color, 1 if weak else 2)
+            label = f'{name} {score:.2f}'
+            (tw, th), _ = cv2.getTextSize(label, font, 0.5, 1)
+            ty = max(y1, th + 4)
+            cv2.rectangle(img, (x1, ty - th - 4), (x1 + tw + 4, ty), color, -1)
+            cv2.putText(img, label, (x1 + 2, ty - 3), font, 0.5, (0, 0, 0), 1, cv2.LINE_AA)
+        state = self.state
+        if self.state == MANEUVER and self.maneuver_after == PARKED:
+            state = 'MANEUVER(PARK)'
+        (tw, th), base = cv2.getTextSize(state, font, 0.7, 2)
+        cv2.rectangle(img, (5, 5), (15 + tw, 15 + th + base), (0, 0, 0), -1)
+        cv2.putText(img, state, (10, 10 + th), font, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
 
     def draw_battery(self, img, now):
         """결과 영상 우측 상단에 배터리 전압 표시 (img 는 RGB)."""
@@ -357,6 +395,7 @@ class DriveNode(Node):
 
         if self.result_pub.get_subscription_count() > 0:
             self.draw_battery(result, now)
+            self.draw_overlay(result, now)
             self.result_pub.publish(self.bridge.cv2_to_imgmsg(result, 'rgb8'))
 
         if lane_x < 0:
