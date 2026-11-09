@@ -1,0 +1,31 @@
+# 로봇팔 컨테이너 (A 관리) — 로봇팔 Pi(applepi)의 저장소 폴더에서 실행한다
+#
+#   빌드:          docker compose -f docker/docker-compose.arm.yml build
+#   컨테이너 bash: docker compose -f docker/docker-compose.arm.yml run --rm arm
+#   모터 점검:     docker compose -f docker/docker-compose.arm.yml run --rm arm python3 arm/arm_control/scripts/check_motors.py /dev/ttyACM0
+services:
+  arm:
+    build:
+      context: ..                      # 저장소 맨 위 폴더
+      dockerfile: docker/Dockerfile.arm
+    image: team/arm:v1.0               # latest 대신 버전 번호 (문제 생기면 이전 버전으로)
+    network_mode: host                 # 자동차 Pi의 ROS 2 노드와 통신하려면 필요
+    ipc: host
+    environment:
+      - ROS_DOMAIN_ID=4                # 팀 고유 번호. 자동차와 같아야 한다
+    # --privileged 대신 필요한 장치만 연결한다 (팀 규칙)
+    # 왼쪽 = Pi의 고정 이름(USB를 다시 꽂아도 안 바뀜), 오른쪽 = 컨테이너 안에서 쓰는 이름
+    # 2026-11-09 로봇팔 Pi에서 ls /dev/serial/by-id, ls /dev/v4l/by-id 로 확인한 이름
+    # 주의: 팔이나 카메라가 안 꽂혀 있으면 컨테이너가 뜨지 않는다
+    devices:
+      - /dev/serial/by-id/usb-1a86_USB_Single_Serial_5AAF218605-if00:/dev/ttyACM0   # 로봇팔 (A)
+      - /dev/v4l/by-id/usb-icSpring_icspring_camera-video-index0:/dev/video0       # 카메라 (B)
+    volumes:
+      # 개발 중: Pi의 저장소 폴더를 그대로 연결 → git pull 만 하면 코드가 바뀌고,
+      # 티칭한 자세(arm/arm_control/data/poses.json)가 Pi 쪽 폴더에 남는다
+      - ..:/root/robot-delivery
+    stop_signal: SIGINT                # docker stop 도 Ctrl+C 처럼 → 노드가 안전 종료 코드를 실행할 수 있다
+    stdin_open: true
+    tty: true
+    # 5일차: 전원을 켜면 자동 실행할 때 아래 줄을 켠다 (그때 command 도 실제 실행 명령으로 바꾼다)
+    # restart: unless-stopped
