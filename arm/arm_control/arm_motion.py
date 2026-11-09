@@ -14,6 +14,8 @@
 import time
 
 from soarm import Robot
+from soarm import robot as soarm_robot
+from soarm.driver_sdk import JOINT_LIMITS, position_from_fraction
 
 import arm_config as cfg
 
@@ -31,12 +33,84 @@ class Arm:
         return name in self.bot.poses()
 
     def go_pose(self, name, speed=cfg.SPEED_NORMAL):
-        """저장한 자세로 이동하고, 도착할 때까지 기다린다"""
+        """저장한 자세로 이동하고, 도착할 때까지 기다린다.
+
+        그리퍼(6번)는 건드리지 않는다 (열고 닫기는 grip() 으로 따로).
+        관절이 가동범위 끝에 저장돼 있으면 끝에서 조금 안쪽으로 보낸다 (덜덜거림 방지).
+        """
         if not self.has_pose(name):
             raise RuntimeError(f"자세 '{name}' 이 저장돼 있지 않습니다. "
                                f"먼저 티칭하세요: python3 arm/arm_control/scripts/teach_pose.py {name}")
         print(f"[arm] 이동: {name}")
-        self.bot.go_pose(name, speed=speed, timeout=cfg.MOVE_TIMEOUT_SEC)
+        targets = self._pose_targets(name)
+        # SDK 의 go_pose 는 끝값을 그대로 쓰므로, 같은 일을 하는 SDK 내부 함수를 직접 부른다
+        self.bot._move_positions(targets, speed)
+        if not self.bot.wait_until_settled(timeout=cfg.MOVE_TIMEOUT_SEC):
+            print(f"[arm] 경고: '{name}' 에 {cfg.MOVE_TIMEOUT_SEC}초 안에 도착하지 못했습니다")
+
+    def _pose_targets(self, name):
+        """저장한 자세 → 관절 1~5 의 목표 위치(원시값). 끝값은 EDGE_MARGIN 만큼 안쪽으로"""
+        saved = soarm_robot._load_json(soarm_robot.POSES_FILE, {})[name]["positions"]
+        low, high = cfg.EDGE_MARGIN, 1.0 - cfg.EDGE_MARGIN
+        targets = {}
+        for key, fraction in saved.items():
+            joint = int(key)
+            if joint == 6 or fraction is None:      # 그리퍼는 제외
+                continue
+            fraction = min(max(fraction, low), high)
+            targets[joint] = position_from_fraction(fraction, JOINT_LIMITS[joint])
+        return targets
+
+    # ── 1.4 공 집기·넣기 ─────────────────────────────────────────────
+    def grip(self, percent):
+        """그리퍼를 percent(0 닫힘 ~ 100 열림)로 움직이고 멈출 때까지 기다린다"""
+        self.bot.gripper(percent, speed=cfg.GRIPPER_SPEED)
+        self.bot.wait_until_settled(timeout=6)
+        time.sleep(cfg.GRIP_WAIT_SEC)
+
+    def load_ball(self, color):
+        """1.4 공 한 번 싣기: color 자리의 공을 집어 자동차 바구니에 넣고 대기 자세로 돌아온다.
+
+        이 함수는 '시도'만 한다. 바구니에 실제로 들어갔는지는 카메라로 확인한다 (B 담당).
+        """
+        if color not in cfg.BALL_COLORS:
+            raise ValueError(f"공 색은 {cfg.BALL_COLORS} 중 하나여야 합니다: {color}")
+        fast, slow = cfg.SPEED_NORMAL, cfg.SPEED_SLOW
+
+        # 집기: 공 위 → 그리퍼 열기 → 내려가기 → 닫기 → 들어 올리기
+        self.go_pose(f"above_{color}", fast)
+        self.grip(cfg.GRIPPER_OPEN)
+        self.go_pose(color, slow)
+        self.grip(cfg.GRIPPER_CLOSE)
+        self.go_pose(f"above_{color}", slow)
+
+        # 넣기: 바구니 위 → 내려가기 → 열기 → 올라오기
+        self.go_pose(cfg.BASKET_ABOVE_POSE, fast)
+        self.go_pose(cfg.BASKET_POSE, slow)
+        self.grip(cfg.GRIPPER_OPEN)
+        self.go_pose(cfg.BASKET_ABOVE_POSE, slow)
+
+        # 대기 자세로 돌아와 카메라가 바구니를 볼 수 있게 한다
+        self.go_ready()
+
+    # ── 1.5 재시도 ───────────────────────────────────────────────────
+    def load_with_retry(self, color, is_loaded):
+        """1.5 최대 MAX_TRIES 번까지 공 싣기를 시도한다.
+
+        is_loaded: 바구니에 공이 들어갔으면 True 를 돌려주는 함수.
+                   실전에서는 B의 카메라 확인, 시험할 때는 사람이 y/n 으로 답한다.
+        돌려주는 값: (성공했는지, 몇 번 시도했는지)
+            → 자동차에 보낼 결과: 성공이면 "success", 3번 모두 실패면 "fail"
+        """
+        for attempt in range(1, cfg.MAX_TRIES + 1):
+            print(f"[arm] {color} 공 싣기 {attempt}차 시도")
+            self.load_ball(color)
+            if is_loaded():
+                print(f"[arm] 성공 ({attempt}차)")
+                return True, attempt
+            print(f"[arm] {attempt}차 실패")
+        print(f"[arm] {cfg.MAX_TRIES}번 모두 실패")
+        return False, cfg.MAX_TRIES
 
     def go_ready(self):
         """1.2 대기 자세 (그리퍼 카메라가 도로를 내려다봄). 감점 -5 관련"""

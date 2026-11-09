@@ -24,7 +24,7 @@
 ```text
 arm/arm_control/
 ├── arm_config.py           설정값 (포트, 속도, 자세 이름, 대기 시간) — 실측 후 바꾸는 숫자는 여기에
-├── arm_motion.py           Arm 클래스: 1.2 대기 자세(go_ready), 1.3 안전 종료(shutdown)
+├── arm_motion.py           Arm 클래스: 1.2 go_ready, 1.3 shutdown, 1.4 load_ball, 1.5 load_with_retry
 ├── soarm/                  로봇팔 SDK (이전 실습 so101-lab에서 가져옴)
 │   ├── driver_sdk.py       STS3215 모터 시리얼 드라이버
 │   ├── robot.py            Robot 클래스 (move, gripper, save_pose, go_pose ...)
@@ -37,7 +37,8 @@ arm/arm_control/
 └── scripts/
     ├── check_motors.py     1.1 모터 6개 점검 (읽기만 함, 팔이 움직이지 않음)
     ├── teach_pose.py       자세 티칭 (손으로 팔을 옮겨 이름 붙여 저장)
-    └── go_ready.py         1.2 대기 자세 + 1.3 안전 종료 시험
+    ├── go_ready.py         1.2 대기 자세 + 1.3 안전 종료 시험
+    └── test_load.py        1.4 공 싣기 + 1.5 3회 재시도 시험 (성공 여부는 사람이 y/n)
 ```
 
 ## 자세 (티칭으로 저장)
@@ -46,6 +47,22 @@ arm/arm_control/
 |---|---|---|
 | `ready` | 1.2 대기 자세 | 그리퍼 카메라가 도로를 내려다보는 자세 |
 | `rest` | 1.3 종료 자세 | 팔을 접어서, 토크를 꺼도 떨어지지 않는 자세 |
+| `above_red`, `red` | 1.4 빨강 공 (왼쪽) | 공 위 약 5cm / 그리퍼를 벌린 채 공을 감싸는 높이 |
+| `above_blue`, `blue` | 1.4 파랑 공 (오른쪽) | 공 위 약 5cm / 그리퍼를 벌린 채 공을 감싸는 높이 |
+| `above_basket`, `basket` | 1.4 자동차 바구니 | 바구니 위 (공을 든 채 지나가도 안 부딪힘) / 공을 놓는 높이 |
+
+- 자세로 갈 때 그리퍼는 그대로 둔다. 열고 닫기는 `grip()` 으로 따로 한다.
+- 관절이 가동범위 끝(0%·100%)에 저장돼 있으면 끝에서 `EDGE_MARGIN`(2%)만큼 안쪽으로 보낸다. 끝에 대고 밀어서 덜덜 떨리는 것을 막는다.
+
+## 공 싣기 순서 (1.4, 1.5)
+
+1. `above_<색>` → 그리퍼 열기 → `<색>` (천천히) → 그리퍼 닫기 → `above_<색>`
+2. `above_basket` → `basket` (천천히) → 그리퍼 열기 → `above_basket`
+3. `ready` 로 돌아와 카메라가 바구니를 본다 → 들어갔는지 확인 (**B의 카메라**, 시험할 때는 사람이 y/n)
+4. 안 들어갔으면 1부터 다시, 최대 3번. 성공이면 `"success"`, 3번 모두 실패면 `"fail"` 을 자동차에 보낸다 (1.9에서 연결)
+
+- 아직 정하지 않은 것 (B와 협의): 카메라 확인 결과를 A 코드에 어떻게 넘겨줄지. 지금은 `load_with_retry(color, is_loaded)` 의 `is_loaded` 함수 자리만 비워 두었다.
+- 실패한 공이 원래 자리에 남아 있다고 가정하고 같은 자리를 다시 집는다. (TODO: 실기 확인 필요)
 
 - 안전 종료 순서: 하던 동작 멈춤 → `ready` → `rest` → 토크 끄기 → 연결 해제
 - 팔을 든 자세에서 토크를 끄면 중력 때문에 떨어지므로 `rest`에서 끈다. `rest`가 없으면 경고를 띄우고 2초 뒤 그 자리에서 끈다.
@@ -68,6 +85,8 @@ docker compose -f docker/docker-compose.arm.yml run --rm arm      # 컨테이너
 python3 arm/arm_control/scripts/teach_pose.py rest                 # 접힌 자세 저장
 python3 arm/arm_control/scripts/teach_pose.py ready                # 대기 자세 저장
 python3 arm/arm_control/scripts/go_ready.py                        # 대기 자세로 → Ctrl+C 로 안전 종료
+python3 arm/arm_control/scripts/teach_pose.py above_red            # 1.4 자세 6개도 같은 방법으로
+python3 arm/arm_control/scripts/test_load.py red                   # 1.4 + 1.5 시험
 ```
 
 PC에서 팔 없이 시험할 때는 가상 팔을 쓴다 (`ARM_PORT=fake`). Windows에서는 `python -X utf8` 로 실행한다 (캘리브레이션 파일의 한글).
@@ -88,8 +107,8 @@ PC에서 팔 없이 시험할 때는 가상 팔을 쓴다 (`ARM_PORT=fake`). Win
 ## 진행 상황
 
 - [x] 1.1 모터 연결 테스트 — 2026-11-09 실기 확인: 모터 6개 모두 OK, 11.9V(팔로워), 위치가 모두 캘리브레이션 범위 안
-- [ ] 1.2 대기 자세 — 코드 준비 (`go_ready`), 가상 팔 확인, 실기 티칭 전
-- [ ] 1.3 안전 종료 — 코드 준비 (`shutdown`), 가상 팔 확인, 실기 확인 전
-- [ ] 1.4 공 집기·넣기
-- [ ] 1.5 3차 재시도
+- [x] 1.2 대기 자세 — 2026-11-09 `ready` 티칭, 실기 동작 확인
+- [x] 1.3 안전 종료 — 2026-11-09 실기 확인. 끝값 때문에 종료 시 덜덜거림 → `EDGE_MARGIN` 추가 (실기 재확인 전)
+- [ ] 1.4 공 집기·넣기 — 코드 준비 (`load_ball`), 가상 팔 확인, 실기 티칭 전
+- [ ] 1.5 3차 재시도 — 코드 준비 (`load_with_retry`), 가상 팔 확인. 카메라 확인은 B와 연결 필요
 - [ ] 1.9 전체 순서 (B와 함께)
