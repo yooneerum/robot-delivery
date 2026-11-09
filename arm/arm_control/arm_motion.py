@@ -212,8 +212,10 @@ class Arm:
             print("[arm] 카메라 없이 티칭한 바구니 위치를 씁니다")
             return NO_SHIFT
 
+        # 둘러볼 자리: 뻗기 줄마다 몸통을 가운데 → 좌우로 점점 크게
+        spots = [(base, reach) for reach in cfg.BASKET_SEARCH_REACH for base in cfg.BASKET_SEARCH_BASE]
         for round_no in range(1, cfg.BASKET_SEARCH_ROUNDS + 1):
-            for offset in cfg.BASKET_SEARCH_OFFSETS:
+            for offset in spots:
                 if offset != NO_SHIFT:
                     print(f"[arm] 바구니 둘러보기: 몸통 {offset[0]:+d}, 뻗기 {offset[1]:+.1f}")
                     self.go_shifted(f"above_{target}", offset, target)
