@@ -1,0 +1,60 @@
+"""주행 노드 설정값 (C 담당).
+
+여기 있는 숫자는 모두 실측해서 바꿔야 하는 값이다 (CLAUDE.md 11-3).
+원본 값은 recovered 코드(example/self_driving/self_driving.py)에서 가져왔다.
+"""
+
+# ===== 보드 / 모터 토픽 (원본 코드로 확인, 실기 토픽 이름은 아직 미확인) =====
+# odom_publisher_node 가 'controller/cmd_vel' 을 구독 → 모터. 속도 제한 없음.
+CMD_VEL_TOPIC = '/controller/cmd_vel'
+# ros_robot_controller_node 의 '~/button' (ButtonState: id, state)
+BUTTON_TOPIC = '/ros_robot_controller/button'          # TODO: 실기 확인 필요 (ros2 topic list)
+ENABLE_RECEPTION_TOPIC = '/ros_robot_controller/enable_reception'  # TODO: 실기 확인 필요
+CAMERA_TOPIC = '/ascamera/camera_publisher/rgb0/image'
+RESULT_IMAGE_TOPIC = '~/image_result'
+
+# ===== 출발 스위치 (규정 3) =====
+START_BUTTON_ID = 1        # KEY1. TODO: 실기 확인 필요
+BUTTON_PRESSED_STATE = 0   # SDK 주석: 0=눌림, 1=뗌. 노드에서 값이 바뀌는지 TODO: 실기 확인 필요
+
+# ===== 속도 (m/s, rad/s) =====
+MAX_LINEAR = 0.3           # /controller/cmd_vel 에는 제한이 없으므로 직접 자른다
+MAX_ANGULAR = 1.0
+NORMAL_SPEED = 0.1         # 원본 normal_speed
+SLOW_SPEED = 0.06          # 원본은 0.1 (=normal 과 같아 감속이 없었음). 실측 필요
+APPROACH_SPEED = 0.06      # 상차 구역 접근 속도. TODO: 상차 구역을 어떻게 알지 미정
+
+# ===== 차선 추종 (원본 lane_detect + self_driving 값) =====
+LANE_COLOR = 'yellow'
+LAB_CONFIG_PATH = '/home/ubuntu/software/lab_tool/lab_config.yaml'
+LANE_SETPOINT_X = 130      # 차가 차선 가운데 있을 때 노란 선의 x (ROI 0~320 기준)
+LANE_TURN_RIGHT_X = 150    # 이보다 크면 강한 우회전
+LANE_TURN_RIGHT_COUNT = 5  # 연속 프레임 수
+TURN_RIGHT_ANGULAR = -0.45
+PID_KP, PID_KI, PID_KD = 0.4, 0.0, 0.05
+PID_OUTPUT_LIMIT = 0.1
+LANE_LOST_GRACE_SEC = 0.5  # 차선을 놓쳐도 이 시간 동안은 마지막 명령 유지, 넘으면 정지 (규정 1)
+IMAGE_TIMEOUT_SEC = 1.0    # 카메라 영상이 이 시간 넘게 안 오면 정지
+
+# ===== 제어 주기 =====
+CONTROL_HZ = 20.0
+
+# ===== 상차 (CLAUDE.md 4절) =====
+STOP_SETTLE_SEC = 0.5      # 정지 명령 후 이 시간이 지나면 '완전히 멈춤'으로 보고 /car/stopped 전송
+STOPPED_REPEAT_SEC = 1.0   # 결과가 올 때까지 /car/stopped 재전송 간격
+
+# ===== 횡단보도 / 신호등 / 표지판 (규정 6, 8, 9) =====
+CROSSWALK_STOP_SEC = 2.0       # 횡단보도 앞 정지 시간. TODO: 규정상 정지 시간 확인
+CROSSWALK_COOLDOWN_SEC = 5.0   # 출발 후 같은 횡단보도를 다시 잡지 않도록 무시하는 시간
+STOP_SIGN_SEC = 2.0            # TODO: STOP 표지판 동작 팀 확인 필요
+
+# ===== 방향 전환 (규정 7, 8) — 트랙 모양을 모르므로 시간 기반 임시값 =====
+TURN_ANGULAR = 0.6             # TODO: 실측
+TURN_LINEAR = 0.08
+TURN_SEC = 1.5
+STRAIGHT_THROUGH_SEC = 1.5     # 교차로 직진 시 차선 무시하고 직진하는 시간
+
+# ===== 주차 (규정 10) — Mecanum 옆이동 =====
+PARK_FORWARD_SEC = 0.0         # TODO: 주차 구역 모양 보고 결정
+PARK_STRAFE_Y = -0.2           # 원본 park_action: y=-0.2 로 0.38/0.2 초
+PARK_STRAFE_SEC = 0.38 / 0.2
