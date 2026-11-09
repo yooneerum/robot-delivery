@@ -247,12 +247,20 @@ class DriveNode(Node):
         if self.state != DRIVE or not self._sign_ready('arrow:' + arrow):
             return
         # 규정 7: 노란 LED 점멸(D) → 그 방향으로 주행
+        # D 의 인식은 화살표를 지나기 몇 초 전에 보내므로, LED 는 바로 켜고
+        # ARROW_LEAD_SEC 동안 직진한 뒤 회전한다 (점멸 → 회전 순서도 함께 지켜짐)
         if arrow == 'LEFT':
-            self.start_maneuver([(C.TURN_LINEAR, 0.0, C.TURN_ANGULAR, C.TURN_SEC)], led='TURN LEFT')
+            sign, led = 1.0, 'TURN LEFT'
         elif arrow == 'RIGHT':
-            self.start_maneuver([(C.TURN_LINEAR, 0.0, -C.TURN_ANGULAR, C.TURN_SEC)], led='TURN RIGHT')
+            sign, led = -1.0, 'TURN RIGHT'
         else:
             self.get_logger().warn(f'알 수 없는 arrow: {msg.data!r}')
+            return
+        steps = []
+        if C.ARROW_LEAD_SEC > 0:
+            steps.append((C.NORMAL_SPEED, 0.0, 0.0, C.ARROW_LEAD_SEC))
+        steps.append((C.TURN_LINEAR, 0.0, sign * C.TURN_ANGULAR, C.TURN_SEC))
+        self.start_maneuver(steps, led=led)
 
     # ================= 제어 주기 =================
     def on_timer(self):

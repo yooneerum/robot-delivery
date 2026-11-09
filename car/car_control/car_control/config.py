@@ -75,6 +75,7 @@ TURN_ANGULAR = 0.6             # TODO: 실측
 TURN_LINEAR = 0.08
 TURN_SEC = 1.5
 STRAIGHT_THROUGH_SEC = 1.5     # 교차로 직진 시 차선 무시하고 직진하는 시간
+ARROW_LEAD_SEC = 1.5           # /car/arrow 수신 후 노랑 점멸을 켠 채 회전 전까지 직진하는 시간 (D 인식이 화살표 몇 초 전에 옴). 0 이면 바로 회전. TODO: 실측
 
 # ===== 주차 (규정 10) — Mecanum 옆이동 =====
 PARK_FORWARD_SEC = 0.0         # TODO: 주차 구역 모양 보고 결정
