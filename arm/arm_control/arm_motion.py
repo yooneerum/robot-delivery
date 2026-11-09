@@ -89,7 +89,37 @@ class Arm:
         # SDK 의 go_pose 는 끝값을 그대로 쓰므로, 같은 일을 하는 SDK 내부 함수를 직접 부른다
         self.bot._move_positions(targets, speed)
         if not self.bot.wait_until_settled(timeout=cfg.MOVE_TIMEOUT_SEC):
+            # 아직 움직이는 중이면 처짐 보정을 하지 않는다 (움직이는 관절을 더 밀면 지나침)
             print(f"[arm] 경고: '{label}' 에 {cfg.MOVE_TIMEOUT_SEC}초 안에 도착하지 못했습니다")
+            return
+        if cfg.SAG_CORRECTION:
+            self._fix_sag(targets)
+
+    def _fix_sag(self, targets):
+        """처짐 보정: 목표보다 덜 간 관절은 모자란 만큼 목표를 더 넘겨 보낸다.
+
+        예) 목표 2191, 실제 2217 (26 덜 감) → 2191 - 26 = 2165 를 보내면 실제가 2191 근처에 선다.
+        """
+        goals = dict(targets)
+        for _ in range(cfg.SAG_ROUNDS):
+            now = self.bot.positions()
+            changed = False
+            for joint, target in targets.items():
+                if now.get(joint) is None:
+                    continue
+                miss = target - now[joint]                  # 목표까지 모자란 양 (+/-)
+                if abs(miss) <= cfg.SAG_TOLERANCE:
+                    continue
+                # 처음 목표에서 너무 멀리 넘겨 보내지 않게 제한
+                new_goal = goals[joint] + miss
+                new_goal = max(target - cfg.SAG_MAX_FIX, min(target + cfg.SAG_MAX_FIX, new_goal))
+                if new_goal != goals[joint]:
+                    goals[joint] = new_goal
+                    changed = True
+            if not changed:
+                return
+            self.bot._move_positions(goals, cfg.SPEED_SLOW)
+            self.bot.wait_until_settled(timeout=3)
 
     def _pose_targets(self, name, edge_margin=0.0):
         """저장한 자세 → 관절 1~5 의 목표 위치(원시값). 끝값은 edge_margin 만큼 안쪽으로"""
@@ -186,10 +216,19 @@ class Arm:
         self.bot.wait_until_settled(timeout=6)
         time.sleep(cfg.GRIP_WAIT_SEC)
 
-    def load_ball(self, color):
+    def holding_ball(self):
+        """그리퍼에 공이 있는지: 닫은 뒤 공 크기만큼 덜 닫혀 있으면 True"""
+        percent = self.bot.gripper_percent()
+        print(f"[arm] 그리퍼 {percent}% 열림 (헛잡음 기준 {cfg.GRIP_EMPTY_PERCENT}% 이하)")
+        return percent is not None and percent > cfg.GRIP_EMPTY_PERCENT
+
+    def load_ball(self, color, basket_shift=None):
         """1.4 공 한 번 싣기: 바구니 위치를 카메라로 찾고 → color 공을 집어 → 바구니에 넣고 → 대기 자세.
 
-        돌려주는 값: 공을 넣는 동작까지 했으면 True, 바구니를 못 찾아 공을 집지 않았으면 False.
+        basket_shift: 이미 찾아 둔 바구니 '옮김'. 주면 바구니 찾기를 건너뛴다 (재시도할 때 시간 절약).
+        돌려주는 값: (넣는 동작까지 했는지, 바구니 옮김)
+            - 바구니를 못 찾으면 (False, None): 공을 집지 않는다
+            - 공을 헛잡으면 (False, 바구니 옮김): 바구니에 가지 않고 바로 끝낸다
         바구니에 실제로 들어갔는지는 따로 확인한다 (load_with_retry 의 is_loaded).
         주의: 자동차가 완전히 멈춘 뒤(/car/stopped)에만 부른다 (1.9 에서 연결).
         """
@@ -199,11 +238,12 @@ class Arm:
         basket = cfg.BASKET_TARGET
 
         # 1) 바구니 찾기: 공을 쥐기 전에 본다 (쥔 공이 카메라를 가리지 않게)
-        basket_shift = self.locate_basket()
         if basket_shift is None:
-            print("[arm] 바구니를 찾지 못해 이번 시도는 공을 집지 않습니다")
-            self.go_ready()
-            return False
+            basket_shift = self.locate_basket()
+            if basket_shift is None:
+                print("[arm] 바구니를 찾지 못해 이번 시도는 공을 집지 않습니다")
+                self.go_ready()
+                return False, None
 
         # 2) 집기: 공 자리는 고정이라 티칭 위치 그대로
         #    공 위 → 그리퍼 열기 → (필요하면 카메라로 맞추기) → 내려가기 → 닫기 → 들어 올리기
@@ -218,6 +258,11 @@ class Arm:
         self.grip(cfg.GRIPPER_CLOSE)
         self.go_shifted(f"above_{color}", ball_shift, color, slow)
 
+        # 들어 올린 뒤 공이 있는지 확인: 헛잡았으면 바구니에 가지 않는다 (시간 절약)
+        if not self.holding_ball():
+            print("[arm] 공을 헛잡았습니다. 바구니에 가지 않고 이번 시도를 끝냅니다")
+            return False, basket_shift
+
         # 3) 넣기: 찾아 둔 만큼 옮긴 바구니 위 → 내려가기 → 열기 → 올라오기
         self.go_shifted(f"above_{basket}", basket_shift, basket, fast)
         self.go_shifted(basket, basket_shift, basket, slow)
@@ -226,7 +271,7 @@ class Arm:
 
         # 4) 대기 자세로 돌아온다
         self.go_ready()
-        return True
+        return True, basket_shift
 
     # ── 1.5 재시도 ───────────────────────────────────────────────────
     def load_with_retry(self, color, is_loaded):
@@ -237,9 +282,10 @@ class Arm:
         돌려주는 값: (성공했는지, 몇 번 시도했는지)
             → 자동차에 보낼 결과: 성공이면 "success", 3번 모두 실패면 "fail"
         """
+        basket_shift = None      # 한 번 찾은 바구니 위치는 다음 시도에도 쓴다 (자동차는 멈춰 있음)
         for attempt in range(1, cfg.MAX_TRIES + 1):
             print(f"[arm] {color} 공 싣기 {attempt}차 시도")
-            done = self.load_ball(color)
+            done, basket_shift = self.load_ball(color, basket_shift)
             if done and is_loaded():
                 print(f"[arm] 성공 ({attempt}차)")
                 return True, attempt
