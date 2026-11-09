@@ -8,6 +8,7 @@
   WAIT_START --(보드 버튼 KEY1 또는 /start_switch)--> DRIVE
   DRIVE --(/arm/stop_request)--> LOADING --(/arm/load_result 또는 90초)--> DRIVE
   DRIVE --(/car/crosswalk True)--> CROSSWALK_STOP --(정지 시간 후)--> DRIVE
+        (교차로 앞 횡단보도에서만 멈춤: 멈춘 다음에 오는 횡단보도 = 교차로 건너편은 통과)
   DRIVE --(/car/traffic RED)--> TRAFFIC_STOP --(GREEN)--> DRIVE
   DRIVE --(/car/sign, /car/arrow)--> MANEUVER --(시간 끝)--> DRIVE
   DRIVE --(/car/sign PARKING)--> MANEUVER(주차) --> PARKED (/led_cmd PARKED)
@@ -15,6 +16,8 @@
 안전 규칙
 - 제어 타이머가 매 주기 반드시 속도를 publish 한다 (원본은 차선을 놓치면 publish 를 안 해서 계속 달렸음)
 - 차선을 LANE_LOST_GRACE_SEC 이상 놓치면 정지 (규정 1)
+- 영상이 늦게 와도 IMAGE_TIMEOUT_SEC 까지는 마지막 명령으로 계속 간다 (yolov5 부하로 멈춤↔출발 반복 방지)
+- 같은 카메라 프레임은 한 번만 처리한다 (제어 20Hz > 카메라 15fps, 늦을 때 CPU 낭비 방지)
 - Ctrl+C 시 정지 명령을 보내고 끝낸다 (CLAUDE.md 11-4)
 - LED 는 직접 켜지 않는다. /led_cmd 로만 요청한다 (녹/적은 D 노드가 속도를 보고 자동 처리)
 """
@@ -90,6 +93,8 @@ class DriveNode(Node):
         self.pid = PID(C.PID_KP, C.PID_KI, C.PID_KD, setpoint=C.LANE_SETPOINT_X)
         self.latest_image = None
         self.latest_image_time = 0.0
+        self.processed_image = None       # 마지막으로 처리한 프레임 (같은 프레임 두 번 처리 안 함)
+        self.last_follow_twist = Twist()
         self.last_lane_twist = Twist()
         self.last_lane_time = 0.0
 
@@ -98,7 +103,10 @@ class DriveNode(Node):
         self.state_since = time.monotonic()
         self.loaded_done = False          # 상차는 한 번만
         self.stopped_sent_at = 0.0
-        self.crosswalk_ignore_until = 0.0
+        # 횡단보도 쌍: None → (첫 번째에서 정지) → LEAVE_FIRST → (다음 횡단보도 보임) → SKIP_SECOND → (지나감) → None
+        self.cw_phase = None
+        self.cw_phase_since = 0.0
+        self.cw_last_seen = -1e9
         self.last_traffic = None
         self.sign_last_time = {}
         self.maneuver_steps = []          # [(linear_x, linear_y, angular_z, sec), ...]
@@ -204,8 +212,26 @@ class DriveNode(Node):
         self.stopped_pub.publish(Bool(data=False))
         self.set_state(DRIVE)
 
+    def set_cw_phase(self, phase, reason):
+        if phase != self.cw_phase:
+            self.get_logger().info(f'횡단보도 {self.cw_phase} -> {phase} ({reason})')
+            self.cw_phase = phase
+            self.cw_phase_since = time.monotonic()
+
     def on_crosswalk(self, msg):
-        if msg.data and self.state == DRIVE and time.monotonic() > self.crosswalk_ignore_until:
+        # 규정 6: 교차로 앞 횡단보도에서만 멈추고, 교차로를 건넌 뒤의 횡단보도(쌍의 두 번째)는 통과
+        if not msg.data:
+            return
+        now = time.monotonic()
+        new_sighting = now - self.cw_last_seen > C.CROSSWALK_GAP_SEC  # 한동안 안 보이다 다시 보임 = 다른 횡단보도
+        self.cw_last_seen = now
+        if self.cw_phase == 'LEAVE_FIRST':
+            if new_sighting and now - self.cw_phase_since > C.CROSSWALK_FIRST_CLEAR_SEC:
+                self.set_cw_phase('SKIP_SECOND', '교차로 건너편 횡단보도 → 통과')
+            return
+        if self.cw_phase == 'SKIP_SECOND':
+            return
+        if self.state == DRIVE:
             self.set_state(CROSSWALK_STOP)
 
     def on_traffic(self, msg):
@@ -230,7 +256,12 @@ class DriveNode(Node):
         if sign == 'STRAIGHT':
             self.start_maneuver([(C.NORMAL_SPEED, 0.0, 0.0, C.STRAIGHT_THROUGH_SEC)])
         elif sign == 'RIGHT':
-            self.start_maneuver([(C.TURN_LINEAR, 0.0, -C.TURN_ANGULAR, C.TURN_SEC)])
+            # 우회전 표지판도 오른쪽 노랑 점멸 (D 의 LED 노드가 TURN RIGHT 처리, 끝나면 TURN OFF)
+            steps = []
+            if C.SIGN_LEAD_SEC > 0:
+                steps.append((C.NORMAL_SPEED, 0.0, 0.0, C.SIGN_LEAD_SEC))
+            steps.append((C.TURN_LINEAR, 0.0, -C.TURN_ANGULAR, C.TURN_SEC))
+            self.start_maneuver(steps, led='TURN RIGHT')
         elif sign == 'PARKING':
             steps = []
             if C.PARK_FORWARD_SEC > 0:
@@ -275,6 +306,7 @@ class DriveNode(Node):
 
         elif self.state == DRIVE:
             twist = self.lane_follow(now)
+            self.update_crosswalk_pair(now)
 
         elif self.state == LOADING:
             # 정지 유지 → 멈춘 뒤 /car/stopped True 반복 전송 → 결과 대기 (상한 시간)
@@ -287,11 +319,13 @@ class DriveNode(Node):
 
         elif self.state == CROSSWALK_STOP:
             if self.elapsed() >= C.CROSSWALK_STOP_SEC:
-                self.crosswalk_ignore_until = now + C.CROSSWALK_COOLDOWN_SEC
+                self.set_cw_phase('LEAVE_FIRST', '정지 끝, 출발')
                 self.set_state(TRAFFIC_STOP if self.last_traffic == 'RED' else DRIVE)
 
         elif self.state == TRAFFIC_STOP:
-            pass  # GREEN 을 받으면 on_traffic 에서 DRIVE 로. TODO: GREEN 을 영영 못 받을 때 대책
+            if self.cw_phase == 'LEAVE_FIRST':
+                self.cw_phase_since = now  # 빨간불로 서 있는 시간은 횡단보도 쌍 시간 초과에 넣지 않음
+            # GREEN 을 받으면 on_traffic 에서 DRIVE 로. TODO: GREEN 을 영영 못 받을 때 대책
 
         elif self.state == SIGN_STOP:
             if self.elapsed() >= C.STOP_SIGN_SEC:
@@ -304,6 +338,14 @@ class DriveNode(Node):
             pass
 
         self.publish_cmd(twist)
+
+    def update_crosswalk_pair(self, now):
+        if self.cw_phase == 'SKIP_SECOND' and now - self.cw_last_seen > C.CROSSWALK_GAP_SEC:
+            self.set_cw_phase(None, '건너편 횡단보도 지나감')
+        elif self.cw_phase == 'LEAVE_FIRST':
+            if now - self.cw_phase_since > C.CROSSWALK_PAIR_TIMEOUT_SEC:
+                # 건너편 횡단보도를 못 보고 끝남 (예: 교차로에서 회전). 다음 횡단보도는 다시 멈춤
+                self.set_cw_phase(None, '건너편 횡단보도 안 보임, 시간 초과')
 
     def run_maneuver(self, now):
         while self.maneuver_steps:
@@ -328,10 +370,18 @@ class DriveNode(Node):
 
     def lane_follow(self, now):
         if self.latest_image is None or now - self.latest_image_time > C.IMAGE_TIMEOUT_SEC:
-            # 카메라 영상이 안 오면 앞을 못 보므로 정지 (규정 1)
+            # 카메라 영상이 오래 안 오면 앞을 못 보므로 정지 (규정 1)
             self.get_logger().warn('카메라 영상 없음 → 정지', throttle_duration_sec=2.0)
             self.pid.clear()
             return Twist()
+        if self.latest_image is self.processed_image:
+            # 새 프레임이 아직 안 옴 (늦게 오는 중): 멈추지 않고 직전 명령 유지
+            return self.last_follow_twist
+        self.processed_image = self.latest_image
+        self.last_follow_twist = self._lane_follow_frame(now)
+        return self.last_follow_twist
+
+    def _lane_follow_frame(self, now):
         rgb = np.asarray(self.bridge.imgmsg_to_cv2(self.latest_image, 'rgb8'), dtype=np.uint8)
         binary = self.lane.get_binary(rgb)
         result, _angle, lane_x = self.lane(binary, rgb.copy())

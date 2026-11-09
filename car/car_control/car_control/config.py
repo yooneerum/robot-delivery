@@ -52,11 +52,15 @@ LANE_MAX_JUMP_PX = 80      # 따라가던 선에서 한 프레임에 이보다 �
 LANE_ROI_X_MAX = 640       # 차선 찾는 영역 x 끝. 원본 320(왼쪽 절반)은 오른쪽 커브에서 선이 영역 밖으로 나가 멈췄음
 # 우회전 중 선을 놓쳤을 때: 바로 서면 화면이 안 바뀌어 영영 못 감 → 이 시간 동안 천천히 계속 돌며 선을 다시 찾음
 # 그래도 못 찾으면 정지 (규정 1 과의 절충). TODO: 실측
-LANE_LOST_TURN_SEC = 1.5
+LANE_LOST_TURN_SEC = 3.0     # 2026-11-09: 1.5 → 3.0 (LANE_LOST_GRACE_SEC 를 1.5 로 늘려서 그보다 커야 의미 있음)
 LANE_LOST_TURN_LINEAR = 0.05
 LANE_TRACK_RESET_FRAMES = 10  # 이 프레임 수만큼 선을 놓치면 추적을 버리고 가장 왼쪽 선을 다시 잡음
-LANE_LOST_GRACE_SEC = 0.5  # 차선을 놓쳐도 이 시간 동안은 마지막 명령 유지, 넘으면 정지 (규정 1)
-IMAGE_TIMEOUT_SEC = 1.0    # 카메라 영상이 이 시간 넘게 안 오면 정지
+# 차선을 놓쳐도 이 시간 동안은 마지막 명령 유지, 넘으면 정지 (규정 1)
+# 2026-11-09: 0.5 → 1.5. yolov5 를 같이 돌리면 프레임이 늦게 와서 0.5 로는 멈춤↔출발이 반복됨 (원본은 무한정 유지)
+LANE_LOST_GRACE_SEC = 1.5
+# 카메라 영상이 이 시간 넘게 안 오면 정지. 그 전까지는 직전 명령으로 계속 감
+# 2026-11-09: 1.0 → 3.0 (yolov5 부하로 영상이 늦을 때 멈추지 않게)
+IMAGE_TIMEOUT_SEC = 3.0
 
 # ===== 제어 주기 =====
 CONTROL_HZ = 20.0
@@ -67,7 +71,10 @@ STOPPED_REPEAT_SEC = 1.0   # 결과가 올 때까지 /car/stopped 재전송 간�
 
 # ===== 횡단보도 / 신호등 / 표지판 (규정 6, 8, 9) =====
 CROSSWALK_STOP_SEC = 2.0       # 횡단보도 앞 정지 시간. TODO: 규정상 정지 시간 확인
-CROSSWALK_COOLDOWN_SEC = 5.0   # 출발 후 같은 횡단보도를 다시 잡지 않도록 무시하는 시간
+# 횡단보도 쌍: 교차로 앞 횡단보도에서만 멈추고, 교차로 건너편 횡단보도는 통과 (이전 CROSSWALK_COOLDOWN_SEC 5초 대신)
+CROSSWALK_GAP_SEC = 1.5            # 감지가 이 시간 넘게 끊겼다가 다시 오면 '다른 횡단보도'. 인식 속도(Hz)보다 충분히 길게. TODO: 실측
+CROSSWALK_FIRST_CLEAR_SEC = 2.0    # 정지 후 출발하고 이 시간 안의 감지는 멈췄던 그 횡단보도로 봄. TODO: 실측
+CROSSWALK_PAIR_TIMEOUT_SEC = 15.0  # 출발 후 이 시간 안에 건너편 횡단보도가 안 보이면 쌍을 끝냄 (다음 횡단보도는 다시 멈춤). TODO: 실측
 STOP_SIGN_SEC = 2.0            # TODO: STOP 표지판 동작 팀 확인 필요
 
 # ===== 방향 전환 (규정 7, 8) — 트랙 모양을 모르므로 시간 기반 임시값 =====
@@ -75,6 +82,7 @@ TURN_ANGULAR = 0.6             # TODO: 실측
 TURN_LINEAR = 0.08
 TURN_SEC = 1.5
 STRAIGHT_THROUGH_SEC = 1.5     # 교차로 직진 시 차선 무시하고 직진하는 시간
+SIGN_LEAD_SEC = 0.0            # 우회전 표지판: 점멸 켠 뒤 회전 전까지 직진하는 시간. 0 이면 점멸과 동시에 회전. TODO: 실측
 ARROW_LEAD_SEC = 1.5           # /car/arrow 수신 후 노랑 점멸을 켠 채 회전 전까지 직진하는 시간 (D 인식이 화살표 몇 초 전에 옴). 0 이면 바로 회전. TODO: 실측
 
 # ===== 주차 (규정 10) — Mecanum 옆이동 =====

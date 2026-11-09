@@ -6,7 +6,8 @@
 자동차가 **KEY1 버튼으로 출발해 바깥 노란 선을 따라 트랙을 안정적으로 도는 것**까지 실기로 확인했다.
 표지판·상차·주차는 주행 쪽 틀만 있고, D의 인식 노드와 합친 뒤 시험해야 한다.
 PR [yooneerum/robot-delivery#17](https://github.com/yooneerum/robot-delivery/pull/17) (`feature/C-drive-node` → `dev`)이 D의 리뷰를 기다리는 중이다.
-원본 yolov5 표지판 인식이 쓸 만한지 보려고 **시험용 브리지**(`sign_bridge_test`, `feature/C-sign-follow`)를 만들었다. 실기 미시험.
+원본 yolov5 표지판 인식이 쓸 만한지 보려고 **시험용 브리지**(`sign_bridge_test`, `feature/C-sign-follow`)를 만들었다.
+실기에서 yolov5를 같이 켜니 주행이 멈춤↔출발을 반복하고 화면·SSH가 끊겨서, 늦을 때 멈추지 않게 고치고 횡단보도는 교차로 앞 것만 멈추도록 바꿨다 (실기 미시험).
 
 ---
 
@@ -68,6 +69,9 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 - **LED**: 직접 켜지 않음. `/led_cmd`로만 요청 (`TURN LEFT/RIGHT`, `TURN OFF`, `PARKED`)
 - **바닥 화살표 (규정 7)**: `/car/arrow` 받으면 `TURN LEFT/RIGHT`를 바로 보내고 `ARROW_LEAD_SEC`(1.5초) 직진 → 회전 → `TURN OFF`. D(성완님) 인식이 화살표 몇 초 전에 오므로 너무 일찍 돌지 않게 (D 요청, 실기 미시험)
 - 실측이 필요한 숫자는 모두 `config.py`에 모음
+- **횡단보도 쌍 (규정 6)**: 교차로 앞 횡단보도에서만 2초 정지, 출발 뒤 다음에 보이는 횡단보도(교차로 건너편)는 통과. 감지가 `CROSSWALK_GAP_SEC`(1.5초) 넘게 끊겼다 다시 오면 다른 횡단보도로 봄. 출발 후 15초 안에 건너편이 안 보이면 쌍을 끝냄. 실기 미시험
+- **늦을 때 계속 가기**: yolov5와 같이 돌리면 프레임이 늦게 와서 멈춤↔출발이 반복됨 → 같은 프레임은 한 번만 처리하고(CPU 절약) 새 프레임이 올 때까지 직전 명령 유지. 정지 기준 완화: 영상 없음 1.0→3.0초, 차선 놓침 0.5→1.5초 (규정 1과의 절충). 실기 미시험
+- **우회전 표지판 점멸 (규정 8)**: `/car/sign RIGHT` 받으면 `TURN RIGHT` 점멸 켜고 회전 → `TURN OFF`. `SIGN_LEAD_SEC`(0초) 직진 후 회전. 실기 미시험
 - **결과 영상 배터리 표시**: `/car_drive/image_result` 우측 상단에 `BAT 7.85V` (초록 ≥7.4V, 노랑 ≥7.0V, 빨강 미만, 5초간 값 없으면 `BAT --`). 주행 판단에는 안 씀. 실기 미시험
 - **[시험용] 표지판 브리지** `sign_bridge_test.py` (`signs:=true` 로 실행)
   - 원본 yolov5(`/yolov5_ros2/object_detect`) → `/car/sign`(RIGHT·STRAIGHT·PARKING), `/car/crosswalk`, `/car/traffic`
@@ -85,6 +89,8 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 | 결과 영상(선 추적 상자) 웹 스트림 | ⬜ 미확인 |
 | 원본 yolov5 인식 품질 (`[인식]` 로그) | ⬜ 시험용 브리지로 확인 예정 |
 | 표지판 따라 회전·직진·주차 (시험용 브리지) | ⬜ 실기 미시험 |
+| 원본 yolov5 + 주행 동시 실행 | ❌ 멈춤↔출발 반복, 화면·SSH 끊김, LED 녹/적 불안정 → 늦을 때 계속 가도록 수정 (재시험 필요) |
+| 횡단보도 쌍 (앞 정지·건너편 통과) | ⬜ 실기 미시험 |
 | 표지판·화살표·횡단보도·신호등 반응 | ⬜ D 인식과 합친 뒤 |
 | 화살표 직진 선행 시간 `ARROW_LEAD_SEC` | ⬜ 실측 필요 (D 인식은 녹화 영상 4/4 성공) |
 | 상차 정지·ACK | ⬜ 로봇팔과 통신 시험 때 |
@@ -123,3 +129,4 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 | `dfe0bf4` | 진행 상황 문서(PROGRESS.md) + C 전용 갱신 규칙 |
 | (`feature/C-sign-follow`) | 시험용 표지판 브리지 `sign_bridge_test` + launch `signs:=true` |
 | (`feature/C-sign-follow`) | 화살표: 노랑 점멸 먼저, `ARROW_LEAD_SEC` 직진 후 회전 |
+| (`feature/C-sign-follow`) | 횡단보도 쌍, 늦을 때 계속 가기, 우회전 표지판 점멸 |
