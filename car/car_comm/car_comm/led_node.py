@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+# 자동차 LED 전체 담당 노드 (D 성완)
+# - 주행 4 : 움직이면 초록, 멈추면 빨강 (속도 명령을 보고 자동으로)
+# - 주행 7 : /led_cmd "TURN LEFT"/"TURN RIGHT" → 그쪽 LED만 노랑 점멸, "TURN OFF" → 점멸 끝
+# - 주행 11: /led_cmd "PARKED" → 모든 LED 점멸, "RESET" → 처음 상태로
+
+import time
+
+import rclpy
+from rclpy.node import Node
+from rclpy.signals import SignalHandlerOptions        # Ctrl+C를 직접 처리하려고 사용
+from geometry_msgs.msg import Twist                   # 속도 명령 메시지
+from std_msgs.msg import String                       # /led_cmd 글자 메시지
+from ros_robot_controller_msgs.msg import RGBStates, RGBState   # 확장보드 색깔 LED 메시지
+
+from car_comm.topics import T, SOURCE                 # 팀 공통 토픽 이름 (interfaces/topics.py)
+
+# ===== 실측으로 확인한 값 (2026-11-09, chocopi) =====
+CMD_VEL_TOPIC = "/controller/cmd_vel"                 # 실기 확인. CLAUDE.md의 /cmd_vel과 다름 → 팀 합의 필요
+RGB_TOPIC = "/ros_robot_controller/set_rgb"           # 실기 확인. 확장보드 노드가 켜져 있어야 함
+LED_LEFT, LED_RIGHT = 1, 2                            # 실기 확인: 1번 왼쪽, 2번 오른쪽
+
+LED_CMD_TOPIC = T['TOPIC_LED_CMD']                    # interfaces/topics.py에서 가져옴
+
+GREEN = (0, 255, 0)
+RED = (255, 0, 0)
+YELLOW = (255, 200, 0)    # 실기 확인: 255,255,0은 초록빛, 255,150,0은 주황빛
+OFF = (0, 0, 0)
+PARKED_COLOR = YELLOW     # 주차 완료 때 깜빡일 색. TODO: 심사 기준에 색 지정이 있는지 확인
+BLINK_SEC = 0.5           # 0.5초 켜짐, 0.5초 꺼짐  # TODO: 실기 확인 필요
+
+# ===== 실측해서 바꿀 값 =====
+MOVE_THRESHOLD = 0.01     # 이 값보다 빠르면 "움직이는 중" (m/s, rad/s)  # TODO: 실기 확인 필요
+CMD_TIMEOUT_SEC = 0.5     # 이 시간 동안 속도 명령이 없으면 "멈춤"으로 본다  # TODO: 실기 확인 필요
+RESEND_SEC = 1.0          # 보드가 한 번 놓쳐도 괜찮도록 같은 색을 1초마다 다시 보냄
+
+
+class LedMotionNode(Node):
+    def __init__(self):
+        super().__init__("led_motion_node")
+        # 시험할 때 바퀴가 안 움직이는 가짜 토픽으로 바꿀 수 있게 설정값으로 둔다
+        topic = self.declare_parameter("cmd_vel_topic", CMD_VEL_TOPIC).value
+
+        self.rgb_pub = self.create_publisher(RGBStates, RGB_TOPIC, 10)       # LED로 보내는 창구
+        self.create_subscription(Twist, topic, self.on_cmd_vel, 10)          # 속도 명령 받는 창구
+        self.create_subscription(String, LED_CMD_TOPIC, self.on_led_cmd, 10) # C의 LED 요청 받는 창구
+
+        self.moving = False                 # 지금 움직이는 중인지
+        self.turn = None                    # 깜빡일 쪽: None / LED_LEFT / LED_RIGHT
+        self.parked = False                 # 주차 완료 점멸 중인지
+        self.last_cmd_time = 0.0            # 마지막으로 "움직여" 명령을 받은 시각
+        self.last_color = None              # 마지막으로 보낸 색
+        self.last_send_time = 0.0
+        self.create_timer(0.1, self.update)  # 0.1초마다 상태 확인
+
+        self.get_logger().info(f"속도 토픽 감시 시작: {topic}")
+        if SOURCE is None:
+            self.get_logger().warn("interfaces/topics.py를 못 찾아 임시 토픽 이름을 씁니다")
+
+    def on_cmd_vel(self, msg: Twist):
+        # 앞뒤(x)·옆(y, 메카넘 바퀴)·회전(z) 중 하나라도 움직이면 "움직이는 중"
+        speed = max(abs(msg.linear.x), abs(msg.linear.y), abs(msg.angular.z))
+        self.moving = speed > MOVE_THRESHOLD
+        if self.moving:
+            self.last_cmd_time = time.monotonic()
+
+    def on_led_cmd(self, msg: String):
+        cmd = msg.data.strip().upper()      # 앞뒤 빈칸 없애고 대문자로 맞춤
+        if cmd == "TURN LEFT":
+            self.turn = LED_LEFT
+        elif cmd == "TURN RIGHT":
+            self.turn = LED_RIGHT
+        elif cmd == "TURN OFF":
+            self.turn = None
+        elif cmd == "PARKED":
+            self.parked = True
+        elif cmd == "RESET":
+            self.turn, self.parked = None, False
+        else:
+            self.get_logger().warn(f"모르는 LED 요청: {msg.data!r}")   # 오타는 무시
+            return
+        self.get_logger().info(f"LED 요청: {cmd}")
+
+    def update(self):
+        now = time.monotonic()
+        # 명령이 한동안 안 오면 (주행 프로그램이 꺼졌어도) 멈춘 것으로 보고 빨강
+        if now - self.last_cmd_time > CMD_TIMEOUT_SEC:
+            self.moving = False
+        blink_on = int(now / BLINK_SEC) % 2 == 0      # 0.5초마다 켜짐/꺼짐 바뀜
+        base = GREEN if self.moving else RED           # 주행 4 기본 색
+
+        # 우선순위: 주차 완료 점멸 > 방향 노랑 점멸 > 초록/빨강
+        if self.parked:
+            left = right = PARKED_COLOR if blink_on else OFF
+        else:
+            left = right = base
+            blink = YELLOW if blink_on else OFF
+            if self.turn == LED_LEFT:
+                left = blink                # 왼쪽만 노랑 점멸, 오른쪽은 초록/빨강 유지
+            elif self.turn == LED_RIGHT:
+                right = blink
+
+        color = (left, right)
+        # 색이 바뀌었거나 1초가 지났을 때만 보냄 (보드에 너무 자주 보내지 않기)
+        if color != self.last_color or now - self.last_send_time > RESEND_SEC:
+            self.set_leds(left, right)
+            self.last_color = color
+            self.last_send_time = now
+
+    def set_leds(self, left, right):
+        # 왼쪽·오른쪽 LED에 각각 색을 보냄
+        msg = RGBStates()
+        msg.states = [RGBState(index=i, red=c[0], green=c[1], blue=c[2])
+                      for i, c in ((LED_LEFT, left), (LED_RIGHT, right))]
+        self.rgb_pub.publish(msg)
+
+    def set_both(self, color):
+        self.set_leds(color, color)
+
+
+def main():
+    # Ctrl+C를 ROS가 아니라 우리가 직접 받아서, 꺼지기 전에 LED를 끌 수 있게 한다
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    node = LedMotionNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.set_both(OFF)          # 종료할 때 LED 끄기 (CLAUDE.md 11-4 안전 종료)
+        time.sleep(0.2)             # 끄는 메시지가 나갈 시간
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
