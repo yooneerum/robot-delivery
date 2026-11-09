@@ -31,7 +31,7 @@ MIN_AREA = 30  # 원본과 같은 값. 이보다 작은 덩어리는 잡음으�
 
 
 class LaneDetector:
-    def __init__(self, color, lab_config_path, max_jump=40, reset_frames=10):
+    def __init__(self, color, lab_config_path, max_jump=40, reset_frames=10, roi_x_max=None):
         with open(lab_config_path, 'r') as f:
             lab_data = yaml.safe_load(f)
         rng = lab_data['lab']['Stereo'][color]
@@ -39,6 +39,8 @@ class LaneDetector:
         self.lab_max = tuple(rng['max'])
         camera = os.environ.get('DEPTH_CAMERA_TYPE', 'ascamera')
         self.rois = ROIS_ASCAMERA if camera == 'ascamera' else ROIS_OTHER
+        if roi_x_max is not None:  # 원본은 왼쪽 절반만 봤음. 넓히면 커브에서 선이 영역 밖으로 덜 나간다
+            self.rois = tuple((y0, y1, x0, roi_x_max, wgt) for y0, y1, x0, _, wgt in self.rois)
         self.max_jump = max_jump          # 한 번에 이만큼 넘게 움직인 덩어리는 다른 선
         self.reset_frames = reset_frames  # 이 프레임 수만큼 놓치면 추적을 버리고 다시 가장 왼쪽 선
         self.reset()

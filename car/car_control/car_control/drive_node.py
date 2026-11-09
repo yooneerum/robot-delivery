@@ -80,7 +80,8 @@ class DriveNode(Node):
         # ----- lane -----
         self.bridge = CvBridge()
         self.lane = LaneDetector(C.LANE_COLOR, C.LAB_CONFIG_PATH,
-                                 max_jump=C.LANE_MAX_JUMP_PX, reset_frames=C.LANE_TRACK_RESET_FRAMES)
+                                 max_jump=C.LANE_MAX_JUMP_PX, reset_frames=C.LANE_TRACK_RESET_FRAMES,
+                                 roi_x_max=C.LANE_ROI_X_MAX)
         self.turn_right_count = 0         # lane_x > LANE_TURN_RIGHT_X 연속 프레임 수
         self.pid = PID(C.PID_KP, C.PID_KI, C.PID_KD, setpoint=C.LANE_SETPOINT_X)
         self.latest_image = None
@@ -101,6 +102,7 @@ class DriveNode(Node):
         self.maneuver_after = DRIVE
         self.maneuver_led_off = False
         self.last_reception_sent = 0.0
+        self.node_start_time = time.monotonic()
 
         self.timer = self.create_timer(1.0 / C.CONTROL_HZ, self.on_timer)
 
@@ -138,12 +140,18 @@ class DriveNode(Node):
         self.latest_image_time = time.monotonic()
 
     def on_button(self, msg):
+        # 버튼 값의 의미를 실기에서 확인할 수 있도록 받은 메시지를 모두 남긴다
+        self.get_logger().info(f'버튼 메시지 id={msg.id} state={msg.state} (state={self.state})')
+        if time.monotonic() - self.node_start_time < C.BUTTON_IGNORE_SEC:
+            # 실행 직후 보드가 보내는 메시지로 혼자 출발하지 않게 (규정 3)
+            self.get_logger().warn('실행 직후 버튼 메시지라 무시')
+            return
         if msg.id == C.START_BUTTON_ID and msg.state == C.BUTTON_PRESSED_STATE:
-            self.request_start(f'button id={msg.id}')
+            self.request_start(f'button id={msg.id} state={msg.state}')
 
     def request_start(self, source):
         if self.state == WAIT_START:
-            self.get_logger().info(f'출발 ({source})')
+            self.get_logger().warn(f'===== 출발 ({source}) =====')
             self.set_state(DRIVE)
 
     def on_stop_request(self, _msg):
@@ -299,8 +307,17 @@ class DriveNode(Node):
 
         if lane_x < 0:
             # 차선을 놓침: 잠깐은 마지막 명령 유지, 길어지면 정지 (규정 1)
-            if now - self.last_lane_time < C.LANE_LOST_GRACE_SEC:
+            lost_for = now - self.last_lane_time
+            if lost_for < C.LANE_LOST_GRACE_SEC:
                 return self.last_lane_twist
+            if self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT and lost_for < C.LANE_LOST_TURN_SEC:
+                # 오른쪽 커브 도중에 놓침: 서면 화면이 안 바뀌어 다시 못 찾으므로 천천히 계속 돈다
+                self.get_logger().warn('우회전 중 차선 놓침 → 천천히 계속 회전', throttle_duration_sec=1.0)
+                t = Twist()
+                t.linear.x = C.LANE_LOST_TURN_LINEAR
+                t.angular.z = C.TURN_RIGHT_ANGULAR
+                return t
+            self.get_logger().warn(f'차선 놓침 {lost_for:.1f}초 → 정지', throttle_duration_sec=1.0)
             self.pid.clear()
             return Twist()
 
