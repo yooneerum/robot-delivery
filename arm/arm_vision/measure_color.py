@@ -2,9 +2,9 @@
 # [B+2 조명 대비] 카메라에 보이는 빨강·파랑의 "실제 색 값"을 재서 기록하는 도구.
 # 밝은 곳 / 어두운 곳 / 그림자에서 각각 재고, 마지막에 모아서 기준값을 추천받는다.
 #
-# 사용 예 (포스트잇을 카메라에 보이게 두고):
-#   python measure_color.py --camera bright red    ← 빨간 포스트잇만 재고 "bright"라는 이름으로 기록
-#   python measure_color.py --camera bright blue   ← 파란 포스트잇만 재기
+# 사용 예 (바구니 안 반쪽 공을 카메라에 보이게 두고):
+#   python measure_color.py --camera bright red    ← 빨간 반쪽 공만 재고 "bright"라는 이름으로 기록
+#   python measure_color.py --camera bright blue   ← 파란 반쪽 공만 재기
 #   python measure_color.py --camera dark red      ← 어두운 곳 (shadow = 그림자 등 이름은 자유)
 #   python measure_color.py --summary              ← 지금까지 기록을 모아 기준값 추천
 #   python measure_color.py --clear                ← 기록을 새로 시작 (예전 기록은 백업 파일로 보관)
@@ -43,7 +43,7 @@ LOG_FIELDS = ["time", "label", "color", "pixels", "h5", "h50", "h95",
 def biggest_blob_pixels(hsv, color):
     """넓은 범위로 그 색의 덩어리들을 찾고, 그중 "가장 진한" 덩어리의 점들 HSV 값을 돌려준다.
     가장 큰 덩어리를 고르면 푸르스름한 바닥처럼 넓고 옅은 배경을 재 버릴 수 있어서,
-    색이 가장 진한(S 가운데 값이 가장 큰) 덩어리 = 공·포스트잇을 고른다."""
+    색이 가장 진한(S 가운데 값이 가장 큰) 덩어리 = 반쪽 공을 고른다."""
     mask = color_mask(hsv, WIDE_RANGES[color])
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN,
                             cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
@@ -117,7 +117,7 @@ def append_log(label, result):
 
 def run_on_camera(label, only=None):
     """카메라로 MEASURE_FRAMES장을 모아 재고, 결과와 사진을 남긴다.
-    only="RED"/"BLUE"면 그 색만 재고 기록한다 (보여 준 포스트잇 색)."""
+    only="RED"/"BLUE"면 그 색만 재고 기록한다 (보여 준 반쪽 공 색)."""
     cap = open_camera()
     if not cap.isOpened():
         print("카메라를 열 수 없음")
