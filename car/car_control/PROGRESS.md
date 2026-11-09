@@ -6,6 +6,7 @@
 자동차가 **KEY1 버튼으로 출발해 바깥 노란 선을 따라 트랙을 안정적으로 도는 것**까지 실기로 확인했다.
 표지판·상차·주차는 주행 쪽 틀만 있고, D의 인식 노드와 합친 뒤 시험해야 한다.
 PR [yooneerum/robot-delivery#17](https://github.com/yooneerum/robot-delivery/pull/17) (`feature/C-drive-node` → `dev`)이 D의 리뷰를 기다리는 중이다.
+원본 yolov5 표지판 인식이 쓸 만한지 보려고 **시험용 브리지**(`sign_bridge_test`, `feature/C-sign-follow`)를 만들었다. 실기 미시험.
 
 ---
 
@@ -64,6 +65,10 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 - **버튼**: KEY1 = `id 1, state 1` (실기 확인), 실행 후 2초 동안 버튼 메시지 무시
 - **LED**: 직접 켜지 않음. `/led_cmd`로만 요청 (`TURN LEFT/RIGHT`, `TURN OFF`, `PARKED`)
 - 실측이 필요한 숫자는 모두 `config.py`에 모음
+- **[시험용] 표지판 브리지** `sign_bridge_test.py` (`signs:=true` 로 실행)
+  - 원본 yolov5(`/yolov5_ros2/object_detect`) → `/car/sign`(RIGHT·STRAIGHT·PARKING), `/car/crosswalk`, `/car/traffic`
+  - 표지판은 상자가 충분히 클 때(가까울 때)·연속 N번일 때만 보냄, 주차 표지판은 5초만 기억
+  - 기준값은 `config.py` 의 `SB_*`. D 인식 노드가 나오면 쓰지 않음 (같이 켜지 않기)
 
 ---
 
@@ -74,6 +79,8 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 | 바깥 선 따라 직선·횡단보도·코너 주행 | ✅ 섬으로 안 올라감, 우회전 중 안 멈춤 |
 | 카메라 원본 웹 스트림 | ✅ |
 | 결과 영상(선 추적 상자) 웹 스트림 | ⬜ 미확인 |
+| 원본 yolov5 인식 품질 (`[인식]` 로그) | ⬜ 시험용 브리지로 확인 예정 |
+| 표지판 따라 회전·직진·주차 (시험용 브리지) | ⬜ 실기 미시험 |
 | 표지판·화살표·횡단보도·신호등 반응 | ⬜ D 인식과 합친 뒤 |
 | 상차 정지·ACK | ⬜ 로봇팔과 통신 시험 때 |
 | 주차 | ⬜ |
@@ -83,6 +90,7 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 ## 6. 다음 할 일
 **C**
 - [ ] PR #17 리뷰 반영 → D가 승인·merge
+- [ ] 시험용 브리지로 원본 인식 품질 확인 → `SB_*` 기준값 실측, 결과를 D에게 공유
 - [ ] 교차로 회전 동작 값 실측 (`TURN_SEC`, `TURN_ANGULAR`, `STRAIGHT_THROUGH_SEC`). 지금은 시간 기반 임시값
 - [ ] 표지판을 본 순간이 아니라 **교차로에 도착했을 때** 회전하도록 하기 (트랙 보고 결정)
 - [ ] 주차 동작 (`PARK_*`) 실측
@@ -107,4 +115,5 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 | `40365cc` | 차선 추적 + 조향 값 조정 (섬 테두리 문제) |
 | `f8511ee` | 버튼 출발 값, 우회전 중 멈춤 수정, 카메라 웹 스트림 옵션 |
 | `87c33b0` | car_control 개인 작업 지침(CLAUDE.md) 추가 |
-| (이 파일 추가 커밋) | 진행 상황 문서(PROGRESS.md) + C 전용 갱신 규칙 |
+| `dfe0bf4` | 진행 상황 문서(PROGRESS.md) + C 전용 갱신 규칙 |
+| (`feature/C-sign-follow`) | 시험용 표지판 브리지 `sign_bridge_test` + launch `signs:=true` |

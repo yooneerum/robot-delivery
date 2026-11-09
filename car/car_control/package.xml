@@ -13,6 +13,10 @@
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>cv_bridge</exec_depend>
   <exec_depend>ros_robot_controller_msgs</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
+  <!-- 시험용 sign_bridge_test: Hiwonder 원본 패키지 (interfaces = ObjectsInfo 메시지) -->
+  <exec_depend>interfaces</exec_depend>
+  <exec_depend>yolov5_ros2</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>python3-opencv</exec_depend>

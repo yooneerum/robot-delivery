@@ -72,3 +72,20 @@ STRAIGHT_THROUGH_SEC = 1.5     # 교차로 직진 시 차선 무시하고 직진
 PARK_FORWARD_SEC = 0.0         # TODO: 주차 구역 모양 보고 결정
 PARK_STRAFE_Y = -0.2           # 원본 park_action: y=-0.2 로 0.38/0.2 초
 PARK_STRAFE_SEC = 0.38 / 0.2
+
+# ===== [시험용] 원본 yolov5 → /car/* 브리지 (sign_bridge_test.py) =====
+# D의 인식 노드가 나오기 전 원본 표지판 모델 성능을 보려는 임시 값. 상자 좌표는 카메라 640x480 기준.
+# 값은 로그의 '[인식] ... area= center=' 줄을 보고 정한다: 표지판을 '여기서 반응해야 한다' 싶은 거리에 두고 읽은 값.
+SB_DETECT_TOPIC = '/yolov5_ros2/object_detect'   # 원본 self_driving.py 가 쓰던 토픽
+SB_YOLO_START_SRV = '/yolov5/start'              # 원본이 시작할 때 부르던 서비스. TODO: 실기 확인 필요
+SB_MIN_SCORE = 0.5             # 이보다 낮은 확신도는 무시. TODO: 실측
+SB_SIGN_MIN_AREA = 3000        # right / go 상자 넓이가 이 이상이어야 '가까움'. TODO: 실측
+SB_SIGN_FRAMES = 3             # 연속 몇 번 잡혀야 보내는지 (원본 right 는 5). yolov5 CPU 인식이 느리면 줄인다
+SB_CROSSWALK_Y = 150           # 횡단보도 상자 중심 y 가 이 이상이면 '바로 앞' (원본: 70 감속 시작, 180 주차). TODO: 실측
+SB_CROSSWALK_FRAMES = 2
+SB_PARK_MIN_AREA = 2000        # 주차 표지판 '가까움' 기준. TODO: 실측
+SB_PARK_MEMORY_SEC = 5.0       # 주차 표지판을 본 뒤 이 시간 안에 가까운 횡단보도가 오면 주차 (원본은 영원히 기억)
+SB_PARK_CROSSWALK_Y = 180      # 원본 주차 시작 조건과 같은 값
+SB_PARK_FRAMES = 3             # 원본은 15 (원본 루프가 더 빨랐음). TODO: 실측
+SB_TRAFFIC_MIN_AREA = 500      # 빨간불이 이 넓이 이상일 때만 정지 (멀리 있는 신호등 무시). TODO: 실측
+SB_TRAFFIC_FRAMES = 2

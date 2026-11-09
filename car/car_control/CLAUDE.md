@@ -100,6 +100,7 @@ ros2 launch car_control car_control.launch.py video:=true
   - 표지판을 본 순간이 아니라 교차로에 도착했을 때 회전하도록
   - 주차 동작 값 실측, 신호등 초록을 못 받을 때 대책
 - D에게 부탁한 것: 표지판은 가까울 때만 보내기, 바닥 화살표 인식 새로 만들기, 신호등 판단 조건 점검
+- `feature/C-sign-follow`: 원본 yolov5 인식 품질을 보려는 시험용 브리지 `sign_bridge_test` (`signs:=true`). 실기 미시험
 
 자세한 현재 상태(환경, 원본 분석, 구현 내용, 실기 결과, 할 일, 커밋 기록)는 **`PROGRESS.md`** 에 있다. 작업을 시작할 때 먼저 읽는다.
 
