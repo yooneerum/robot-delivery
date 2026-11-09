@@ -68,7 +68,7 @@ def draw_balls(frame, result):
             continue                                         # 못 찾은 공은 안 그림
         x, y, r = ball
         cv2.circle(out, (x, y), r, (0, 255, 0), 2)           # 초록 동그라미
-        cv2.putText(out, color, (x - r, y - r - 5),          # 공 위에 RED / BLUE 글자
+        cv2.putText(out, color, (max(x - r, 0), max(y - r - 5, 15)),  # 공 위에 RED / BLUE 글자 (화면 밖으로 안 나가게)
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
     return out
 
