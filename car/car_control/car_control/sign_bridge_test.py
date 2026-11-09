@@ -1,28 +1,24 @@
 #!/usr/bin/env python3
-"""[시험용·임시] 원본 yolov5 인식 결과 → 팀 토픽 변환 노드 (C 작성).
+"""[시험용] 원본 yolov5 인식 결과 → 팀 토픽 변환 노드 (C 작성).
 
-목적
-  D의 인식 노드(car/car_vision)가 나오기 전에, 원본 이미지에 들어 있는 yolov5 표지판 모델이
-  얼마나 잘 맞는지 보고 drive_node 의 표지판 반응(회전·직진·주차·정지)을 실기로 시험한다.
-  D의 인식 노드가 생기면 이 노드는 쓰지 않는다 (같이 켜면 /car/* 토픽이 두 군데서 나온다).
+역할 (2026-11-09 정리): 성완님(D)이 모델을 학습해 넘기고, C가 Pi에서 돌린 인식 결과를 주행에 연결한다.
+지금은 원본 이미지의 yolov5 모델로 시험하고, 학습한 모델이 오면 launch 의 model 값만 바꾼다.
+같은 일을 하는 노드(D의 yolo_bridge_node 등)와 같이 켜지 않는다 (/car/* 가 두 군데서 나옴).
 
-입력  /yolov5_ros2/object_detect (interfaces/ObjectsInfo, 원본 self_driving.py 와 같은 토픽)
-      클래스: go, right, park, red, green, crosswalk  (바닥 화살표 클래스는 모델에 없음)
-출력  /car/sign      "STRAIGHT"(go) | "RIGHT"(right) | "PARKING"(park + 가까운 횡단보도)
-      /car/crosswalk True (교차로 앞 횡단보도가 충분히 가까움, 한 쌍에 한 번)
-      /car/traffic   "RED" | "GREEN"
+입력  /yolov5_ros2/object_detect (interfaces/ObjectsInfo). 물체 하나마다 메시지가 따로 온다 (11-09 실기)
+      클래스: go, right, park, red, green, crosswalk  (바닥 화살표 클래스는 원본 모델에 없음)
+출력  /car/sign      "STRAIGHT"(go) | "RIGHT"(right) | "PARKING"(park)
+      /car/crosswalk True (교차로 앞 횡단보도가 가까움, 한 쌍에 한 번)
+      /car/traffic   "RED" | "GREEN" (색이 바뀔 때만)
 
-원본과 다른 점
-  - 표지판은 상자 넓이가 기준 이상(= 가까움)일 때만, 연속 N번 잡혔을 때만 보낸다
-    (원본처럼 멀리서 보자마자 반응하면 교차로 전에 회전해 버림)
-  - 주차 표지판은 PARK_MEMORY_SEC 동안만 기억한다 (원본은 영원히 기억 → 엉뚱한 횡단보도에서 주차)
-  - 횡단보도는 교차로 앞 것만 보낸다 (규정 6). 교차로 앞에서는 횡단보도 두 개(앞 + 교차로 건너편)가
-    한 화면에 같이 보이고, 교차로를 지나면 하나만 보인다. 그래서
-      · 최근 SB_PAIR_MEMORY_SEC 안에 '두 개가 같이 보임'이 있었을 때만 가까운 횡단보도에서 True 를 보내고
-      · 보낸 뒤에는 횡단보도가 하나도 안 보이는 시간이 SB_CROSSWALK_CLEAR_SEC 이어질 때까지
-        (= 앞 횡단보도 + 건너편 횡단보도를 다 지날 때까지) 다시 보내지 않는다
-    2026-11-09 실기: yolov5 노드는 물체 하나마다 메시지를 따로 보낸다 (같은 프레임의 횡단보도 둘이 3ms 간격 두 메시지).
-    그래서 '같이 보임'은 메시지 하나가 아니라 최근 SB_PAIR_WINDOW_SEC 동안 받은 횡단보도들로 판단한다.
+판단 기준 (성완님 yolo_bridge_node 의 11-09 실기 기준을 가져옴)
+  ① 클래스별 최소 점수 이상  ② 가까움: 표지판·신호등은 상자 높이 비율, 횡단보도는 상자 아래 끝 위치
+  ③ 연속 SB_CONFIRM 번 (메시지가 물체마다 따로 오므로 순서가 아니라 시간으로 연속 판단)
+  ④ 같은 것은 SB_COOLDOWN_SEC 동안 다시 안 보냄
+횡단보도는 교차로 앞 것만 보낸다 (규정 6): 교차로 앞에서는 횡단보도 두 개(앞 + 건너편)가 같이 보이고,
+지나면 하나만 보인다. 최근 SB_PAIR_MEMORY_SEC 안에 둘이 같이 보였을 때만 보내고, 보낸 뒤에는
+횡단보도가 SB_CROSSWALK_CLEAR_SEC 동안 안 보일 때까지(건너편까지 다 지날 때까지) 다시 안 보낸다.
+SB_CROSSWALK_REQUIRE_PAIR = False 면 가까운 횡단보도마다 보낸다 (성완님 노드와 같음).
 
 숫자 기준값은 모두 config.py 의 'SB_' 로 시작하는 값이다. 로그의 '[인식]' 줄을 보고 실측해서 바꾼다.
 """
@@ -39,8 +35,8 @@ from car_control import config as C
 from car_control.topics import T
 
 
-def box_area(box):
-    return abs(box[2] - box[0]) * abs(box[3] - box[1])
+SIGN_MAP = {'go': 'STRAIGHT', 'right': 'RIGHT', 'park': 'PARKING'}   # AI 이름표 → 팀 약속 값
+TRAFFIC_MAP = {'red': 'RED', 'green': 'GREEN'}
 
 
 def box_center(box):
@@ -61,9 +57,11 @@ class SignBridgeTest(Node):
         self.yolo_future = None
         self.create_timer(2.0, self.try_start_yolo)
 
-        self.counts = {}             # 클래스별 연속 프레임 수
-        self.park_seen_at = -1e9     # 마지막으로 가까운 주차 표지판을 본 시각
-        self.cw_pair_seen_at = -1e9  # 횡단보도 두 개가 한 화면에 같이 보인 마지막 시각
+        self.hits = {}               # 클래스별 연속 '가까움' 횟수
+        self.last_hit = {}           # 클래스별 마지막 '가까움' 시각
+        self.sent_at = {}            # 클래스별 마지막으로 보낸 시각
+        self.traffic_state = None    # 마지막으로 보낸 신호등 색
+        self.cw_pair_seen_at = -1e9  # 횡단보도 두 개가 같이 보인 마지막 시각
         self.cw_last_any = -1e9      # 횡단보도가 하나라도 보인 마지막 시각
         self.cw_passing_since = None  # 정지 요청을 보낸 뒤 교차로를 지나는 중이면 그 시각
         self.cw_recent = deque()     # 최근 SB_PAIR_WINDOW_SEC 동안 받은 횡단보도 (시각, 중심 y)
@@ -87,84 +85,86 @@ class SignBridgeTest(Node):
             self.get_logger().info(f'{C.SB_YOLO_START_SRV} 기다리는 중 (yolov5 모델 로딩에 시간이 걸림)',
                                    throttle_duration_sec=5.0)
 
-    def _streak(self, key, hit):
-        self.counts[key] = self.counts.get(key, 0) + 1 if hit else 0
-        return self.counts[key]
+    def is_near(self, obj):
+        """가까운지: 표지판·신호등은 상자 높이 비율, 횡단보도는 상자 아래 끝 위치 (성완님 기준)."""
+        x1, y1, x2, y2 = obj.box
+        h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
+        if obj.class_name == 'crosswalk':
+            return y2 / h > C.SB_CROSSWALK_NEAR_Y
+        return (y2 - y1) / h >= C.SB_MIN_BOX_HEIGHT.get(obj.class_name, 1.1)
+
+    def hit(self, name, now):
+        """연속 횟수 +1. 같은 클래스가 SB_STREAK_GAP_SEC 넘게 안 잡혔으면 처음부터."""
+        if now - self.last_hit.get(name, -1e9) > C.SB_STREAK_GAP_SEC:
+            self.hits[name] = 0
+        self.hits[name] = self.hits.get(name, 0) + 1
+        self.last_hit[name] = now
+        return self.hits[name]
 
     def on_objects(self, msg):
         now = time.monotonic()
         if self.last_msg_time is not None:
-            # 인식 속도 확인용 (CPU yolov5 는 느릴 수 있음 → 연속 프레임 수 기준에 영향)
             dt = now - self.last_msg_time
-            if dt > 0:
+            if dt > 0.05:  # 같은 프레임의 물체별 메시지(수 ms 간격)는 속도 계산에서 뺌
                 self.get_logger().info(f'인식 속도 {1.0 / dt:.1f} Hz', throttle_duration_sec=10.0)
         self.last_msg_time = now
 
-        best = {}  # 클래스별 가장 큰 상자 (가장 가까운 것)
-        crosswalk_ys = []
-        seen = []
+        seen, confirmed = [], []
         for obj in msg.objects:
-            if obj.score < C.SB_MIN_SCORE:
-                continue
-            area = box_area(obj.box)
-            if obj.class_name not in best or area > best[obj.class_name][0]:
-                best[obj.class_name] = (area, obj)
+            name = obj.class_name
             cx, cy = box_center(obj.box)
-            if obj.class_name == 'crosswalk':
-                crosswalk_ys.append(cy)
-            seen.append(f'{obj.class_name}(s={obj.score:.2f} a={area:.0f} c={cx:.0f},{cy:.0f})')
+            ok = obj.score >= C.SB_MIN_SCORE_BY_CLASS.get(name, C.SB_MIN_SCORE)
+            near = ok and self.is_near(obj)
+            mark = '가까움' if near else ('' if ok else '낮음')
+            seen.append(f'{name}(s={obj.score:.2f} c={cx:.0f},{cy:.0f} {mark})')
+            if not ok:
+                continue
+            if name == 'crosswalk':
+                self.cw_last_any = now
+                self.cw_recent.append((now, cy))
+            if near and self.hit(name, now) >= C.SB_CONFIRM:
+                confirmed.append(name)
         if seen:
-            # 기준값을 정할 때 보는 줄: 한 프레임에 잡힌 것을 모두 한 줄에 (횡단보도가 몇 개 같이 보이는지도 여기서 확인)
             self.get_logger().info('[인식] ' + ' '.join(seen))
 
-        def close(name, min_area):
-            return name in best and best[name][0] >= min_area
-
-        # ----- 교차로 표지판 (규정 8) -----
-        if self._streak('right', close('right', C.SB_SIGN_MIN_AREA)) == C.SB_SIGN_FRAMES:
-            self.publish_sign('RIGHT')
-        if self._streak('go', close('go', C.SB_SIGN_MIN_AREA)) == C.SB_SIGN_FRAMES:
-            self.publish_sign('STRAIGHT')
-
-        # ----- 횡단보도 (규정 6) / 주차 (규정 10) -----
-        if close('park', C.SB_PARK_MIN_AREA):
-            self.park_seen_at = now
-        # 물체마다 메시지가 따로 오므로 최근 메시지들의 횡단보도를 모아서 본다
-        for y in crosswalk_ys:
-            self.cw_recent.append((now, y))
+        # 횡단보도 두 개가 같이 보이는지 (최근 메시지 묶음으로 판단)
         while self.cw_recent and now - self.cw_recent[0][0] > C.SB_PAIR_WINDOW_SEC:
             self.cw_recent.popleft()
-        recent_ys = [y for _, y in self.cw_recent]
-        cw_y = max(recent_ys) if crosswalk_ys else -1   # y 가 클수록 가까움 (이번 메시지에 횡단보도가 있을 때만)
-        if crosswalk_ys:
-            self.cw_last_any = now
-        if self.cw_passing_since is None and len(recent_ys) >= 2 and max(recent_ys) - min(recent_ys) >= C.SB_PAIR_MIN_DY:
-            # 교차로를 지나는 중에 보이는 쌍(밟고 있는 앞 횡단보도 + 건너편)은 세지 않는다
+        ys = [y for _, y in self.cw_recent]
+        if self.cw_passing_since is None and len(ys) >= 2 and max(ys) - min(ys) >= C.SB_PAIR_MIN_DY:
             if self.cw_pair_seen_at < now - 1.0:
-                self.get_logger().info(f'횡단보도 두 개 같이 보임 (y={max(recent_ys):.0f}, {min(recent_ys):.0f}) → 교차로 앞')
+                self.get_logger().info(f'횡단보도 두 개 같이 보임 (y={max(ys):.0f}, {min(ys):.0f}) → 교차로 앞')
             self.cw_pair_seen_at = now
-        park_recent = now - self.park_seen_at < C.SB_PARK_MEMORY_SEC
 
-        park_n = self._streak('park_cw', park_recent and cw_y >= C.SB_PARK_CROSSWALK_Y)
-        if park_n >= C.SB_PARK_FRAMES:
-            # drive_node 가 횡단보도 정지 중이면 무시하므로 조건이 이어지는 동안 계속 보낸다 (drive_node 쪽 3초 쿨다운)
-            self.publish_sign('PARKING')
-        elif self._streak('crosswalk', cw_y >= C.SB_CROSSWALK_Y) >= C.SB_CROSSWALK_FRAMES and self.cw_passing_since is None:
-            pair_recent = now - self.cw_pair_seen_at <= C.SB_PAIR_MEMORY_SEC
-            if pair_recent or not C.SB_CROSSWALK_REQUIRE_PAIR:
-                self.crosswalk_pub.publish(Bool(data=True))
-                self.cw_passing_since = now
-                self.cw_pair_seen_at = -1e9
-                self.get_logger().warn(f'→ /car/crosswalk True (교차로 앞, y={cw_y:.0f}) — 건너편까지 지날 때까지 안 보냄')
-            else:
-                self.get_logger().info(f'횡단보도 하나만 보임 (교차로 건너편으로 판단, y={cw_y:.0f}) → 통과',
-                                       throttle_duration_sec=2.0)
+        for name in confirmed:
+            if name in TRAFFIC_MAP:
+                # 신호등은 색이 바뀔 때만 보냄
+                if TRAFFIC_MAP[name] != self.traffic_state:
+                    self.traffic_state = TRAFFIC_MAP[name]
+                    self.traffic_pub.publish(String(data=self.traffic_state))
+                    self.get_logger().warn(f'→ /car/traffic {self.traffic_state}')
+                continue
+            if now - self.sent_at.get(name, -1e9) < C.SB_COOLDOWN_SEC:
+                continue
+            if name in SIGN_MAP:
+                self.sent_at[name] = now
+                self.sign_pub.publish(String(data=SIGN_MAP[name]))
+                self.get_logger().warn(f'→ /car/sign {SIGN_MAP[name]} (AI: {name})')
+            elif name == 'crosswalk':
+                self.on_crosswalk_near(now)
 
-        # ----- 신호등 (규정 9) -----
-        if self._streak('red', close('red', C.SB_TRAFFIC_MIN_AREA)) >= C.SB_TRAFFIC_FRAMES:
-            self.publish_traffic('RED')
-        elif self._streak('green', 'green' in best) >= C.SB_TRAFFIC_FRAMES:
-            self.publish_traffic('GREEN')
+    def on_crosswalk_near(self, now):
+        if self.cw_passing_since is not None:
+            return  # 방금 멈춘 교차로를 지나는 중 (앞·건너편 횡단보도)
+        pair_recent = now - self.cw_pair_seen_at <= C.SB_PAIR_MEMORY_SEC
+        if C.SB_CROSSWALK_REQUIRE_PAIR and not pair_recent:
+            self.get_logger().info('횡단보도 하나만 보임 (교차로 건너편으로 판단) → 통과', throttle_duration_sec=2.0)
+            return
+        self.sent_at['crosswalk'] = now
+        self.crosswalk_pub.publish(Bool(data=True))
+        self.cw_passing_since = now
+        self.cw_pair_seen_at = -1e9
+        self.get_logger().warn('→ /car/crosswalk True (교차로 앞) — 건너편까지 지날 때까지 안 보냄')
 
     def update_crosswalk_passing(self):
         # 타이머로 확인: yolov5 가 아무것도 없을 때 메시지를 보내는지 확실하지 않아서 메시지에 기대지 않는다
@@ -178,14 +178,6 @@ class SignBridgeTest(Node):
         elif now - self.cw_passing_since >= C.SB_CROSSWALK_PASS_MAX_SEC:
             self.get_logger().warn('교차로 지나는 시간 초과 → 다음 횡단보도 다시 판단')
             self.cw_passing_since = None
-
-    def publish_sign(self, sign):
-        self.sign_pub.publish(String(data=sign))
-        self.get_logger().warn(f'→ /car/sign {sign}', throttle_duration_sec=1.0)
-
-    def publish_traffic(self, color):
-        self.traffic_pub.publish(String(data=color))
-        self.get_logger().info(f'→ /car/traffic {color}', throttle_duration_sec=1.0)
 
 
 def main():

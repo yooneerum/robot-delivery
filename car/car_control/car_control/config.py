@@ -112,22 +112,30 @@ PARK_STRAFE_SEC = 0.38 / 0.2
 # 값은 로그의 '[인식] ... area= center=' 줄을 보고 정한다: 표지판을 '여기서 반응해야 한다' 싶은 거리에 두고 읽은 값.
 SB_DETECT_TOPIC = '/yolov5_ros2/object_detect'   # 원본 self_driving.py 가 쓰던 토픽
 SB_YOLO_START_SRV = '/yolov5/start'              # 원본이 시작할 때 부르던 서비스. TODO: 실기 확인 필요
-SB_MIN_SCORE = 0.5             # 이보다 낮은 확신도는 무시. TODO: 실측
-SB_SIGN_MIN_AREA = 3000        # right / go 상자 넓이가 이 이상이어야 '가까움'. TODO: 실측
-SB_SIGN_FRAMES = 3             # 연속 몇 번 잡혀야 보내는지 (원본 right 는 5). yolov5 CPU 인식이 느리면 줄인다
-SB_CROSSWALK_Y = 150           # 횡단보도 상자 중심 y 가 이 이상이면 '바로 앞' (원본: 70 감속 시작, 180 주차). TODO: 실측
-SB_CROSSWALK_FRAMES = 2
+# 2026-11-09: 성완님 yolo_bridge_node(feature/D-car-vision 4d623ac)의 실기 기준을 가져옴
+#   이전 값: 넓이 기준(표지판 3000, 주차 2000, 신호등 500), 횡단보도 중심 y 150 → 우회전 표지판을 한 번도 못 보냄
+SB_IMAGE_HEIGHT = 480          # 메시지에 사진 높이가 없을 때 쓰는 값 (카메라 640x480)
+SB_MIN_SCORE_BY_CLASS = {      # 이보다 점수가 낮으면 무시 (성완님 11-09 실기: 표지판 모서리 빨간 표시를 red 0.25~0.41 로 봄)
+    'go': 0.6, 'right': 0.6, 'park': 0.7,
+    'red': 0.6, 'green': 0.6,
+    'crosswalk': 0.45,         # TODO: 실기 확인 필요
+}
+SB_MIN_SCORE = 0.45            # 위 표에 없는 클래스 + 결과 영상에서 얇은 상자로 그리는 기준
+SB_MIN_BOX_HEIGHT = {          # 상자 높이가 사진 높이의 이 비율 이상이면 '가까움'. TODO: 실기 확인 필요 (멈출·꺾을 위치)
+    'go': 0.08, 'right': 0.08, 'park': 0.08,
+    'red': 0.05, 'green': 0.05,
+}
+SB_CROSSWALK_NEAR_Y = 0.55     # 횡단보도 상자 아래 끝이 사진 높이의 이 비율보다 아래면 '가까움'. TODO: 실기 확인 필요
+SB_CONFIRM = 3                 # 가까움이 연속 이만큼 잡혀야 보냄 (인식 약 3Hz → 약 1초)
+# yolov5 는 물체마다 메시지를 따로 보내므로 '연속'은 메시지 순서가 아니라 시간으로 판단:
+# 같은 클래스가 이 시간 넘게 안 잡히면 연속이 끊긴 것
+SB_STREAK_GAP_SEC = 0.8
+SB_COOLDOWN_SEC = 5.0          # 같은 표지판·횡단보도를 다시 보내기까지 기다리는 시간
 # 교차로 앞 횡단보도 구분 (규정 6): 교차로 앞에서는 횡단보도 두 개(앞 + 건너편)가 한 화면에 같이 보임
-# 2026-11-09 실기 로그: 앞 횡단보도 y=440 과 건너편 y=260 이 약 0.7초 간격으로 이어서 잡힘
-SB_CROSSWALK_REQUIRE_PAIR = True  # False 면 쌍 확인 없이 가까운 횡단보도마다 (한 쌍에 한 번) 보냄
-SB_PAIR_WINDOW_SEC = 0.5       # yolov5 는 물체마다 메시지를 따로 보냄 → 이 시간 안에 받은 횡단보도들을 '같은 화면'으로 봄. 인식 약 3Hz
-SB_PAIR_MIN_DY = 60            # 두 횡단보도 상자 중심 y 가 이만큼 떨어져야 '두 개' (같은 횡단보도 상자 두 개와 구분). TODO: 실측
-SB_PAIR_MEMORY_SEC = 4.0       # '두 개 보임' 후 이 시간 안에 가까운 횡단보도가 기준선에 오면 정지. TODO: 실측
-SB_CROSSWALK_CLEAR_SEC = 3.0   # 보낸 뒤 횡단보도가 이 시간 동안 하나도 안 보이면 교차로를 다 지난 것. 인식이 0.4Hz 까지 떨어진 적 있음 (2.5→3.0). TODO: 실측
-SB_CROSSWALK_PASS_MAX_SEC = 25.0  # 그래도 이 시간이 지나면 다음 횡단보도를 다시 판단. TODO: 실측
-SB_PARK_MIN_AREA = 2000        # 주차 표지판 '가까움' 기준. TODO: 실측
-SB_PARK_MEMORY_SEC = 5.0       # 주차 표지판을 본 뒤 이 시간 안에 가까운 횡단보도가 오면 주차 (원본은 영원히 기억)
-SB_PARK_CROSSWALK_Y = 180      # 원본 주차 시작 조건과 같은 값
-SB_PARK_FRAMES = 3             # 원본은 15 (원본 루프가 더 빨랐음). TODO: 실측
-SB_TRAFFIC_MIN_AREA = 500      # 빨간불이 이 넓이 이상일 때만 정지 (멀리 있는 신호등 무시). TODO: 실측
-SB_TRAFFIC_FRAMES = 2
+# False 로 하면 성완님 노드와 같음 (가까운 횡단보도마다 보냄)
+SB_CROSSWALK_REQUIRE_PAIR = True
+SB_PAIR_WINDOW_SEC = 0.5       # 이 시간 안에 받은 횡단보도들을 '같은 화면'으로 봄
+SB_PAIR_MIN_DY = 60            # 두 횡단보도 상자 중심 y 가 이만큼(px) 떨어져야 '두 개'. TODO: 실측
+SB_PAIR_MEMORY_SEC = 4.0       # '두 개 보임' 후 이 시간 안에 가까운 횡단보도가 오면 정지. TODO: 실측
+SB_CROSSWALK_CLEAR_SEC = 3.0   # 보낸 뒤 횡단보도가 이 시간 동안 안 보이면 교차로를 다 지난 것. TODO: 실측
+SB_CROSSWALK_PASS_MAX_SEC = 25.0
