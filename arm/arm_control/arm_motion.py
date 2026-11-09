@@ -199,6 +199,7 @@ class Arm:
         gain = cfg.CENTER_GAIN
         prev_seen = prev_err = None
         prev_move = None
+        stuck = 0                                   # 한계에 걸린 채 오차가 줄지 않은 횟수
         for step in range(1, cfg.CENTER_MAX_STEPS + 1):
             seen = self.eye.find(target)
             if seen is None:
@@ -236,8 +237,18 @@ class Arm:
             move = np.linalg.solve(J, -err) * gain
             new_shift = shift + move
             # 너무 멀리 가지 않게 제한 (잘못 인식해도 엉뚱한 곳으로 안 가게)
+            wanted = new_shift.copy()
             new_shift[0] = max(-cfg.MAX_BASE_CORRECTION, min(cfg.MAX_BASE_CORRECTION, new_shift[0]))
             new_shift[1] = max(-cfg.MAX_REACH_CORRECTION, min(cfg.MAX_REACH_CORRECTION, new_shift[1]))
+            # 한계에 걸려 더 못 가고, 지난번보다 오차도 별로 안 줄었으면 → 몇 번 뒤 포기 (같은 자리 반복 방지)
+            at_limit = not np.allclose(wanted, new_shift)
+            if at_limit and prev_err is not None and np.linalg.norm(err) > 0.8 * np.linalg.norm(prev_err):
+                stuck += 1
+                if stuck >= cfg.CENTER_STUCK_LIMIT:
+                    print(f"[arm] 팔이 닿는 한계라 더 맞출 수 없습니다 (몸통 {new_shift[0]:+.0f}, 뻗기 {new_shift[1] * 100:+.1f}cm)")
+                    return None
+            else:
+                stuck = 0
             prev_move, prev_seen, prev_err = new_shift - shift, seen, err
             shift = new_shift
             self.go_shifted(f"above_{target}", (shift[0], shift[1]), target, cfg.CENTER_SPEED)
