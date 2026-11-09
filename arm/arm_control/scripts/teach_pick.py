@@ -7,7 +7,7 @@
 상태로 저장하므로 어긋날 수가 없다.
 
 순서
-  0) 손목을 90° 돌려 카메라가 위로 오게 한다 (반대쪽이면 r 로 반대로 돌림)
+  0) 손목을 -90° 돌려 카메라가 위로 오게 한다
   1) 그리퍼가 열린다 → 공을 손으로 집게 사이에 넣고 Enter → 그리퍼가 공을 쥔다
   2) 팔(1~4번 관절)만 힘이 빠진다. 손목 회전(5번)은 카메라가 위인 채로 고정, 그리퍼는 공을 계속 쥐고 있다.
      팔을 손으로 옮겨, 쥔 공을 받침대에 원래처럼 '쏙' 앉힌 뒤 Enter → <색> 저장
@@ -27,7 +27,7 @@ from arm_motion import Arm  # noqa: E402
 
 ARM_JOINTS = [1, 2, 3, 4]        # 손으로 옮길 관절 (손목 회전 5번·그리퍼 6번은 고정)
 ROLL = 5                         # 손목 회전 관절
-QUARTER_TURN = 1024              # 90° (원시값 4096 = 한 바퀴)
+CAMERA_UP_TURN = -1024           # 카메라가 위로 오는 손목 회전: -90° (원시값 4096 = 한 바퀴, 2026-11-09 실기 확인)
 
 
 def turn_roll(bot, delta):
@@ -51,16 +51,7 @@ bot = arm.bot
 try:
     # 0) 카메라가 위로 오게 손목 돌리기
     print("[0] 손목을 90° 돌려 카메라를 위로 보냅니다")
-    turn_roll(bot, QUARTER_TURN)
-    while True:
-        answer = input("    카메라가 위에 있나요? (y: 맞음 / r: 반대로 돌리기 / s: 처음 자세 그대로) ").strip().lower()
-        if answer == "y":
-            break
-        if answer == "r":
-            turn_roll(bot, -2 * QUARTER_TURN)      # 처음 자리에서 반대쪽 90°
-        elif answer == "s":
-            turn_roll(bot, -QUARTER_TURN)          # 처음 자리로 되돌림
-            break
+    turn_roll(bot, CAMERA_UP_TURN)
 
     # 1) 공 쥐기
     arm.grip(cfg.GRIPPER_OPEN)
