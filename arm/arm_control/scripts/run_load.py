@@ -17,6 +17,7 @@ Ctrl+C (또는 docker stop) 를 누르면 안전 종료한다.
 """
 import signal
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -44,13 +45,21 @@ result = "fail"
 try:
     arm.go_ready()
 
+    # 시간 재기: 대기 자세에서 출발 → 바구니 찾기 → 색 → 싣기 → 확인 끝까지 (목표 1분 이내)
+    t0 = time.time()
+
+    def lap(what):
+        print(f"⏱ {time.time() - t0:5.1f}초  {what}", flush=True)
+
     # 1) 바구니 찾기
     basket_shift = arm.locate_basket()
+    lap("바구니 찾기·맞추기 끝")
     if basket_shift is None:
         print("결과: 바구니를 찾지 못했습니다 → 공을 집지 않습니다")
     else:
         # 2) 바구니 안 공 색 보기 (바구니를 맞춘 그 자리에서)
         color = eye.read_basket_color()
+        lap(f"색 읽기 끝 ({color})")
         if color is not None and CHECK_COLOR:
             if input(f"인식한 색: {color}. 맞나요? (y/n) ").strip().lower() != "y":
                 print("색이 틀렸다고 답해서 공을 집지 않습니다 (색 기준값을 다시 맞춰야 함)")
@@ -68,7 +77,7 @@ try:
 
             ok, tries = arm.load_with_retry(color, is_loaded, basket_shift)
             result = "success" if ok else "fail"
-            print(f"{tries}번 시도")
+            lap(f"공 싣기·확인 끝 ({tries}번 시도, {result})  ← 전체 상차 시간")
     print(f"자동차에 보낼 값: \"{result}\"")
 except KeyboardInterrupt:
     print("\n종료 신호를 받았습니다")

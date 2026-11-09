@@ -83,7 +83,7 @@ class Arm:
         """그 이름의 자세가 저장돼 있는지"""
         return name in self.bot.poses()
 
-    def go_pose(self, name, speed=cfg.SPEED_NORMAL, edge_margin=0.0):
+    def go_pose(self, name, speed=cfg.SPEED_NORMAL, edge_margin=0.0, precise=True):
         """저장한 자세로 이동하고, 도착할 때까지 기다린다.
 
         그리퍼(6번)는 건드리지 않는다 (열고 닫기는 grip() 으로 따로).
@@ -95,17 +95,24 @@ class Arm:
             raise RuntimeError(f"자세 '{name}' 이 저장돼 있지 않습니다. "
                                f"먼저 티칭하세요: python3 arm/arm_control/scripts/teach_pose.py {name}")
         print(f"[arm] 이동: {name}")
-        self._go_targets(self._pose_targets(name, edge_margin), speed, name)
+        self._go_targets(self._pose_targets(name, edge_margin), speed, name, precise)
 
-    def _go_targets(self, targets, speed, label):
-        """관절 목표 위치(원시값)로 이동하고 도착할 때까지 기다린다"""
+    def _go_targets(self, targets, speed, label, precise=True, tolerance=None):
+        """관절 목표 위치(원시값)로 이동하고 기다린다.
+
+        precise=True : 목표 0.5° 안까지 기다리고 처짐 보정 (공 집는 자리, 바구니에 놓는 자리)
+        precise=False: '지나가는' 이동. 목표 근처(PASS_TOLERANCE_DEG)에 오면 바로 다음 동작 (시간 절약)
+        tolerance    : 기다릴 각도를 직접 정할 때 (카메라로 볼 자리는 1° 정도)
+        """
         # SDK 의 go_pose 는 끝값을 그대로 쓰므로, 같은 일을 하는 SDK 내부 함수를 직접 부른다
         self.bot._move_positions(targets, speed)
-        if not self.bot.wait_until_settled(timeout=cfg.MOVE_TIMEOUT_SEC):
+        if tolerance is None:
+            tolerance = cfg.PRECISE_TOLERANCE_DEG if precise else cfg.PASS_TOLERANCE_DEG
+        if not self.bot.wait_until_settled(tolerance_deg=tolerance, timeout=cfg.MOVE_TIMEOUT_SEC):
             # 아직 움직이는 중이면 처짐 보정을 하지 않는다 (움직이는 관절을 더 밀면 지나침)
             print(f"[arm] 경고: '{label}' 에 {cfg.MOVE_TIMEOUT_SEC}초 안에 도착하지 못했습니다")
             return
-        if cfg.SAG_CORRECTION:
+        if precise and cfg.SAG_CORRECTION:
             self._fix_sag(targets)
 
     def _fix_sag(self, targets):
@@ -169,9 +176,9 @@ class Arm:
         targets[1] += round(base_shift)
         return targets
 
-    def go_shifted(self, name, shift, target, speed=cfg.SPEED_NORMAL):
+    def go_shifted(self, name, shift, target, speed=cfg.SPEED_NORMAL, precise=True, tolerance=None):
         print(f"[arm] 이동: {name} (몸통 {shift[0]:+.0f}, 뻗기 {shift[1] * 100:+.1f}cm)")
-        self._go_targets(self.shifted_targets(name, shift, target), speed, name)
+        self._go_targets(self.shifted_targets(name, shift, target), speed, name, precise, tolerance)
 
     def center_on(self, target, start=NO_SHIFT):
         """above_<target> 에서 카메라로 target 을 보며, 목표 화면 위치에 오도록 팔을 옮긴다.
@@ -251,7 +258,9 @@ class Arm:
                 stuck = 0
             prev_move, prev_seen, prev_err = new_shift - shift, seen, err
             shift = new_shift
-            self.go_shifted(f"above_{target}", (shift[0], shift[1]), target, cfg.CENTER_SPEED)
+            # 카메라로 볼 자리라 1° 안까지는 기다리지만, 처짐 보정은 하지 않는다 (카메라가 직접 맞추므로)
+            self.go_shifted(f"above_{target}", (shift[0], shift[1]), target, cfg.CENTER_SPEED,
+                            precise=False, tolerance=cfg.LOOK_TOLERANCE_DEG)
 
         print(f"[arm] {cfg.CENTER_MAX_STEPS}번 맞춰도 목표에 못 들어왔습니다")
         return None
@@ -265,24 +274,33 @@ class Arm:
         카메라가 없으면 티칭 위치 그대로(NO_SHIFT).
         """
         target = cfg.BASKET_TARGET
-        self.go_pose(f"above_{target}")
-        self.grip(cfg.GRIPPER_OPEN)              # 티칭 때와 같이 집게를 연 모습으로 본다
         if self.eye is None:
+            self.go_pose(f"above_{target}", precise=False)
             print("[arm] 카메라 없이 티칭한 바구니 위치를 씁니다")
             return NO_SHIFT
 
-        # 둘러볼 자리: 뻗기 줄마다 몸통을 가운데 → 좌우로 점점 크게
+        # 둘러볼 자리: ① 지난번에 바구니를 찾은 자리 (자동차는 보통 비슷한 곳에 선다 → 둘러보기 시간 절약)
+        #              ② 티칭 자리 → 뻗기 줄마다 몸통을 가운데 → 좌우로 점점 크게
         spots = [(base, reach) for reach in cfg.BASKET_SEARCH_REACH for base in cfg.BASKET_SEARCH_BASE]
+        last = (load_camera_setting(target) or {}).get("last_shift")
+        if last is not None:
+            spots.insert(0, (float(last[0]), float(last[1])))
+        # 그리퍼를 열면서 첫 자리로 간다 (티칭 때와 같이 집게를 연 모습으로 본다)
+        self.bot.gripper(cfg.GRIPPER_OPEN, speed=cfg.GRIPPER_SPEED)
         for round_no in range(1, cfg.BASKET_SEARCH_ROUNDS + 1):
-            for offset in spots:
-                if offset != NO_SHIFT:
-                    print(f"[arm] 바구니 둘러보기: 몸통 {offset[0]:+d}, 뻗기 {offset[1] * 100:+.0f}cm")
-                    self.go_shifted(f"above_{target}", offset, target)
+            for i, offset in enumerate(spots):
+                if i == 0 and last is not None:
+                    print(f"[arm] 지난번 바구니 자리부터 봅니다: 몸통 {offset[0]:+.0f}, 뻗기 {offset[1] * 100:+.1f}cm")
+                elif offset != NO_SHIFT:
+                    print(f"[arm] 바구니 둘러보기: 몸통 {offset[0]:+.0f}, 뻗기 {offset[1] * 100:+.0f}cm")
+                self.go_shifted(f"above_{target}", offset, target, precise=False,
+                                tolerance=cfg.LOOK_TOLERANCE_DEG)
                 if self.eye.find(target) is None:
                     continue
                 # 보이는 자리에서부터 가운데 맞추기
                 shift = self.center_on(target, start=offset)
                 if shift is not None:
+                    self._remember_basket(shift)
                     return shift
             if round_no < cfg.BASKET_SEARCH_ROUNDS:
                 print(f"[arm] 바구니가 안 보입니다. {cfg.BASKET_SEARCH_WAIT_SEC}초 기다렸다 다시 봅니다")
@@ -291,9 +309,16 @@ class Arm:
 
         if cfg.BASKET_FALLBACK_TAUGHT:
             print("[arm] 경고: 바구니를 끝내 못 찾았습니다. 티칭한 바구니 위치에 넣어 봅니다")
-            self.go_pose(f"above_{target}")
+            self.go_pose(f"above_{target}", precise=False)
             return NO_SHIFT
         return None
+
+    def _remember_basket(self, shift):
+        """찾은 바구니 '옮김'을 저장해 두고 다음번에 그 자리부터 본다"""
+        setting = load_camera_setting(cfg.BASKET_TARGET)
+        if setting is not None:
+            setting["last_shift"] = [float(shift[0]), float(shift[1])]
+            save_camera_setting(cfg.BASKET_TARGET, setting)
 
     # ── 1.4 공 집기·넣기 ─────────────────────────────────────────────
     def grip(self, percent):
@@ -349,16 +374,17 @@ class Arm:
 
         # 2) 집기: 공 자리는 고정이라 티칭 위치 그대로
         #    공 위 → 그리퍼 열기 → (필요하면 카메라로 맞추기) → 내려가기 → 닫기 → 들어 올리기
-        self.go_pose(f"above_{color}", fast)
-        self.grip(cfg.GRIPPER_OPEN)
+        #    공 위로 가는 동안 그리퍼를 같이 연다 (따로 기다리지 않아 시간 절약)
+        self.bot.gripper(cfg.GRIPPER_OPEN, speed=cfg.GRIPPER_SPEED)
+        self.go_pose(f"above_{color}", fast, precise=False)
         ball_shift = None
         if cfg.USE_CAMERA_FOR_BALLS:
             ball_shift = self.center_on(color)
         if ball_shift is None:
             ball_shift = NO_SHIFT
-        self.go_shifted(color, ball_shift, color, slow)
+        self.go_shifted(color, ball_shift, color, slow, precise=True)       # 집는 자리: 정밀
         self.grip(cfg.GRIPPER_CLOSE)
-        self.go_shifted(f"above_{color}", ball_shift, color, slow)
+        self.go_shifted(f"above_{color}", ball_shift, color, fast, precise=False)
 
         # 들어 올린 뒤 공이 있는지 확인: 헛잡았으면 바구니에 가지 않는다 (시간 절약)
         if not self.holding_ball():
@@ -366,10 +392,12 @@ class Arm:
             return False, basket_shift
 
         # 3) 넣기: 찾아 둔 만큼 옮긴 바구니 위 → 내려가기 → 열기 → 올라오기
-        self.go_shifted(f"above_{basket}", basket_shift, basket, fast)
-        self.go_shifted(basket, basket_shift, basket, slow)
+        self.go_shifted(f"above_{basket}", basket_shift, basket, fast, precise=False)
+        self.go_shifted(basket, basket_shift, basket, slow, precise=True)    # 놓는 자리: 정밀
         self.grip(cfg.GRIPPER_OPEN)
-        self.go_shifted(f"above_{basket}", basket_shift, basket, slow)
+        # 확인할 자리(바구니 위)로 올라온다: 카메라로 볼 자리라 1° 안까지 기다림
+        self.go_shifted(f"above_{basket}", basket_shift, basket, fast, precise=False,
+                        tolerance=cfg.LOOK_TOLERANCE_DEG)
 
         # 바구니 위에 머문다: 들어갔는지 바로 이 자리에서 확인한다 (check_loaded 가 확인 뒤 대기 자세로 간다)
         # (예전에는 대기 자세로 갔다가 확인하러 다시 바구니 위로 와서 5~10초가 더 걸렸다 — 2026-11-09)
@@ -383,12 +411,11 @@ class Arm:
             False 로 보면 이미 들어간 공 위에 공을 또 넣게 되기 때문이다."""
         if self.eye is None or before is None:
             print("[arm] 들어갔는지 확인할 수 없습니다 (카메라 또는 넣기 전 값 없음) → 넣은 것으로 봅니다")
-            self.go_ready()
+            self.go_ready(precise=False)
             return True
-        target = cfg.BASKET_TARGET
-        self.go_shifted(f"above_{target}", basket_shift, target)   # 이미 바구니 위라 거의 움직이지 않는다
+        # load_ball 이 이미 바구니 위(확인 자리)에 두고 끝냈으므로 그대로 본다
         after = self.eye.basket_fill(color)
-        self.go_ready()
+        self.go_ready(precise=False)
         if after is None:
             print("[arm] 넣은 뒤 바구니가 안 보여 확인하지 못했습니다 → 넣은 것으로 봅니다")
             return True
@@ -417,9 +444,10 @@ class Arm:
         print(f"[arm] {cfg.MAX_TRIES}번 모두 실패")
         return False, cfg.MAX_TRIES
 
-    def go_ready(self):
-        """1.2 대기 자세 (그리퍼 카메라가 도로를 내려다봄). 감점 -5 관련"""
-        self.go_pose(cfg.READY_POSE)
+    def go_ready(self, precise=True):
+        """1.2 대기 자세 (그리퍼 카메라가 도로를 내려다봄). 감점 -5 관련
+        precise=False: 상차 중간에 지나갈 때 (정확히 멈출 때까지 기다리지 않음)"""
+        self.go_pose(cfg.READY_POSE, precise=precise)
 
     def shutdown(self):
         """1.3 안전 종료: 대기 자세 → 접힌 자세 → 토크 끄기 → 연결 해제.
