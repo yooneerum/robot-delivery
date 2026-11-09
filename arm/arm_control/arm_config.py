@@ -76,15 +76,19 @@ GRIP_LOAD_SAMPLES = 5             # 몇 번 읽어서 평균낼지
 USE_CAMERA_FOR_BALLS = False
 BASKET_TARGET = "basket"       # 카메라 보정값·자세 이름 (above_basket, basket)
 CAMERA_TARGETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "camera_targets.json")
-CAMERA_SETTLE_SEC = 0.5        # 팔이 멈춘 뒤 화면이 흔들리지 않을 때까지 기다림
-CAMERA_FRAMES = 5              # 공 위치를 이만큼 찍어서 가운데값을 쓴다 (한 장이 튀어도 괜찮게)
+# 시간 줄이기 (2026-11-09): 카메라가 뒤에서 계속 새 화면을 읽으므로 오래 기다릴 필요가 없다
+CAMERA_SETTLE_SEC = 0.25       # 팔이 멈춘 뒤 화면이 흔들리지 않을 때까지 기다림 (0.5 → 0.25)
+CAMERA_FRAMES = 3              # 위치를 이만큼 찍어서 가운데값을 쓴다 (5 → 3, 초당 약 15장)
 CENTER_TOLERANCE_PX = 12       # 목표 위치와 이만큼(픽셀) 안이면 '맞음'  # TODO: 실기 확인 필요
 CENTER_MAX_STEPS = 6           # 맞추기를 최대 몇 번 반복할지
-CENTER_GAIN = 0.8              # 계산한 이동량의 이 비율만큼만 움직인다 (넘쳐서 왔다 갔다 하지 않게)
+CENTER_GAIN = 0.8              # 처음에는 계산한 이동량의 이 비율만큼 (오차가 잘 안 줄면 스스로 절반씩 줄인다)
+CENTER_SPEED = 200             # 맞추기할 때 팔 속도 (예전에는 느린 속도 80 이라 한 번에 1~2초 걸렸다)
 MAX_BASE_CORRECTION = 400      # 몸통을 티칭 위치에서 최대 이만큼(원시값, 약 35°)만 돌린다 (둘러보기 범위보다 넓게)
 MAX_REACH_CORRECTION = 0.10    # 뻗기는 앞뒤 최대 10cm (m)
-TEACH_BASE_STEP = 40           # teach_camera: 몸통을 이만큼(약 3.5°) 돌려 보고 화면 변화를 잰다
-TEACH_REACH_STEP = 0.03        # teach_camera: 앞으로 이만큼(3cm) 뻗어 보고 화면 변화를 잰다
+# teach_camera: 양쪽(+, -)으로 이만큼 옮겨 보고 화면 변화를 잰다
+# (40 만 한쪽으로 돌렸더니 모터 유격 때문에 비율이 실제의 절반으로 재져 맞추기가 왔다 갔다 했다 — 2026-11-09)
+TEACH_BASE_STEP = 100          # 몸통 ±100 (약 ±9°)
+TEACH_REACH_STEP = 0.04        # 뻗기 ±4cm
 
 # 바구니를 못 찾았을 때 (자동차가 설 때마다 위치가 달라서)
 #   1) above_basket 에서 안 보이면 고개를 좌우로 크게 돌리며 본다 (몸통을 가운데 → 좌우로 점점 크게).

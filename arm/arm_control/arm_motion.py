@@ -23,6 +23,8 @@ import json
 import os
 import time
 
+import numpy as np
+
 import arm_kinematics as kin
 from soarm import Robot
 from soarm import robot as soarm_robot
@@ -183,33 +185,62 @@ class Arm:
             print(f"[arm] '{target}' 카메라 보정값이 없습니다 (teach_camera.py {target})")
             return None
         tx, ty = setting["target"]
-        (a, b), (c, d) = setting["jacobian"]     # 몸통·뻗기를 1씩 옮기면 화면에서 움직이는 픽셀
-        det = a * d - b * c
-        if abs(det) < 1e-9:
+        # J: 몸통 1, 뻗기 1m 를 옮기면 화면에서 움직이는 픽셀 [[a, b], [c, d]]
+        J = np.array(setting["jacobian"], dtype=float)
+        J_saved = J.copy()
+        det_sign = np.sign(np.linalg.det(J))
+        if abs(np.linalg.det(J)) < 1e-9:
             print("[arm] 경고: 카메라 보정 비율이 잘못됐습니다. teach_camera.py 를 다시 하세요")
             return None
+        # 몸통(원시값)과 뻗기(m)는 크기 단위가 많이 달라서, 비율을 고칠 때는 비슷한 크기로 맞춰 계산한다
+        scale = np.array([100.0, 0.04])          # 몸통 100 ≈ 뻗기 4cm 를 같은 '1' 로 본다
 
-        base_shift, reach = start
+        shift = np.array(start, dtype=float)
+        gain = cfg.CENTER_GAIN
+        prev_seen = prev_err = None
+        prev_move = None
         for step in range(1, cfg.CENTER_MAX_STEPS + 1):
             seen = self.eye.find(target)
             if seen is None:
                 print(f"[arm] 카메라에 {target} 이(가) 안 보입니다")
                 return None
-            ex, ey = seen[0] - tx, seen[1] - ty        # 목표에서 벗어난 픽셀
-            print(f"[arm] 맞추기 {step}: {target} 화면 위치 ({seen[0]:.0f}, {seen[1]:.0f}), 벗어남 ({ex:+.0f}, {ey:+.0f})")
-            if abs(ex) <= cfg.CENTER_TOLERANCE_PX and abs(ey) <= cfg.CENTER_TOLERANCE_PX:
-                return base_shift, reach
+            seen = np.array(seen, dtype=float)
+            err = seen - np.array([tx, ty])            # 목표에서 벗어난 픽셀
+            print(f"[arm] 맞추기 {step}: {target} 화면 위치 ({seen[0]:.0f}, {seen[1]:.0f}), 벗어남 ({err[0]:+.0f}, {err[1]:+.0f})")
 
-            # 화면 오차를 없애는 (몸통, 뻗기) 변화량: 2x2 연립방정식을 푼다
-            #   a*몸통 + b*뻗기 = -ex,  c*몸통 + d*뻗기 = -ey
-            d_base = (-d * ex + b * ey) / det
-            d_reach = (c * ex - a * ey) / det
-            base_shift += cfg.CENTER_GAIN * d_base
-            reach += cfg.CENTER_GAIN * d_reach
+            # 방금 옮긴 만큼 화면이 실제로 얼마나 움직였는지 보고 비율(J)을 고친다 (Broyden 방법)
+            # → 보정값이 틀려도 왔다 갔다 하지 않고 금방 맞는다 (2026-11-09: 몸통 비율이 2배 틀려 189초 걸림)
+            if prev_move is not None:
+                moved_px = seen - prev_seen
+                dq = prev_move / scale                     # 비슷한 크기로 맞춘 이동량
+                if np.linalg.norm(dq) > 0.2:               # 너무 작게 움직였으면 잡음이 커서 쓰지 않는다
+                    Js = J * scale                         # 같은 단위로 맞춘 비율
+                    Js_new = Js + np.outer(moved_px - Js @ dq, dq) / (dq @ dq)
+                    J_new = Js_new / scale
+                    # 방향이 뒤집히거나 거의 0 이 되는 이상한 값이면 버린다
+                    if abs(np.linalg.det(J_new)) > 1e-9 and np.sign(np.linalg.det(J_new)) == det_sign:
+                        J = J_new
+                # 오차가 충분히 줄지 않았으면 (넘쳐서 반대로 갔으면) 다음에는 덜 옮긴다
+                if np.linalg.norm(err) > 0.7 * np.linalg.norm(prev_err):
+                    gain = max(0.3, gain * 0.5)
+
+            if abs(err[0]) <= cfg.CENTER_TOLERANCE_PX and abs(err[1]) <= cfg.CENTER_TOLERANCE_PX:
+                # 맞춘 비율을 저장해 두면 다음번에는 처음부터 정확하다
+                if not np.allclose(J, J_saved):
+                    setting["jacobian"] = J.tolist()
+                    save_camera_setting(target, setting)
+                    print(f"[arm] 보정 비율을 실제 움직임에 맞춰 고쳐 저장했습니다: {np.round(J, 2).tolist()}")
+                return float(shift[0]), float(shift[1])
+
+            # 화면 오차를 없애는 (몸통, 뻗기) 변화량: J · 변화량 = -오차 를 푼다
+            move = np.linalg.solve(J, -err) * gain
+            new_shift = shift + move
             # 너무 멀리 가지 않게 제한 (잘못 인식해도 엉뚱한 곳으로 안 가게)
-            base_shift = max(-cfg.MAX_BASE_CORRECTION, min(cfg.MAX_BASE_CORRECTION, base_shift))
-            reach = max(-cfg.MAX_REACH_CORRECTION, min(cfg.MAX_REACH_CORRECTION, reach))
-            self.go_shifted(f"above_{target}", (base_shift, reach), target, cfg.SPEED_SLOW)
+            new_shift[0] = max(-cfg.MAX_BASE_CORRECTION, min(cfg.MAX_BASE_CORRECTION, new_shift[0]))
+            new_shift[1] = max(-cfg.MAX_REACH_CORRECTION, min(cfg.MAX_REACH_CORRECTION, new_shift[1]))
+            prev_move, prev_seen, prev_err = new_shift - shift, seen, err
+            shift = new_shift
+            self.go_shifted(f"above_{target}", (shift[0], shift[1]), target, cfg.CENTER_SPEED)
 
         print(f"[arm] {cfg.CENTER_MAX_STEPS}번 맞춰도 목표에 못 들어왔습니다")
         return None
