@@ -84,6 +84,20 @@ MAX_REACH_CORRECTION = 2.0     # 뻗기는 far 자세 거리(약 5cm)의 최대 
 TEACH_BASE_STEP = 40           # teach_camera: 몸통을 이만큼(약 3.5°) 돌려 보고 화면 변화를 잰다
 TEACH_REACH_STEP = 0.6         # teach_camera: far 방향으로 이만큼 뻗어 보고 화면 변화를 잰다
 
+# 바구니를 못 찾았을 때 (자동차가 설 때마다 위치가 달라서)
+#   1) above_basket 에서 안 보이면 아래 자리들을 차례로 옮겨 가며 본다 (몸통 원시값, 뻗기 비율)
+#      몸통 60 ≈ 5°, 뻗기 0.8 ≈ far_basket 거리(약 5cm)의 0.8배  # TODO: 실기 확인 필요 (자동차 위치가 달라지는 범위에 맞춤)
+#   2) 한 바퀴 다 봐도 없으면 잠깐 기다렸다가 한 번 더 (자동차가 아직 흔들리는 중일 수 있음)
+#   3) 그래도 없으면 티칭한 바구니 위치에 넣어 본다 (안 실으면 어차피 실패라 손해가 없음)
+BASKET_SEARCH_OFFSETS = [(0, 0.0), (60, 0.0), (-60, 0.0), (0, 0.8), (0, -0.8)]
+BASKET_SEARCH_ROUNDS = 2
+BASKET_SEARCH_WAIT_SEC = 1.5
+BASKET_FALLBACK_TAUGHT = True        # False 면 못 찾았을 때 공을 싣지 않는다
+
+# 색 읽기: 바구니 네모를 못 찾은 사진은 화면 전체로 색을 본다 (B의 투표 규칙은 그대로라 애매하면 None)
+# 틀린 색이면 -20 이므로, 화면에 다른 빨강·파랑 물건이 보이는 자세라면 False 로 바꾼다
+COLOR_FALLBACK_FULL_FRAME = True
+
 # 바구니 찾기 (arm_eye.find_basket): 사진의 경계선 중 바구니 크기·모양인 네모를 고른다
 # 화면 크기 640x480 기준. TODO: 실기 확인 필요 (above_basket 을 다시 티칭한 뒤 사진으로 맞춘다)
 BASKET_CANNY = (30, 90)              # 경계선 찾기 기준 (낮음, 높음)

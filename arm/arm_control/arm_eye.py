@@ -97,7 +97,10 @@ def basket_color_in(frame):
     """
     box = find_basket(frame)
     if box is None:
-        return None
+        if not cfg.COLOR_FALLBACK_FULL_FRAME:
+            return None
+        color, _red, _blue = detect_color(frame)     # 바구니를 못 찾으면 화면 전체로 (B 방식 그대로)
+        return color
     x1, y1, x2, y2 = box
     color, _red, _blue = detect_color(frame[y1:y2, x1:x2])
     return color

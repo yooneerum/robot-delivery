@@ -154,9 +154,10 @@ class Arm:
         print(f"[arm] 이동: {name} (몸통 {shift[0]:+.0f}, 뻗기 {shift[1]:+.2f})")
         self._go_targets(self.shifted_targets(name, shift, target), speed, name)
 
-    def center_on(self, target):
+    def center_on(self, target, start=NO_SHIFT):
         """above_<target> 에서 카메라로 target 을 보며, 목표 화면 위치에 오도록 팔을 옮긴다.
 
+        start: 지금 팔이 와 있는 '옮김' (둘러보다가 찾은 자리에서 시작할 때)
         돌려주는 값: 맞춘 '옮김' (몸통, 뻗기). 못 찾거나 끝내 못 맞추면 None.
         이 함수가 끝나면 팔은 맞춘 위치(또는 마지막으로 옮긴 위치)에 있다.
         """
@@ -171,7 +172,7 @@ class Arm:
             print("[arm] 경고: 카메라 보정 비율이 잘못됐습니다. teach_camera.py 를 다시 하세요")
             return None
 
-        base_shift, reach = NO_SHIFT
+        base_shift, reach = start
         for step in range(1, cfg.CENTER_MAX_STEPS + 1):
             seen = self.eye.find(target)
             if seen is None:
@@ -198,8 +199,11 @@ class Arm:
 
     def locate_basket(self):
         """빈 손으로 바구니 위에 가서 카메라로 바구니 위치를 맞춘다.
-        돌려주는 값: 바구니 '옮김' (몸통, 뻗기). 카메라가 없으면 티칭 위치 그대로(NO_SHIFT).
-        카메라가 있는데 바구니를 못 찾으면 None → 공을 집지 않는다 (엉뚱한 곳에 떨어뜨리지 않게)
+
+        못 찾으면: 주변 몇 군데를 옮겨 가며 보고 → 잠깐 기다렸다 한 번 더 →
+                   그래도 없으면 티칭한 위치(NO_SHIFT)를 쓴다 (BASKET_FALLBACK_TAUGHT).
+        돌려주는 값: 바구니 '옮김' (몸통, 뻗기). 마지막 수단을 끈 상태에서 못 찾으면 None.
+        카메라가 없으면 티칭 위치 그대로(NO_SHIFT).
         """
         target = cfg.BASKET_TARGET
         self.go_pose(f"above_{target}")
@@ -207,7 +211,28 @@ class Arm:
         if self.eye is None:
             print("[arm] 카메라 없이 티칭한 바구니 위치를 씁니다")
             return NO_SHIFT
-        return self.center_on(target)
+
+        for round_no in range(1, cfg.BASKET_SEARCH_ROUNDS + 1):
+            for offset in cfg.BASKET_SEARCH_OFFSETS:
+                if offset != NO_SHIFT:
+                    print(f"[arm] 바구니 둘러보기: 몸통 {offset[0]:+d}, 뻗기 {offset[1]:+.1f}")
+                    self.go_shifted(f"above_{target}", offset, target)
+                if self.eye.find(target) is None:
+                    continue
+                # 보이는 자리에서부터 가운데 맞추기
+                shift = self.center_on(target, start=offset)
+                if shift is not None:
+                    return shift
+            if round_no < cfg.BASKET_SEARCH_ROUNDS:
+                print(f"[arm] 바구니가 안 보입니다. {cfg.BASKET_SEARCH_WAIT_SEC}초 기다렸다 다시 봅니다")
+                self.go_pose(f"above_{target}")
+                time.sleep(cfg.BASKET_SEARCH_WAIT_SEC)
+
+        if cfg.BASKET_FALLBACK_TAUGHT:
+            print("[arm] 경고: 바구니를 끝내 못 찾았습니다. 티칭한 바구니 위치에 넣어 봅니다")
+            self.go_pose(f"above_{target}")
+            return NO_SHIFT
+        return None
 
     # ── 1.4 공 집기·넣기 ─────────────────────────────────────────────
     def grip(self, percent):
@@ -291,17 +316,19 @@ class Arm:
     # ── 1.5 들어갔는지 자동 확인 ─────────────────────────────────────
     def check_loaded(self, color, basket_shift, before):
         """바구니 위로 가서, 넣기 전(before)보다 그 색이 충분히 늘었으면 True.
-        before: 넣기 전 바구니 안 색 비율 (eye.basket_fill). 카메라·비교값이 없으면 확인할 수 없어 False."""
+        before: 넣기 전 바구니 안 색 비율 (eye.basket_fill).
+        확인할 수 없을 때(바구니가 안 보임 등)는 True 로 본다:
+            False 로 보면 이미 들어간 공 위에 공을 또 넣게 되기 때문이다."""
         if self.eye is None or before is None:
-            print("[arm] 들어갔는지 확인할 수 없습니다 (카메라 또는 넣기 전 값 없음)")
-            return False
+            print("[arm] 들어갔는지 확인할 수 없습니다 (카메라 또는 넣기 전 값 없음) → 넣은 것으로 봅니다")
+            return True
         target = cfg.BASKET_TARGET
         self.go_shifted(f"above_{target}", basket_shift, target)
         after = self.eye.basket_fill(color)
         self.go_ready()
         if after is None:
-            print("[arm] 넣은 뒤 바구니가 안 보여 확인하지 못했습니다")
-            return False
+            print("[arm] 넣은 뒤 바구니가 안 보여 확인하지 못했습니다 → 넣은 것으로 봅니다")
+            return True
         ok = after >= before * cfg.LOADED_MIN_RATIO and after - before >= cfg.LOADED_MIN_DELTA
         print(f"[arm] 바구니 안 {color} 비율: 넣기 전 {before:.3f} → 넣은 뒤 {after:.3f} → "
               f"{'들어감' if ok else '안 들어감'}")
