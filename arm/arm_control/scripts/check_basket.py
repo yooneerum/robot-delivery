@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import cv2  # noqa: E402
 
 import arm_config as cfg  # noqa: E402
-from arm_eye import BallEye, draw_basket, find_basket_in  # noqa: E402
+from arm_eye import BallEye, draw_basket, find_basket, find_basket_in  # noqa: E402
 
 OUT = Path(__file__).resolve().parent.parent / "snapshots"
 
@@ -28,7 +28,7 @@ def check(frame, tag):
     if found is None:
         print(f"[{tag}] 바구니를 못 찾았습니다")
     else:
-        print(f"[{tag}] 바구니 가운데: ({found[0]:.0f}, {found[1]:.0f})")
+        print(f"[{tag}] 바구니 가운데: ({found[0]:.0f}, {found[1]:.0f}), 네모 (x1, y1, x2, y2): {find_basket(frame)}")
     OUT.mkdir(exist_ok=True)
     path = OUT / f"check_basket_{tag}.jpg"
     cv2.imwrite(str(path), draw_basket(frame, found))

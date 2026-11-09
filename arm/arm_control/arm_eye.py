@@ -5,6 +5,8 @@
     eye.find("red")      # → 빨간 공 가운데 (x, y)
     eye.close()
 
+    find_basket(frame)   # → 사진 한 장에서 바구니 네모 (x1, y1, x2, y2), 못 찾으면 None (B 색 인식용, #18)
+
 - 공 찾기는 B(태연)의 arm/arm_vision/ball_detect.py 를 그대로 가져다 쓴다 (고치지 않음).
 - 바구니 찾기는 여기서 한다: 바구니(회색 네모 상자)는 테이블과 색·밝기가 비슷해서
   색이 아니라 '경계선'으로 찾는다. 경계선 중 바구니 크기·모양인 네모를 골라 그 가운데를 쓴다.
@@ -63,6 +65,25 @@ def find_basket_in(frame):
     if best is None:
         return None
     return best[1], best[2], best[3]
+
+
+def find_basket(frame):
+    """B(태연)의 색 인식용: 바구니를 감싸는 화면 네모 (x1, y1, x2, y2). 못 찾으면 None.
+
+    (x1, y1) = 왼쪽 위, (x2, y2) = 오른쪽 아래. 카메라 원본 사진 기준 픽셀 정수 (왼쪽 위가 (0, 0)).
+    바구니가 화면 가장자리에서 잘리면 네모도 화면 안으로 잘라서 준다.
+    주의: 팔이 above_basket 자세일 때 찍은 사진 기준으로 맞춘 기능이다.
+    """
+    found = find_basket_in(frame)
+    if found is None:
+        return None
+    h, w = frame.shape[:2]
+    corners = found[2]
+    x1 = max(0, int(corners[:, 0].min()))
+    y1 = max(0, int(corners[:, 1].min()))
+    x2 = min(w - 1, int(corners[:, 0].max()))
+    y2 = min(h - 1, int(corners[:, 1].max()))
+    return x1, y1, x2, y2
 
 
 def draw_basket(frame, found):
