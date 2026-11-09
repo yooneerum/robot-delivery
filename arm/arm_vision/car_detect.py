@@ -20,6 +20,13 @@
 #   python3 car_detect.py --camera --save    ← 도착 순간 사진 저장 (달라진 곳을 빨갛게 표시)
 #   python3 car_detect.py --camera --stop    ← 도착하면 정지 요청(/arm/stop_request)도 실제로 보냄 (ROS 2 필요)
 # 끝낼 때는 Ctrl+C
+#
+# A(연주)의 run_mission.py에서 쓰는 법 (카메라는 A의 BallEye가 이미 열어 둔 것을 같이 쓴다):
+#   detector = CarDetector()
+#   detector.learn(eye.frames(LEARN_FRAMES))     ← 대기 자세 + 자동차 없을 때 빈 도로 기억
+#   detector.update(eye.frame())[0]              ← 도착했는지 (1.5초 확인 포함, 한 번 True면 reset() 전까지 True)
+#   detector.present(eye.frame())                ← 지금 자동차가 있는지 (떠났는지 볼 때)
+#   detector.reset()                             ← 자동차가 떠난 뒤 다음 자동차를 기다리기 전에
 
 import sys
 import time
@@ -153,6 +160,16 @@ class CarDetector:
         if self.since is not None and now - self.since >= CONFIRM_SEC:
             self.arrived = True
         return self.arrived, ratio
+
+    def present(self, frame):
+        """지금 이 사진에 자동차가 있어 보이는지만 본다 (시간 확인 없음, 기준 사진도 안 바꿈).
+        자동차가 "떠났는지" 볼 때 쓴다: update()는 한 번 도착하면 reset() 전까지 계속 True라서."""
+        if self.background is None:
+            raise RuntimeError("먼저 learn()으로 빈 도로를 기억해야 해요")
+        ratio, mask = self.changed_ratio(frame)
+        if ratio < CAR_AREA_RATIO:
+            return False                                   # 거의 안 바뀜 → 자동차 없음
+        return (not CHECK_BASKET) or find_gray_box(frame, mask) is not None
 
     def reset(self):
         """자동차가 떠난 뒤 다음 자동차를 기다릴 때 쓴다 (기준 사진은 그대로)."""
