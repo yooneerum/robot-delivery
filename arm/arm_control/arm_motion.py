@@ -288,6 +288,25 @@ class Arm:
         self.go_ready()
         return True, basket_shift
 
+    # ── 1.5 들어갔는지 자동 확인 ─────────────────────────────────────
+    def check_loaded(self, color, basket_shift, before):
+        """바구니 위로 가서, 넣기 전(before)보다 그 색이 충분히 늘었으면 True.
+        before: 넣기 전 바구니 안 색 비율 (eye.basket_fill). 카메라·비교값이 없으면 확인할 수 없어 False."""
+        if self.eye is None or before is None:
+            print("[arm] 들어갔는지 확인할 수 없습니다 (카메라 또는 넣기 전 값 없음)")
+            return False
+        target = cfg.BASKET_TARGET
+        self.go_shifted(f"above_{target}", basket_shift, target)
+        after = self.eye.basket_fill(color)
+        self.go_ready()
+        if after is None:
+            print("[arm] 넣은 뒤 바구니가 안 보여 확인하지 못했습니다")
+            return False
+        ok = after >= before * cfg.LOADED_MIN_RATIO and after - before >= cfg.LOADED_MIN_DELTA
+        print(f"[arm] 바구니 안 {color} 비율: 넣기 전 {before:.3f} → 넣은 뒤 {after:.3f} → "
+              f"{'들어감' if ok else '안 들어감'}")
+        return ok
+
     # ── 1.5 재시도 ───────────────────────────────────────────────────
     def load_with_retry(self, color, is_loaded, basket_shift=None):
         """1.5 최대 MAX_TRIES 번까지 공 싣기를 시도한다.

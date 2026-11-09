@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.abspath(VISION_DIR))
 
 import color_config as vision_cfg  # noqa: E402  (B 설정: 투표 장수 등)
 from ball_detect import detect_balls  # noqa: E402  (B 코드)
-from color_detect import decide_color, detect_color, open_camera, skip_warmup  # noqa: E402  (B 코드)
+from color_detect import color_mask, decide_color, detect_color, open_camera, skip_warmup  # noqa: E402  (B 코드)
 
 # B 코드의 색 이름 → A 코드의 공 이름
 COLOR_NAME = {"RED": "red", "BLUE": "blue"}
@@ -103,6 +103,20 @@ def basket_color_in(frame):
     return color
 
 
+def basket_fill_in(frame, color):
+    """사진 한 장에서 바구니 네모 안을 color("red"/"blue")가 차지하는 비율 (0~1). 바구니를 못 찾으면 None.
+    공을 넣기 전·후를 비교해서 공이 들어갔는지 본다 (들어가면 그 색이 확 늘어난다)."""
+    box = find_basket(frame)
+    if box is None:
+        return None
+    x1, y1, x2, y2 = box
+    roi = frame[y1:y2, x1:x2]
+    hsv = cv2.cvtColor(cv2.GaussianBlur(roi, (5, 5), 0), cv2.COLOR_BGR2HSV)
+    ranges = vision_cfg.RED_RANGES if color == "red" else vision_cfg.BLUE_RANGES   # B의 색 범위
+    mask = color_mask(hsv, ranges)
+    return cv2.countNonZero(mask) / float(mask.size)
+
+
 def draw_basket(frame, found):
     """찾은 바구니를 초록 네모로, 집게 때문에 뺀 곳을 노란 네모로 그린 복사본"""
     out = frame.copy()
@@ -172,6 +186,23 @@ class BallEye:
         print(f"[eye] 바구니 공 색 투표: 빨강 {results.count('RED')}, 파랑 {results.count('BLUE')}, "
               f"모름 {results.count(None)} → {final}")
         return COLOR_NAME.get(final)
+
+    def basket_fill(self, color):
+        """바구니 안을 color 가 차지하는 비율 (여러 장의 가운데값). 절반 넘게 못 재면 None"""
+        time.sleep(cfg.CAMERA_SETTLE_SEC)
+        for _ in range(3):                  # 버퍼에 남은 옛 화면 버리기
+            self.cap.read()
+        values = []
+        for _ in range(cfg.CAMERA_FRAMES):
+            ok, frame = self.cap.read()
+            if not ok:
+                continue
+            fill = basket_fill_in(frame, color)
+            if fill is not None:
+                values.append(fill)
+        if len(values) <= cfg.CAMERA_FRAMES // 2:
+            return None
+        return statistics.median(values)
 
     def close(self):
         self.cap.release()
