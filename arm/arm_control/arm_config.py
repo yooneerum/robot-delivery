@@ -47,10 +47,14 @@ GRIPPER_CLOSE = 5
 GRIPPER_SPEED = 300
 GRIP_WAIT_SEC = 0.3          # 그리퍼를 닫거나 연 뒤 공이 자리 잡을 때까지 잠깐 기다림
 
-# ===== 1.4 카메라로 공 가운데 맞추기 =====
-# 공 자리가 매번 몇 cm 달라질 수 있어서, above_<색> 에서 카메라로 공을 보고 팔을 옮겨 맞춘다.
-#   far_<색>  : above_<색> 에서 팔만 앞으로 약 5cm 뻗은 자세 (팔을 '뻗는 방향'을 알려 줌)
-#   목표 화면 위치·보정 비율은 scripts/teach_camera.py 가 재서 아래 파일에 저장한다
+# ===== 1.4 카메라로 바구니 가운데 맞추기 =====
+# 공 자리는 고정(2026-11-09 확정)이라 티칭 위치로 집는다.
+# 자동차는 설 때마다 앞뒤·좌우로 달라지므로, above_basket 에서 카메라로 바구니를 보고 팔을 옮겨 맞춘다.
+#   far_basket : above_basket 에서 높이는 그대로, 팔만 앞으로 약 5cm 뻗은 자세 (팔을 '뻗는 방향')
+#   목표 화면 위치·보정 비율은 scripts/teach_camera.py basket 이 재서 아래 파일에 저장한다
+# (같은 기능으로 공도 맞출 수 있지만 지금은 쓰지 않는다: USE_CAMERA_FOR_BALLS)
+USE_CAMERA_FOR_BALLS = False
+BASKET_TARGET = "basket"       # 카메라 보정값·자세 이름 (above_basket, far_basket, basket)
 CAMERA_TARGETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "camera_targets.json")
 CAMERA_SETTLE_SEC = 0.5        # 팔이 멈춘 뒤 화면이 흔들리지 않을 때까지 기다림
 CAMERA_FRAMES = 5              # 공 위치를 이만큼 찍어서 가운데값을 쓴다 (한 장이 튀어도 괜찮게)
@@ -61,6 +65,14 @@ MAX_BASE_CORRECTION = 120      # 몸통을 티칭 위치에서 최대 이만큼(
 MAX_REACH_CORRECTION = 2.0     # 뻗기는 far 자세 거리(약 5cm)의 최대 2배까지만 (앞뒤 약 10cm)
 TEACH_BASE_STEP = 40           # teach_camera: 몸통을 이만큼(약 3.5°) 돌려 보고 화면 변화를 잰다
 TEACH_REACH_STEP = 0.6         # teach_camera: far 방향으로 이만큼 뻗어 보고 화면 변화를 잰다
+
+# 바구니 찾기 (arm_eye.find_basket): 사진의 경계선 중 바구니 크기·모양인 네모를 고른다
+# 화면 크기 640x480 기준. TODO: 실기 확인 필요 (above_basket 을 다시 티칭한 뒤 사진으로 맞춘다)
+BASKET_CANNY = (30, 90)              # 경계선 찾기 기준 (낮음, 높음)
+BASKET_MIN_AREA_PX = 8000            # 바구니로 볼 최소 넓이 (픽셀²)
+BASKET_MAX_AREA_PX = 200000          # 최대 넓이 (화면 전체 307200)
+BASKET_MAX_ASPECT = 2.0              # 가로:세로 비율이 이보다 길쭉하면 바구니가 아님
+BASKET_IGNORE_BOX = (0.15, 0.75, 0.50, 1.0)   # 집게 날이 보이는 곳 (왼, 위, 오른, 아래 비율) — 경계선에서 뺀다
 
 # ===== 1.5 재시도 =====
 MAX_TRIES = 3                # 최대 3차까지 (실패 감점: 1차 -5, 2차 -10, 3차 -30)

@@ -3,11 +3,13 @@
     python3 arm/arm_control/scripts/test_load.py red
     python3 arm/arm_control/scripts/test_load.py blue
 
-    python3 arm/arm_control/scripts/test_load.py red --no-camera   (카메라 보정 없이)
+    python3 arm/arm_control/scripts/test_load.py red --no-camera   (바구니도 티칭 위치 그대로)
+
+순서: 빈 손으로 바구니 위 → 카메라로 바구니 맞추기 → 공 집기(고정 위치) → 맞춘 바구니에 넣기
 
 필요한 자세 (scripts/teach_pose.py 로 티칭):
-    ready, rest, above_red, red, above_blue, blue, above_basket, basket
-카메라 보정을 쓰려면 추가로: far_red, far_blue + scripts/teach_camera.py red / blue
+    ready, rest, above_red, red, above_blue, blue, above_basket, basket, far_basket
+그리고 scripts/teach_camera.py basket (바구니 카메라 보정)
 
 실전에서는 '공이 들어갔나요?' 질문 대신 B의 카메라가 바구니를 확인한다.
 Ctrl+C (또는 docker stop) 를 누르면 안전 종료한다.
@@ -40,7 +42,7 @@ color = sys.argv[1]
 
 signal.signal(signal.SIGTERM, stop_signal)
 
-# --no-camera 를 붙이면 카메라 보정 없이 티칭한 위치로만 집는다 (비교 시험용)
+# --no-camera 를 붙이면 카메라 없이 티칭한 바구니 위치에 넣는다 (비교 시험용)
 eye = None if "--no-camera" in sys.argv else BallEye()
 arm = Arm(eye=eye)
 try:

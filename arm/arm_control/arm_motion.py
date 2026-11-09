@@ -3,7 +3,7 @@
     from arm_motion import Arm
     from arm_eye import BallEye
 
-    arm = Arm(eye=BallEye())   # 연결 + 토크 켜기. eye 를 주면 카메라로 공 위치를 맞춘다
+    arm = Arm(eye=BallEye())   # 연결 + 토크 켜기. eye 를 주면 카메라로 바구니 위치를 맞춘다
     try:
         arm.go_ready()         # 1.2 대기 자세로
         arm.load_ball("red")   # 1.4 공 싣기
@@ -15,8 +15,9 @@
 카메라 보정의 생각 (어려운 좌표 계산 없이):
     '옮김' = (몸통을 돌리는 양, 팔을 뻗는 양) 두 숫자.
     - 몸통: 1번 관절 원시값에 더한다
-    - 뻗기: above_<색> → far_<색> 방향(티칭으로 알려 줌)으로 그 비율만큼 모든 관절을 옮긴다
-    above 자세와 집는 자세에 같은 '옮김'을 더하면, 공이 옮겨진 만큼 집는 위치도 따라간다.
+    - 뻗기: above_basket → far_basket 방향(티칭으로 알려 줌)으로 그 비율만큼 모든 관절을 옮긴다
+    바구니 위 자세와 놓는 자세에 같은 '옮김'을 더하면, 자동차가 옮겨진 만큼 놓는 위치도 따라간다.
+    (공 자리는 고정이라 공은 티칭 위치 그대로 집는다)
 """
 import json
 import os
@@ -103,35 +104,38 @@ class Arm:
             targets[joint] = position_from_fraction(fraction, JOINT_LIMITS[joint])
         return targets
 
-    # ── 1.4 카메라로 공 가운데 맞추기 ────────────────────────────────
-    def shifted_targets(self, name, shift, color):
+    # ── 1.4 카메라로 가운데 맞추기 (바구니, 필요하면 공) ─────────────
+    #   target = "basket" 또는 공 색("red"/"blue")
+    #   자세 이름: above_<target>(보는 자리), far_<target>(뻗는 방향), <target>(놓는·집는 자리)
+    def shifted_targets(self, name, shift, target):
         """저장한 자세에 '옮김'(몸통, 뻗기)을 더한 관절 목표 위치"""
         base_shift, reach = shift
         targets = self._pose_targets(name)
         if reach:
-            # 뻗는 방향 = far_<색> - above_<색> (관절마다 원시값 차이)
-            above = self._pose_targets(f"above_{color}")
-            far = self._pose_targets(f"far_{color}")
+            # 뻗는 방향 = far_<target> - above_<target> (관절마다 원시값 차이)
+            above = self._pose_targets(f"above_{target}")
+            far = self._pose_targets(f"far_{target}")
             for joint in targets:
                 targets[joint] += round(reach * (far[joint] - above[joint]))
         targets[1] += round(base_shift)
         return targets
 
-    def go_shifted(self, name, shift, color, speed=cfg.SPEED_NORMAL):
+    def go_shifted(self, name, shift, target, speed=cfg.SPEED_NORMAL):
         print(f"[arm] 이동: {name} (몸통 {shift[0]:+.0f}, 뻗기 {shift[1]:+.2f})")
-        self._go_targets(self.shifted_targets(name, shift, color), speed, name)
+        self._go_targets(self.shifted_targets(name, shift, target), speed, name)
 
-    def center_on_ball(self, color):
-        """above_<색> 에서 카메라로 공을 보며, 공이 목표 화면 위치에 오도록 팔을 옮긴다.
+    def center_on(self, target):
+        """above_<target> 에서 카메라로 target 을 보며, 목표 화면 위치에 오도록 팔을 옮긴다.
 
-        돌려주는 값: 맞춘 '옮김' (몸통, 뻗기). 공을 못 찾거나 끝내 못 맞추면 None.
-        이 함수가 끝나면 팔은 맞춘 위치(또는 마지막으로 옮긴 위치)의 공 위에 있다.
+        돌려주는 값: 맞춘 '옮김' (몸통, 뻗기). 못 찾거나 끝내 못 맞추면 None.
+        이 함수가 끝나면 팔은 맞춘 위치(또는 마지막으로 옮긴 위치)에 있다.
         """
-        setting = load_camera_setting(color)
+        setting = load_camera_setting(target)
         if self.eye is None or setting is None:
+            print(f"[arm] '{target}' 카메라 보정값이 없습니다 (teach_camera.py {target})")
             return None
         tx, ty = setting["target"]
-        (a, b), (c, d) = setting["jacobian"]     # 몸통·뻗기를 1씩 옮기면 화면에서 공이 움직이는 픽셀
+        (a, b), (c, d) = setting["jacobian"]     # 몸통·뻗기를 1씩 옮기면 화면에서 움직이는 픽셀
         det = a * d - b * c
         if abs(det) < 1e-9:
             print("[arm] 경고: 카메라 보정 비율이 잘못됐습니다. teach_camera.py 를 다시 하세요")
@@ -139,12 +143,12 @@ class Arm:
 
         base_shift, reach = NO_SHIFT
         for step in range(1, cfg.CENTER_MAX_STEPS + 1):
-            ball = self.eye.find(color)
-            if ball is None:
-                print(f"[arm] 카메라에 {color} 공이 안 보입니다")
+            seen = self.eye.find(target)
+            if seen is None:
+                print(f"[arm] 카메라에 {target} 이(가) 안 보입니다")
                 return None
-            ex, ey = ball[0] - tx, ball[1] - ty        # 목표에서 벗어난 픽셀
-            print(f"[arm] 맞추기 {step}: 공 화면 위치 ({ball[0]:.0f}, {ball[1]:.0f}), 벗어남 ({ex:+.0f}, {ey:+.0f})")
+            ex, ey = seen[0] - tx, seen[1] - ty        # 목표에서 벗어난 픽셀
+            print(f"[arm] 맞추기 {step}: {target} 화면 위치 ({seen[0]:.0f}, {seen[1]:.0f}), 벗어남 ({ex:+.0f}, {ey:+.0f})")
             if abs(ex) <= cfg.CENTER_TOLERANCE_PX and abs(ey) <= cfg.CENTER_TOLERANCE_PX:
                 return base_shift, reach
 
@@ -157,10 +161,23 @@ class Arm:
             # 너무 멀리 가지 않게 제한 (잘못 인식해도 엉뚱한 곳으로 안 가게)
             base_shift = max(-cfg.MAX_BASE_CORRECTION, min(cfg.MAX_BASE_CORRECTION, base_shift))
             reach = max(-cfg.MAX_REACH_CORRECTION, min(cfg.MAX_REACH_CORRECTION, reach))
-            self.go_shifted(f"above_{color}", (base_shift, reach), color, cfg.SPEED_SLOW)
+            self.go_shifted(f"above_{target}", (base_shift, reach), target, cfg.SPEED_SLOW)
 
         print(f"[arm] {cfg.CENTER_MAX_STEPS}번 맞춰도 목표에 못 들어왔습니다")
         return None
+
+    def locate_basket(self):
+        """빈 손으로 바구니 위에 가서 카메라로 바구니 위치를 맞춘다.
+        돌려주는 값: 바구니 '옮김' (몸통, 뻗기). 카메라가 없으면 티칭 위치 그대로(NO_SHIFT).
+        카메라가 있는데 바구니를 못 찾으면 None → 공을 집지 않는다 (엉뚱한 곳에 떨어뜨리지 않게)
+        """
+        target = cfg.BASKET_TARGET
+        self.go_pose(f"above_{target}")
+        self.grip(cfg.GRIPPER_OPEN)              # 티칭 때와 같이 집게를 연 모습으로 본다
+        if self.eye is None:
+            print("[arm] 카메라 없이 티칭한 바구니 위치를 씁니다")
+            return NO_SHIFT
+        return self.center_on(target)
 
     # ── 1.4 공 집기·넣기 ─────────────────────────────────────────────
     def grip(self, percent):
@@ -170,35 +187,46 @@ class Arm:
         time.sleep(cfg.GRIP_WAIT_SEC)
 
     def load_ball(self, color):
-        """1.4 공 한 번 싣기: color 자리의 공을 집어 자동차 바구니에 넣고 대기 자세로 돌아온다.
+        """1.4 공 한 번 싣기: 바구니 위치를 카메라로 찾고 → color 공을 집어 → 바구니에 넣고 → 대기 자세.
 
-        카메라(eye)가 있으면 공 위에서 위치를 맞춘 뒤 집는다.
-        이 함수는 '시도'만 한다. 바구니에 실제로 들어갔는지는 카메라로 확인한다 (B 담당).
+        돌려주는 값: 공을 넣는 동작까지 했으면 True, 바구니를 못 찾아 공을 집지 않았으면 False.
+        바구니에 실제로 들어갔는지는 따로 확인한다 (load_with_retry 의 is_loaded).
+        주의: 자동차가 완전히 멈춘 뒤(/car/stopped)에만 부른다 (1.9 에서 연결).
         """
         if color not in cfg.BALL_COLORS:
             raise ValueError(f"공 색은 {cfg.BALL_COLORS} 중 하나여야 합니다: {color}")
         fast, slow = cfg.SPEED_NORMAL, cfg.SPEED_SLOW
+        basket = cfg.BASKET_TARGET
 
-        # 집기: 공 위 → 그리퍼 열기 → (카메라로 위치 맞추기) → 내려가기 → 닫기 → 들어 올리기
+        # 1) 바구니 찾기: 공을 쥐기 전에 본다 (쥔 공이 카메라를 가리지 않게)
+        basket_shift = self.locate_basket()
+        if basket_shift is None:
+            print("[arm] 바구니를 찾지 못해 이번 시도는 공을 집지 않습니다")
+            self.go_ready()
+            return False
+
+        # 2) 집기: 공 자리는 고정이라 티칭 위치 그대로
+        #    공 위 → 그리퍼 열기 → (필요하면 카메라로 맞추기) → 내려가기 → 닫기 → 들어 올리기
         self.go_pose(f"above_{color}", fast)
         self.grip(cfg.GRIPPER_OPEN)
-        shift = self.center_on_ball(color)
-        if shift is None:
-            print("[arm] 카메라 보정 없이 티칭한 위치로 집습니다")
-            shift = NO_SHIFT
-            self.go_pose(f"above_{color}", slow)
-        self.go_shifted(color, shift, color, slow)
+        ball_shift = None
+        if cfg.USE_CAMERA_FOR_BALLS:
+            ball_shift = self.center_on(color)
+        if ball_shift is None:
+            ball_shift = NO_SHIFT
+        self.go_shifted(color, ball_shift, color, slow)
         self.grip(cfg.GRIPPER_CLOSE)
-        self.go_shifted(f"above_{color}", shift, color, slow)
+        self.go_shifted(f"above_{color}", ball_shift, color, slow)
 
-        # 넣기: 바구니 위 → 내려가기 → 열기 → 올라오기
-        self.go_pose(cfg.BASKET_ABOVE_POSE, fast)
-        self.go_pose(cfg.BASKET_POSE, slow)
+        # 3) 넣기: 찾아 둔 만큼 옮긴 바구니 위 → 내려가기 → 열기 → 올라오기
+        self.go_shifted(f"above_{basket}", basket_shift, basket, fast)
+        self.go_shifted(basket, basket_shift, basket, slow)
         self.grip(cfg.GRIPPER_OPEN)
-        self.go_pose(cfg.BASKET_ABOVE_POSE, slow)
+        self.go_shifted(f"above_{basket}", basket_shift, basket, slow)
 
-        # 대기 자세로 돌아와 카메라가 바구니를 볼 수 있게 한다
+        # 4) 대기 자세로 돌아온다
         self.go_ready()
+        return True
 
     # ── 1.5 재시도 ───────────────────────────────────────────────────
     def load_with_retry(self, color, is_loaded):
@@ -211,8 +239,8 @@ class Arm:
         """
         for attempt in range(1, cfg.MAX_TRIES + 1):
             print(f"[arm] {color} 공 싣기 {attempt}차 시도")
-            self.load_ball(color)
-            if is_loaded():
+            done = self.load_ball(color)
+            if done and is_loaded():
                 print(f"[arm] 성공 ({attempt}차)")
                 return True, attempt
             print(f"[arm] {attempt}차 실패")

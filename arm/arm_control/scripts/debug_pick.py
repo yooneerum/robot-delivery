@@ -4,7 +4,6 @@
 
 남기는 것 (arm/arm_control/snapshots/debug_<색>_<단계>.jpg):
     1_above      공 위에 처음 왔을 때 (그리퍼 연 상태)
-    2_centered   카메라로 가운데 맞춘 뒤
     3_pick_open  집는 높이로 내려간 뒤 (닫기 직전)
     4_closed     그리퍼를 닫은 뒤
     5_lifted     들어 올린 뒤
@@ -59,12 +58,10 @@ try:
     print(f"[1] 공 위, 그리퍼 {arm.bot.gripper_percent()}% 열림, 공 화면 위치 {eye.find(color)}")
     snap(eye, color, "1_above")
 
-    shift = arm.center_on_ball(color)
-    print(f"[2] 가운데 맞추기 결과: {shift}  (None 이면 티칭 위치 그대로)")
+    # 공 자리는 고정이라 티칭 위치 그대로 집는다 (arm_config.USE_CAMERA_FOR_BALLS 이면 카메라로 맞춤)
+    shift = arm.center_on(color) if cfg.USE_CAMERA_FOR_BALLS else None
     if shift is None:
         shift = NO_SHIFT
-        arm.go_pose(above, cfg.SPEED_SLOW)
-    snap(eye, color, "2_centered")
 
     arm.go_shifted(color, shift, color, cfg.SPEED_SLOW)
     print("[3] 집는 높이 도착 (닫기 직전)")

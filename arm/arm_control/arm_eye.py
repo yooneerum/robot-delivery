@@ -1,19 +1,25 @@
-"""그리퍼 카메라로 공이 화면 어디 있는지 찾는다 (A 담당).
-
-공 찾기 자체는 B(태연)의 arm/arm_vision/ball_detect.py 를 그대로 가져다 쓴다 (고치지 않음).
-색 기준값도 B의 color_config.py 를 따른다 → 조명이 바뀌면 B 쪽 한 곳만 고치면 된다.
+"""그리퍼 카메라로 공·바구니가 화면 어디 있는지 찾는다 (A 담당).
 
     eye = BallEye()
-    eye.find("red")     # → (x, y) 화면 픽셀 좌표, 못 찾으면 None
+    eye.find("basket")   # → 바구니 가운데 (x, y) 화면 픽셀 좌표, 못 찾으면 None
+    eye.find("red")      # → 빨간 공 가운데 (x, y)
     eye.close()
 
-주의: 카메라는 한 번에 한 프로그램만 열 수 있다. B의 포스트잇 색 인식과 같은 카메라를 쓰므로
+- 공 찾기는 B(태연)의 arm/arm_vision/ball_detect.py 를 그대로 가져다 쓴다 (고치지 않음).
+- 바구니 찾기는 여기서 한다: 바구니(회색 네모 상자)는 테이블과 색·밝기가 비슷해서
+  색이 아니라 '경계선'으로 찾는다. 경계선 중 바구니 크기·모양인 네모를 골라 그 가운데를 쓴다.
+  바구니 안의 표시 공은 굴러다니므로 기준으로 쓰지 않는다.
+
+주의: 카메라는 한 번에 한 프로그램만 열 수 있다. B의 색 인식과 같은 카메라를 쓰므로
 1.9 에서 합칠 때는 한 프로그램 안에서 카메라를 같이 쓰도록 맞춰야 한다. (TODO: B와 협의)
 """
 import os
 import statistics
 import sys
 import time
+
+import cv2
+import numpy as np
 
 import arm_config as cfg
 
@@ -25,6 +31,53 @@ from ball_detect import detect_balls  # noqa: E402  (B 코드)
 from color_detect import open_camera, skip_warmup  # noqa: E402  (B 코드)
 
 
+def find_basket_in(frame):
+    """사진 한 장에서 바구니를 찾는다. 돌려주는 값: (가운데 x, 가운데 y, 바구니 네 꼭짓점) 또는 None"""
+    h, w = frame.shape[:2]
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    blur = cv2.GaussianBlur(gray, (7, 7), 0)                 # 테이블 무늬 같은 잔잔한 결을 흐리게
+    low, high = cfg.BASKET_CANNY
+    edges = cv2.Canny(blur, low, high)                       # 밝기가 갑자기 바뀌는 곳 = 경계선
+    edges = cv2.dilate(edges, np.ones((3, 3), np.uint8))     # 끊긴 선을 조금 이어 준다
+
+    # 집게 날이 보이는 곳의 경계선은 지운다 (바구니와 붙어서 모양이 망가지지 않게)
+    left, top, right, bottom = cfg.BASKET_IGNORE_BOX
+    edges[int(top * h):int(bottom * h), int(left * w):int(right * w)] = 0
+
+    contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    best = None
+    for c in contours:
+        # 선이 조금 끊겨 있어도 되도록, 덩어리를 감싸는 볼록한 테두리(hull)로 본다
+        hull = cv2.convexHull(c)
+        area = cv2.contourArea(hull)
+        if not (cfg.BASKET_MIN_AREA_PX <= area <= cfg.BASKET_MAX_AREA_PX):
+            continue
+        (cx, cy), (bw, bh), _angle = cv2.minAreaRect(hull)   # 감싸는 가장 작은 (기울어진) 네모
+        if min(bw, bh) == 0 or max(bw, bh) / min(bw, bh) > cfg.BASKET_MAX_ASPECT:
+            continue                                         # 너무 길쭉하면 바구니가 아님
+        if area / (bw * bh) < 0.7:
+            continue                                         # 네모를 잘 채우지 못하면 (삼각형 등) 아님
+        if best is None or area > best[0]:
+            corners = cv2.boxPoints(((cx, cy), (bw, bh), _angle)).astype(int)
+            best = (area, cx, cy, corners)
+    if best is None:
+        return None
+    return best[1], best[2], best[3]
+
+
+def draw_basket(frame, found):
+    """찾은 바구니를 초록 네모로, 집게 때문에 뺀 곳을 노란 네모로 그린 복사본"""
+    out = frame.copy()
+    h, w = out.shape[:2]
+    left, top, right, bottom = cfg.BASKET_IGNORE_BOX
+    cv2.rectangle(out, (int(left * w), int(top * h)), (int(right * w) - 1, int(bottom * h) - 1), (0, 255, 255), 2)
+    if found is not None:
+        cx, cy, corners = found
+        cv2.drawContours(out, [corners], -1, (0, 255, 0), 2)
+        cv2.circle(out, (int(cx), int(cy)), 6, (0, 255, 0), -1)
+    return out
+
+
 class BallEye:
     def __init__(self):
         self.cap = open_camera()
@@ -32,8 +85,23 @@ class BallEye:
             raise RuntimeError("그리퍼 카메라를 열 수 없습니다 (다른 프로그램이 쓰고 있지 않은지 확인)")
         skip_warmup(self.cap)
 
-    def find(self, color):
-        """color("red"/"blue") 공의 화면 위치 (x, y). 여러 장을 찍어 가운데값을 쓴다. 못 찾으면 None"""
+    def frame(self):
+        """지금 화면 한 장 (버퍼에 남은 옛 화면은 버린다). 못 읽으면 None"""
+        for _ in range(3):
+            self.cap.read()
+        ok, frame = self.cap.read()
+        return frame if ok else None
+
+    def _locate(self, target, frame):
+        """사진 한 장에서 target("basket" / "red" / "blue")의 화면 위치 (x, y). 없으면 None"""
+        if target == cfg.BASKET_TARGET:
+            found = find_basket_in(frame)
+            return None if found is None else (found[0], found[1])
+        ball = detect_balls(frame).get(target.upper())   # B 코드는 "RED"/"BLUE" 로 돌려준다
+        return None if ball is None else (ball[0], ball[1])
+
+    def find(self, target):
+        """target 의 화면 위치 (x, y). 여러 장을 찍어 가운데값을 쓴다. 절반 넘게 못 찾으면 None"""
         time.sleep(cfg.CAMERA_SETTLE_SEC)
         for _ in range(3):                  # 카메라 버퍼에 남은 옛 화면을 버린다
             self.cap.read()
@@ -42,11 +110,10 @@ class BallEye:
             ok, frame = self.cap.read()
             if not ok:
                 continue
-            ball = detect_balls(frame).get(color.upper())   # B 코드는 "RED"/"BLUE" 로 돌려준다
-            if ball is not None:
-                xs.append(ball[0])
-                ys.append(ball[1])
-        # 절반 넘게 찾았을 때만 믿는다
+            pos = self._locate(target, frame)
+            if pos is not None:
+                xs.append(pos[0])
+                ys.append(pos[1])
         if len(xs) <= cfg.CAMERA_FRAMES // 2:
             return None
         return statistics.median(xs), statistics.median(ys)
