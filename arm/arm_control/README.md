@@ -23,17 +23,33 @@
 
 ```text
 arm/arm_control/
+├── arm_config.py           설정값 (포트, 속도, 자세 이름, 대기 시간) — 실측 후 바꾸는 숫자는 여기에
+├── arm_motion.py           Arm 클래스: 1.2 대기 자세(go_ready), 1.3 안전 종료(shutdown)
 ├── soarm/                  로봇팔 SDK (이전 실습 so101-lab에서 가져옴)
 │   ├── driver_sdk.py       STS3215 모터 시리얼 드라이버
 │   ├── robot.py            Robot 클래스 (move, gripper, save_pose, go_pose ...)
 │   └── fake.py             가상 팔 (로봇팔 없이 PC에서 시험할 때 port="fake")
 ├── data/
-│   └── calibration.json    이 팔의 관절별 움직일 수 있는 범위 (팔마다 다름)
+│   ├── calibration.json    이 팔의 관절별 움직일 수 있는 범위 (팔마다 다름)
+│   └── poses.json          티칭한 자세 (teach_pose.py 가 만든다)
 ├── model/
 │   └── kinematics.json     관절 각도 범위 (SDK가 읽음)
 └── scripts/
-    └── check_motors.py     1.1 모터 6개 점검 (읽기만 함, 팔이 움직이지 않음)
+    ├── check_motors.py     1.1 모터 6개 점검 (읽기만 함, 팔이 움직이지 않음)
+    ├── teach_pose.py       자세 티칭 (손으로 팔을 옮겨 이름 붙여 저장)
+    └── go_ready.py         1.2 대기 자세 + 1.3 안전 종료 시험
 ```
+
+## 자세 (티칭으로 저장)
+
+| 이름 | 쓰는 곳 | 자세 |
+|---|---|---|
+| `ready` | 1.2 대기 자세 | 그리퍼 카메라가 도로를 내려다보는 자세 |
+| `rest` | 1.3 종료 자세 | 팔을 접어서, 토크를 꺼도 떨어지지 않는 자세 |
+
+- 안전 종료 순서: 하던 동작 멈춤 → `ready` → `rest` → 토크 끄기 → 연결 해제
+- 팔을 든 자세에서 토크를 끄면 중력 때문에 떨어지므로 `rest`에서 끈다. `rest`가 없으면 경고를 띄우고 2초 뒤 그 자리에서 끈다.
+- 한 단계가 실패해도 다음 단계는 반드시 실행한다 (연결 해제까지 꼭 간다).
 
 ## 실행 방법 (로봇팔 Pi)
 
@@ -44,6 +60,17 @@ docker compose -f docker/docker-compose.arm.yml run --rm arm python3 arm/arm_con
 
 - 팔 전원 어댑터가 켜져 있어야 모터가 응답한다 (USB만 꽂으면 포트는 보이지만 모터는 응답하지 않음).
 - 정상이면 모터 1~6번이 모두 `OK`이고, 마지막에 "팔로워 (12V)"가 나온다.
+
+자세 티칭과 대기 자세 시험 (컨테이너 안 bash에서):
+
+```bash
+docker compose -f docker/docker-compose.arm.yml run --rm arm      # 컨테이너 안으로
+python3 arm/arm_control/scripts/teach_pose.py rest                 # 접힌 자세 저장
+python3 arm/arm_control/scripts/teach_pose.py ready                # 대기 자세 저장
+python3 arm/arm_control/scripts/go_ready.py                        # 대기 자세로 → Ctrl+C 로 안전 종료
+```
+
+PC에서 팔 없이 시험할 때는 가상 팔을 쓴다 (`ARM_PORT=fake`). Windows에서는 `python -X utf8` 로 실행한다 (캘리브레이션 파일의 한글).
 
 ## 출처
 
@@ -60,9 +87,9 @@ docker compose -f docker/docker-compose.arm.yml run --rm arm python3 arm/arm_con
 
 ## 진행 상황
 
-- [ ] 1.1 모터 연결 테스트
-- [ ] 1.2 대기 자세
-- [ ] 1.3 안전 종료
+- [ ] 1.1 모터 연결 테스트 — 스크립트 준비 (`check_motors.py`), 실기 확인 전
+- [ ] 1.2 대기 자세 — 코드 준비 (`go_ready`), 가상 팔 확인, 실기 티칭 전
+- [ ] 1.3 안전 종료 — 코드 준비 (`shutdown`), 가상 팔 확인, 실기 확인 전
 - [ ] 1.4 공 집기·넣기
 - [ ] 1.5 3차 재시도
 - [ ] 1.9 전체 순서 (B와 함께)
