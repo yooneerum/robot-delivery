@@ -14,6 +14,7 @@
 import os
 import signal
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -33,7 +34,10 @@ def stop_signal(_signum, _frame):
 
 def snap(eye, color, step):
     """지금 카메라 화면을 저장한다"""
-    for _ in range(3):                  # 버퍼에 남은 옛 화면 버리기
+    # 카메라는 옛 화면을 몇 장 쌓아 두므로, 잠깐 기다린 뒤 넉넉히 버린다
+    # (3장만 버렸더니 '집는 높이' 사진이 '공 위' 사진과 같게 찍혔다 — 2026-11-09)
+    time.sleep(0.5)
+    for _ in range(6):
         eye.cap.read()
     ok, frame = eye.cap.read()
     if ok:
