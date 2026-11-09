@@ -1,0 +1,9 @@
+# arm/arm_vision/.gitignore  ← B 담당
+# GitHub에 올리지 않을 파일 목록 (이 폴더 안에서만 적용)
+
+# 카메라 사진·측정 기록 (--save, measure_color.py) — 팀 규칙: 사진은 올리지 않는다
+snapshots/
+
+# 파이썬이 실행할 때 자동으로 만드는 파일
+__pycache__/
+*.pyc

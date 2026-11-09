@@ -8,7 +8,7 @@
 #   python ball_detect.py 사진.jpg        ← 사진 파일로 시험
 #   python ball_detect.py --camera        ← 설정 파일의 카메라 주소로 시험 (Ctrl+C로 종료)
 #   python ball_detect.py --camera 0      ← 카메라 번호를 직접 정해서 시험
-#   python ball_detect.py --camera --save ← 찾은 공을 표시한 사진 저장: 첫 장 + Ctrl+C 누른 순간 (~/arm_snapshots/)
+#   python ball_detect.py --camera --save ← 찾은 공을 표시한 사진 저장: 첫 장 + Ctrl+C 누른 순간 (arm/arm_vision/snapshots/)
 
 import sys
 import time

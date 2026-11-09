@@ -36,9 +36,13 @@ CAMERA_DEVICE   = "/dev/v4l/by-id/usb-icSpring_icspring_camera-video-index0"
 CAMERA_FALLBACK = 0     # 위 주소가 없을 때(다른 PC 등) 대신 쓸 카메라 번호
 WARMUP_FRAMES   = 10    # 카메라를 켠 직후 밝기·색을 맞추는 동안의 장수. 이만큼은 버리고 판단한다  # TODO: 실기 확인 필요
 
-# ===== 카메라 사진 저장 (--save) =====
-# 저장소(robot-delivery) 밖에 저장해서, 사진이 실수로 GitHub에 올라가지 않게 한다.
-SNAPSHOT_DIR = "~/arm_snapshots"   # ~ 는 홈 폴더 (Pi에서는 /home/intel/arm_snapshots)
+# ===== 카메라 사진·측정 기록 저장 위치 (--save, measure_color.py) =====
+# 이 파일과 같은 폴더의 snapshots/ (= arm/arm_vision/snapshots/)
+# - Docker 컨테이너는 저장소 폴더를 Pi와 함께 쓰므로, 컨테이너가 끝나도 사진이 Pi에 남는다
+#   (~/ 에 저장하면 컨테이너 안의 홈 폴더라서 --rm 으로 끝날 때 같이 지워졌다)
+# - snapshots/ 는 같은 폴더의 .gitignore 에 적어서 GitHub에 올라가지 않는다
+import os as _os
+SNAPSHOT_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "snapshots")
 
 # ===== 여러 장을 보고 최종 결정 (오인식 -20 방지) =====
 VOTE_FRAMES   = 15      # 몇 장을 볼지

@@ -9,7 +9,7 @@
 #   python color_detect.py 사진1.jpg 사진2.jpg   ← 사진 파일로 시험
 #   python color_detect.py --camera              ← 설정 파일의 카메라 주소로 시험 (Ctrl+C로 종료)
 #   python color_detect.py --camera 0            ← 카메라 번호를 직접 정해서 시험
-#   python color_detect.py --camera --save       ← 카메라 사진도 한 장 저장 (~/arm_snapshots/)
+#   python color_detect.py --camera --save       ← 카메라 사진도 한 장 저장 (arm/arm_vision/snapshots/)
 
 import os
 import sys
@@ -98,8 +98,8 @@ def open_camera(source=None):
 
 
 def save_snapshot(frame, tag):
-    """사진을 ~/arm_snapshots/<tag>_<날짜시간>.jpg 로 저장하고 저장한 경로를 돌려준다."""
-    folder = os.path.expanduser(cfg.SNAPSHOT_DIR)        # ~ 를 실제 홈 폴더 경로로 바꿈
+    """사진을 snapshots/<tag>_<날짜시간>.jpg 로 저장하고 저장한 경로를 돌려준다."""
+    folder = os.path.expanduser(cfg.SNAPSHOT_DIR)        # 혹시 ~ 가 들어 있으면 실제 경로로 바꿈
     os.makedirs(folder, exist_ok=True)                   # 폴더가 없으면 만듦
     path = os.path.join(folder, f"{tag}_{time.strftime('%Y%m%d_%H%M%S')}.jpg")
     cv2.imwrite(path, frame)
