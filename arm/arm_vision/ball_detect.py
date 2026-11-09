@@ -7,9 +7,10 @@
 #   python ball_detect.py 사진.jpg        ← 사진 파일로 시험
 #   python ball_detect.py --camera        ← 설정 파일의 카메라 주소로 시험 (Ctrl+C로 종료)
 #   python ball_detect.py --camera 0      ← 카메라 번호를 직접 정해서 시험
-#   python ball_detect.py --camera --save ← 찾은 공을 표시한 사진도 한 장 저장 (~/arm_snapshots/)
+#   python ball_detect.py --camera --save ← 찾은 공을 표시한 사진 저장: 첫 장 + Ctrl+C 누른 순간 (~/arm_snapshots/)
 
 import sys
+import time
 
 import cv2
 
@@ -84,23 +85,33 @@ def run_on_images(paths):
 
 def run_on_camera(source=None, save=False):
     """카메라로 계속 공 위치를 출력한다. Ctrl+C로 안전하게 끝난다.
-    save=True면 첫 장을 찾은 공 표시와 함께 사진으로 저장한다."""
+    save=True면 첫 장과 마지막 장(Ctrl+C 누른 순간)을 찾은 공 표시와 함께 저장한다."""
     cap = open_camera(source)                                # 이름 주소 → 없으면 번호로 연다
     if not cap.isOpened():
         print("카메라를 열 수 없음")
         return
+    first_saved = False
+    last = None                                              # 가장 최근 (사진, 결과)
+    next_print = 0.0                                         # 다음에 글자로 보여 줄 시각
     try:
         skip_warmup(cap)                                     # 처음 몇 장은 버림
         while True:
             ok, frame = cap.read()
-            if ok:
-                result = detect_balls(frame)
-                if save:                                     # 첫 장만 저장
-                    save_snapshot(draw_balls(frame, result), "ball")
-                    save = False
+            if not ok:
+                continue
+            result = detect_balls(frame)
+            last = (frame, result)
+            if save and not first_saved:                     # 첫 장 저장
+                save_snapshot(draw_balls(frame, result), "ball_first")
+                first_saved = True
+            now = time.time()
+            if now >= next_print:                            # 너무 빨리 올라가지 않게 일정 간격으로만 출력
                 print(result)
+                next_print = now + cfg.PRINT_INTERVAL_SEC
     except KeyboardInterrupt:
         print("\nCtrl+C: 종료합니다")
+        if save and last is not None:                        # 멈춘 순간의 화면도 저장
+            save_snapshot(draw_balls(*last), "ball_last")
     finally:
         cap.release()                                        # 어떤 경우에도 카메라를 놓아준다
 
