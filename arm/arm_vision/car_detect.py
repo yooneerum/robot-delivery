@@ -20,6 +20,7 @@
 #   python3 car_detect.py --camera           ← 빈 도로를 기억한 뒤, 자동차가 오면 "자동차 도착!" 출력
 #   python3 car_detect.py --camera --save    ← 도착 순간 사진 저장 (달라진 곳을 빨갛게 표시)
 #   python3 car_detect.py --camera --stop    ← 도착하면 정지 요청(/arm/stop_request)도 실제로 보냄 (ROS 2 필요)
+#   python3 car_detect.py --camera --debug   ← 공을 못 잡을 때: 3초마다 "왜 탈락했는지" 출력 + 사진 저장
 # 끝낼 때는 Ctrl+C
 #
 # A(연주)의 run_mission.py에서 쓰는 법 (카메라는 A의 BallEye가 이미 열어 둔 것을 같이 쓴다):
@@ -69,10 +70,11 @@ def roi_slice(shape):
     return slice(int(top * h), int(bottom * h)), slice(int(left * w), int(right * w))
 
 
-def find_ball(frame, changed_mask=None):
+def find_ball(frame, changed_mask=None, report=None):
     """사진에서 반쪽 공(빨강/파랑)을 찾는다. 찾으면 ("RED"/"BLUE", x, y, 반지름), 없으면 None.
     changed_mask를 주면 "달라진 곳" 근처에서만 찾는다 (늘 있는 빨강·파랑 물건은 제외).
-    색 범위는 B의 color_config(RED_RANGES / BLUE_RANGES)를 같이 쓴다."""
+    색 범위는 B의 color_config(RED_RANGES / BLUE_RANGES)를 같이 쓴다.
+    report에 빈 리스트를 주면 큰 덩어리마다 "왜 통과/탈락했는지"를 글로 채운다 (--debug)."""
     hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)
     near = None
     if changed_mask is not None:
@@ -84,13 +86,23 @@ def find_ball(frame, changed_mask=None):
             mask = cv2.bitwise_and(mask, near)
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))   # 자잘한 점 지우기
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        for c in contours:
+        for c in sorted(contours, key=cv2.contourArea, reverse=True):
             area = cv2.contourArea(c)
-            if not (CAR_BALL_MIN_AREA_PX <= area <= CAR_BALL_MAX_AREA_PX):
-                continue                                     # 너무 작음(빨간 LED) / 너무 큼(손)
             (x, y), r = cv2.minEnclosingCircle(c)
-            if area / (np.pi * r * r) < CAR_BALL_MIN_FILL:
-                continue                                     # 동그랗지 않음 (팔·옷)
+            fill = area / (np.pi * r * r) if r > 0 else 0.0
+            if area < CAR_BALL_MIN_AREA_PX:
+                reason = f"너무 작음 (기준 {CAR_BALL_MIN_AREA_PX} 이상)"        # 빨간 LED 등
+            elif area > CAR_BALL_MAX_AREA_PX:
+                reason = f"너무 큼 (기준 {CAR_BALL_MAX_AREA_PX} 이하)"          # 카메라 앞의 손 등
+            elif fill < CAR_BALL_MIN_FILL:
+                reason = f"덜 동그람 (기준 {CAR_BALL_MIN_FILL} 이상)"           # 팔·옷
+            else:
+                reason = "통과"
+            if report is not None and area >= 200 and len(report) < 6:
+                report.append(f"{color} 덩어리: 넓이 {int(area)}px, 동그란 정도 {fill:.2f}, "
+                              f"위치 ({int(x)}, {int(y)}) → {reason}")
+            if reason != "통과":
+                continue
             if area > best_area:
                 best, best_area = (color, int(x), int(y), int(r)), area   # 가장 큰 것 하나
     return best
@@ -176,7 +188,7 @@ def draw_changes(frame, mask, ball=None):
     return out
 
 
-def run_on_camera(save=False, send_stop=False):
+def run_on_camera(save=False, send_stop=False, debug=False):
     """빈 도로를 기억한 뒤 자동차를 기다린다. Ctrl+C로 안전하게 끝난다."""
     comm = None
     if send_stop:                                   # --stop: 실제로 정지 요청을 보낼 때만 ROS 2를 켬
@@ -200,6 +212,7 @@ def run_on_camera(save=False, send_stop=False):
         det.learn(frames)
         print("기억 완료. 자동차를 기다립니다 (Ctrl+C로 종료)")
         next_print = 0.0
+        next_debug = 0.0
         while True:
             ok, frame = cap.read()
             if not ok:
@@ -210,6 +223,18 @@ def run_on_camera(save=False, send_stop=False):
                 print(f"달라진 비율 {ratio:.1%} (기준 {CAR_AREA_RATIO:.0%}, {det.held_sec(now):.1f}초째 / {CONFIRM_SEC}초 필요, "
                       f"반쪽 공 {det.ball[0] if det.ball is not None else '안 보임'})")
                 next_print = now + PRINT_INTERVAL_SEC
+            if debug and now >= next_debug:             # --debug: 3초마다 공 판정 이유 + 사진 저장
+                report = []
+                mask = det.changed_ratio(frame)[1]
+                ball = find_ball(frame, mask, report)
+                hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+                print("  [debug] " + ("\n  [debug] ".join(report) if report else
+                      "빨강/파랑 덩어리 없음 → 색 기준(color_config의 RED/BLUE_RANGES) 밖일 수 있음"))
+                cy, cx = frame.shape[0] // 2, frame.shape[1] // 2
+                h_, s_, v_ = (int(v) for v in hsv[cy, cx])
+                print(f"  [debug] 화면 가운데 점 색: H {h_}, S {s_}, V {v_}  (공을 화면 가운데에 두면 공 색이 나옴)")
+                save_snapshot(draw_changes(frame, mask, ball), "car_debug")
+                next_debug = now + 3.0
             if arrived:
                 print("자동차 도착!")
                 if save:
@@ -231,6 +256,6 @@ def run_on_camera(save=False, send_stop=False):
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args and args[0] == "--camera":
-        run_on_camera(save="--save" in args, send_stop="--stop" in args)
+        run_on_camera(save="--save" in args, send_stop="--stop" in args, debug="--debug" in args)
     else:
-        print("사용법: python3 car_detect.py --camera [--save] [--stop]")
+        print("사용법: python3 car_detect.py --camera [--save] [--stop] [--debug]")
