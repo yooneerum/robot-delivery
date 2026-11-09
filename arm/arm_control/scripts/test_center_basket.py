@@ -3,7 +3,7 @@
 
     python3 arm/arm_control/scripts/test_center_basket.py
 
-먼저 할 것: above_basket, basket, far_basket 티칭 + scripts/teach_camera.py basket (보정)
+먼저 할 것: above_basket, basket 티칭 + scripts/teach_camera.py basket (보정)
 실시간 화면: PC 브라우저에서 http://192.168.0.114:8080
   맞춘 뒤에는 바구니 가운데(초록 점)가 '목표 화면 위치'(분홍 십자)에 겹쳐 있어야 한다.
 Enter 를 누르면 맞춘 자리에서 '놓는 자세(basket)'까지 내려가 보고, 한 번 더 Enter 를 누르면 끝낸다.

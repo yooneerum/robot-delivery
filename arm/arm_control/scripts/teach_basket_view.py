@@ -11,7 +11,7 @@
 실시간 화면: PC 브라우저에서 http://192.168.0.114:8080 (초록 네모 = 찾은 바구니)
 최근 화면은 arm/arm_control/snapshots/live_basket.jpg 에도 계속 저장된다.
 
-저장한 뒤 할 것: basket, far_basket 다시 티칭 → scripts/teach_camera.py basket
+저장한 뒤 할 것: basket 티칭 (teach_pose.py → jog_pose.py) → scripts/teach_camera.py basket
 """
 import os
 import select

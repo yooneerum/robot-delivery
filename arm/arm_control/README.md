@@ -55,7 +55,6 @@ arm/arm_control/
 | `blue` / `above_blue` | 1.4 파랑 공 (오른쪽, 고정) | 위와 같음 |
 | `basket` | 1.4 자동차 바구니 | 바구니 정가운데 위, 공을 놓으면 바구니 안으로 떨어지는 높이 |
 | `above_basket` | 1.4 바구니 찾기 | `basket` 에서 팔만 수직으로 10~15cm. **카메라에 바구니가 통째로, 여유 있게** 보이게 |
-| `far_basket` | 1.4 카메라 보정 | `above_basket` 에서 높이는 그대로, 팔만 앞으로 약 5cm 뻗은 자세 |
 
 - 자세로 갈 때 그리퍼는 그대로 둔다. 열고 닫기는 `grip()` 으로 따로 한다.
 - **처짐 보정**: 팔 무게 때문에 팔꿈치가 목표보다 약 2.3° 덜 가서(그리퍼 끝 약 1cm 낮음) 멈춘다. 도착한 뒤 모자란 만큼 목표를 더 넘겨 보내 맞춘다 (`SAG_*`). 2026-11-09 실측: 팔꿈치 오차 +2.3° → 0° 근처.
@@ -83,8 +82,8 @@ arm/arm_control/
 - 바구니 찾기 (`arm_eye.find_basket_in`): 바구니는 테이블과 색·밝기가 비슷해서 **경계선**으로 찾는다.
   경계선 중 바구니 크기·모양인 네모를 골라 그 가운데를 쓴다. 바구니 안의 표시 공은 굴러다니므로 기준으로 쓰지 않는다.
   집게 날이 보이는 화면 아래쪽(`BASKET_IGNORE_BOX`)은 뺀다.
-- 팔을 옮기는 방법은 두 가지뿐이다: **몸통 돌리기**(1번 관절)와 **앞으로 뻗기**(`above_basket` → `far_basket` 방향).
-  어려운 좌표 계산 없이, 손으로 가르쳐 준 방향으로만 움직인다.
+- 팔을 옮기는 방법은 두 가지뿐이다: **몸통 돌리기**(1번 관절, 좌우)와 **앞뒤로 뻗기**(그리퍼 끝을 수평으로 몇 cm,
+  `arm_kinematics.py` 가 관절 값을 계산 — 높이·기울기 유지). 예전의 `far_basket` 자세는 필요 없다.
 - `teach_camera.py basket` 이 미리 잰다: 정확히 넣을 수 있을 때 바구니가 보이는 **목표 화면 위치**, 그리고 몸통·뻗기를 조금 움직이면 바구니가 화면에서 **얼마나 움직이는지**.
 - 실전: 화면 위치와 목표의 차이 → 몸통·뻗기를 얼마나 옮길지 계산 → 옮기고 다시 보기 (최대 6번). 맞춘 만큼 놓는 자세도 똑같이 옮긴다.
 - 바구니를 못 찾으면: 주변 4곳(좌·우 약 5°, 앞·뒤 약 4cm)을 옮겨 가며 보고 → 1.5초 기다렸다 한 번 더 →
@@ -119,7 +118,8 @@ python3 arm/arm_control/scripts/go_ready.py                        # 대기 자�
 python3 arm/arm_control/scripts/teach_pick.py red                  # 공 집기 자세: 공을 쥔 채로 받침대에 앉혀 red·above_red 저장 (대략)
 python3 arm/arm_control/scripts/jog_pose.py red                    # 화살표로 5mm씩 다듬어 저장 + above_red = 수직 6cm 위 자동 저장
 python3 arm/arm_control/scripts/debug_pick.py red                  # 공 집기 진단 (단계별 사진·그리퍼 값)
-python3 arm/arm_control/scripts/teach_pose.py basket               # 바구니: basket → above_basket → far_basket
+python3 arm/arm_control/scripts/teach_pose.py basket               # 바구니 놓는 자세 (그다음 jog_pose.py basket 으로 다듬기)
+python3 arm/arm_control/scripts/test_center_basket.py              # 바구니 가운데 맞추기 확인 (보정 후)
 python3 arm/arm_control/scripts/teach_basket_view.py               # above_basket: 손으로 옮기며 0.5초마다 '바구니 찾음/못 찾음' 확인 후 저장 (추천)
 python3 arm/arm_control/scripts/check_basket.py                    # 바구니가 화면에서 잘 찾아지는지 사진 확인
 python3 arm/arm_control/scripts/teach_camera.py basket             # 바구니 카메라 보정 (자동차를 움직이지 않은 채로)

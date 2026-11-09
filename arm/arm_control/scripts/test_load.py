@@ -8,7 +8,7 @@
 순서: 빈 손으로 바구니 위 → 카메라로 바구니 맞추기 → 공 집기(고정 위치) → 맞춘 바구니에 넣기
 
 필요한 자세 (scripts/teach_pose.py 로 티칭):
-    ready, rest, above_red, red, above_blue, blue, above_basket, basket, far_basket
+    ready, rest, above_red, red, above_blue, blue, above_basket, basket
 그리고 scripts/teach_camera.py basket (바구니 카메라 보정)
 
 실전에서는 '공이 들어갔나요?' 질문 대신 B의 카메라가 바구니를 확인한다.

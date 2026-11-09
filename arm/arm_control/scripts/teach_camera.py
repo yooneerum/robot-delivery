@@ -4,15 +4,13 @@
     python3 arm/arm_control/scripts/teach_camera.py basket     (자동차 바구니 — 실전에서 쓰는 것)
     python3 arm/arm_control/scripts/teach_camera.py red        (공 — 지금은 공 자리가 고정이라 안 씀)
 
-먼저 할 것 (scripts/teach_pose.py), basket 기준:
-    basket        바구니 정가운데 위, 공을 놓으면 바구니 안으로 떨어지는 높이
-    above_basket  basket 에서 팔만 수직으로 10~15cm 올린 자세.
-                  카메라에 바구니가 통째로, 주변 여유와 함께 보여야 함
-    far_basket    above_basket 에서 높이는 그대로, 팔만 앞으로 약 5cm 뻗은 자세
+먼저 할 것, basket 기준:
+    above_basket  카메라에 바구니가 통째로 보이는 자세 (scripts/teach_basket_view.py)
+    basket        바구니 정가운데 위, 공을 놓으면 바구니 안으로 떨어지는 높이 (teach_pose.py → jog_pose.py)
 주의: 위 자세를 티칭한 뒤 자동차(바구니)를 움직이지 않은 채로 실행한다
       (지금 바구니 자리가 '정답' 자리가 된다).
 
-팔이 그 위에서 조금씩 움직인다 (몸통 약 3.5°, 앞으로 약 3cm). 끝나면 안전 종료한다.
+팔이 그 위에서 조금씩 움직인다 (몸통 약 3.5°, 그리퍼 끝을 수평으로 앞 3cm). 끝나면 안전 종료한다.
 """
 import signal
 import sys
@@ -40,7 +38,7 @@ signal.signal(signal.SIGTERM, stop_signal)
 eye = BallEye()
 arm = Arm(eye=eye)
 try:
-    for name in (target, f"above_{target}", f"far_{target}"):
+    for name in (target, f"above_{target}"):
         if not arm.has_pose(name):
             sys.exit(f"자세 '{name}' 이 없습니다. 먼저 teach_pose.py {name}")
 
@@ -74,11 +72,11 @@ try:
     b = (after_reach[0] - start[0]) / cfg.TEACH_REACH_STEP   # 뻗기 1 → 화면 x 변화
     d = (after_reach[1] - start[1]) / cfg.TEACH_REACH_STEP   # 뻗기 1 → 화면 y 변화
     print(f"몸통을 {cfg.TEACH_BASE_STEP} 돌리면 ({a * cfg.TEACH_BASE_STEP:+.0f}, {c * cfg.TEACH_BASE_STEP:+.0f}) 픽셀 움직임")
-    print(f"뻗기를 {cfg.TEACH_REACH_STEP} 하면 ({b * cfg.TEACH_REACH_STEP:+.0f}, {d * cfg.TEACH_REACH_STEP:+.0f}) 픽셀 움직임")
+    print(f"앞으로 {cfg.TEACH_REACH_STEP * 100:.0f}cm 뻗으면 ({b * cfg.TEACH_REACH_STEP:+.0f}, {d * cfg.TEACH_REACH_STEP:+.0f}) 픽셀 움직임")
 
-    # 두 움직임이 거의 같은 방향이면 (몸통, 뻗기) 를 구분할 수 없다
-    if abs(a * d - b * c) < 1e-6:
-        sys.exit("몸통과 뻗기의 화면 움직임을 구분할 수 없습니다. far 자세를 다시 티칭하세요")
+    # 두 움직임이 거의 같은 방향이면 (몸통, 뻗기) 를 구분할 수 없다 (몸통 1 → 픽셀, 뻗기 1m → 픽셀)
+    if abs(a * d - b * c) < 1e-3:
+        sys.exit("몸통과 뻗기의 화면 움직임을 구분할 수 없습니다. above 자세를 바꿔 다시 하세요")
 
     save_camera_setting(target, {"target": [round(start[0], 1), round(start[1], 1)],
                                  "jacobian": [[a, b], [c, d]]})

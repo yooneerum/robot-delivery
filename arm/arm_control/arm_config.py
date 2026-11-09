@@ -69,11 +69,12 @@ GRIP_LOAD_SAMPLES = 5             # 몇 번 읽어서 평균낼지
 # ===== 1.4 카메라로 바구니 가운데 맞추기 =====
 # 공 자리는 고정(2026-11-09 확정)이라 티칭 위치로 집는다.
 # 자동차는 설 때마다 앞뒤·좌우로 달라지므로, above_basket 에서 카메라로 바구니를 보고 팔을 옮겨 맞춘다.
-#   far_basket : above_basket 에서 높이는 그대로, 팔만 앞으로 약 5cm 뻗은 자세 (팔을 '뻗는 방향')
+#   옮기는 방법: 몸통 돌리기(좌우) + 그리퍼 끝을 수평으로 앞뒤로 뻗기(arm_kinematics 계산, 높이·기울기 유지)
+#   (예전에는 far_basket 자세로 뻗는 방향을 알려 줬지만, 계산으로 바꿔 티칭이 필요 없다 — 2026-11-09)
 #   목표 화면 위치·보정 비율은 scripts/teach_camera.py basket 이 재서 아래 파일에 저장한다
 # (같은 기능으로 공도 맞출 수 있지만 지금은 쓰지 않는다: USE_CAMERA_FOR_BALLS)
 USE_CAMERA_FOR_BALLS = False
-BASKET_TARGET = "basket"       # 카메라 보정값·자세 이름 (above_basket, far_basket, basket)
+BASKET_TARGET = "basket"       # 카메라 보정값·자세 이름 (above_basket, basket)
 CAMERA_TARGETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "camera_targets.json")
 CAMERA_SETTLE_SEC = 0.5        # 팔이 멈춘 뒤 화면이 흔들리지 않을 때까지 기다림
 CAMERA_FRAMES = 5              # 공 위치를 이만큼 찍어서 가운데값을 쓴다 (한 장이 튀어도 괜찮게)
@@ -81,19 +82,19 @@ CENTER_TOLERANCE_PX = 12       # 목표 위치와 이만큼(픽셀) 안이면 '�
 CENTER_MAX_STEPS = 6           # 맞추기를 최대 몇 번 반복할지
 CENTER_GAIN = 0.8              # 계산한 이동량의 이 비율만큼만 움직인다 (넘쳐서 왔다 갔다 하지 않게)
 MAX_BASE_CORRECTION = 400      # 몸통을 티칭 위치에서 최대 이만큼(원시값, 약 35°)만 돌린다 (둘러보기 범위보다 넓게)
-MAX_REACH_CORRECTION = 2.0     # 뻗기는 far 자세 거리(약 5cm)의 최대 2배까지만 (앞뒤 약 10cm)
+MAX_REACH_CORRECTION = 0.10    # 뻗기는 앞뒤 최대 10cm (m)
 TEACH_BASE_STEP = 40           # teach_camera: 몸통을 이만큼(약 3.5°) 돌려 보고 화면 변화를 잰다
-TEACH_REACH_STEP = 0.6         # teach_camera: far 방향으로 이만큼 뻗어 보고 화면 변화를 잰다
+TEACH_REACH_STEP = 0.03        # teach_camera: 앞으로 이만큼(3cm) 뻗어 보고 화면 변화를 잰다
 
 # 바구니를 못 찾았을 때 (자동차가 설 때마다 위치가 달라서)
 #   1) above_basket 에서 안 보이면 고개를 좌우로 크게 돌리며 본다 (몸통을 가운데 → 좌우로 점점 크게).
 #      한 줄(뻗기 0)을 다 보면 팔을 앞으로 뻗은 줄, 당긴 줄도 같은 방법으로 본다. 보이는 순간 멈춘다.
-#      몸통 100 ≈ 9°, 300 ≈ 26° / 뻗기 1.0 ≈ far_basket 거리(약 5cm)
+#      몸통 100 ≈ 9°, 300 ≈ 26° / 뻗기는 m (0.05 = 앞으로 5cm)
 #      TODO: 실기 확인 필요 — 자동차 위치가 달라지는 범위에 맞추고, 돌리다 주변에 부딪히지 않는지 확인
 #   2) 다 봐도 없으면 잠깐 기다렸다가 한 번 더 (자동차가 아직 흔들리는 중일 수 있음)
 #   3) 그래도 없으면 티칭한 바구니 위치에 넣어 본다 (안 실으면 어차피 실패라 손해가 없음)
 BASKET_SEARCH_BASE = [0, 100, -100, 200, -200, 300, -300]   # 몸통 (원시값)
-BASKET_SEARCH_REACH = [0.0, 1.0, -1.0]                      # 뻗기 (비율)
+BASKET_SEARCH_REACH = [0.0, 0.05, -0.05]                    # 뻗기 (m): 그대로, 앞 5cm, 뒤 5cm
 BASKET_SEARCH_ROUNDS = 1
 BASKET_SEARCH_WAIT_SEC = 1.5
 BASKET_FALLBACK_TAUGHT = True        # False 면 못 찾았을 때 공을 싣지 않는다

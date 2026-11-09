@@ -15,7 +15,7 @@
 카메라 보정의 생각 (어려운 좌표 계산 없이):
     '옮김' = (몸통을 돌리는 양, 팔을 뻗는 양) 두 숫자.
     - 몸통: 1번 관절 원시값에 더한다
-    - 뻗기: above_basket → far_basket 방향(티칭으로 알려 줌)으로 그 비율만큼 모든 관절을 옮긴다
+    - 뻗기: 그리퍼 끝을 수평으로 앞뒤 몇 m 옮긴다 (arm_kinematics 로 관절 값을 계산, 높이·기울기 유지)
     바구니 위 자세와 놓는 자세에 같은 '옮김'을 더하면, 자동차가 옮겨진 만큼 놓는 위치도 따라간다.
     (공 자리는 고정이라 공은 티칭 위치 그대로 집는다)
 """
@@ -23,6 +23,7 @@ import json
 import os
 import time
 
+import arm_kinematics as kin
 from soarm import Robot
 from soarm import robot as soarm_robot
 from soarm.driver_sdk import JOINT_LIMITS, position_from_fraction
@@ -38,7 +39,7 @@ def load_camera_setting(color):
     {"target": [x, y], "jacobian": [[a, b], [c, d]]}
       target  : 공을 정확히 집을 수 있을 때 공이 보이는 화면 위치
       jacobian: 몸통을 1(원시값) 돌리면 화면에서 공이 (a, c) 픽셀,
-                뻗기를 1 하면 (b, d) 픽셀 움직인다
+                뻗기를 1m 하면 (b, d) 픽셀 움직인다
     """
     if not os.path.exists(cfg.CAMERA_TARGETS_FILE):
         return None
@@ -146,22 +147,28 @@ class Arm:
 
     # ── 1.4 카메라로 가운데 맞추기 (바구니, 필요하면 공) ─────────────
     #   target = "basket" 또는 공 색("red"/"blue")
-    #   자세 이름: above_<target>(보는 자리), far_<target>(뻗는 방향), <target>(놓는·집는 자리)
+    #   자세 이름: above_<target>(보는 자리), <target>(놓는·집는 자리)
     def shifted_targets(self, name, shift, target):
-        """저장한 자세에 '옮김'(몸통, 뻗기)을 더한 관절 목표 위치"""
+        """저장한 자세에 '옮김'(몸통, 뻗기)을 더한 관절 목표 위치
+
+        몸통: 1번 관절 원시값에 더한다 (좌우)
+        뻗기: 그리퍼 끝을 수평으로 앞(+)/뒤(-)로 이만큼 (m) 옮긴다. 높이·기울기는 그대로 (arm_kinematics 계산)
+              '앞' = 받침에서 above_<target> 의 그리퍼 끝 쪽 수평 방향 (보는 자세와 놓는 자세에 같은 방향을 쓴다)
+        """
         base_shift, reach = shift
         targets = self._pose_targets(name)
         if reach:
-            # 뻗는 방향 = far_<target> - above_<target> (관절마다 원시값 차이)
-            above = self._pose_targets(f"above_{target}")
-            far = self._pose_targets(f"far_{target}")
-            for joint in targets:
-                targets[joint] += round(reach * (far[joint] - above[joint]))
+            forward, _left, _up = kin.directions(self._pose_targets(f"above_{target}"))
+            moved = kin.nudge(targets, forward * reach)
+            if moved is None:
+                print(f"[arm] 경고: '{name}' 을 {reach * 100:+.1f}cm 뻗을 수 없어 뻗기 없이 갑니다")
+            else:
+                targets.update(moved)
         targets[1] += round(base_shift)
         return targets
 
     def go_shifted(self, name, shift, target, speed=cfg.SPEED_NORMAL):
-        print(f"[arm] 이동: {name} (몸통 {shift[0]:+.0f}, 뻗기 {shift[1]:+.2f})")
+        print(f"[arm] 이동: {name} (몸통 {shift[0]:+.0f}, 뻗기 {shift[1] * 100:+.1f}cm)")
         self._go_targets(self.shifted_targets(name, shift, target), speed, name)
 
     def center_on(self, target, start=NO_SHIFT):
@@ -227,7 +234,7 @@ class Arm:
         for round_no in range(1, cfg.BASKET_SEARCH_ROUNDS + 1):
             for offset in spots:
                 if offset != NO_SHIFT:
-                    print(f"[arm] 바구니 둘러보기: 몸통 {offset[0]:+d}, 뻗기 {offset[1]:+.1f}")
+                    print(f"[arm] 바구니 둘러보기: 몸통 {offset[0]:+d}, 뻗기 {offset[1] * 100:+.0f}cm")
                     self.go_shifted(f"above_{target}", offset, target)
                 if self.eye.find(target) is None:
                     continue
