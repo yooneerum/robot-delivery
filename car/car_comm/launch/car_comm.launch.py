@@ -1,0 +1,23 @@
+"""D 자동차 LED 노드 실행.
+
+C의 car_control.launch.py가 카메라·모터 컨트롤러·drive_node를 켜고,
+LED·인식 노드는 D의 launch에서 켜기로 했다 (C launch 파일 설명).
+
+확장보드 노드(ros_robot_controller)는 C의 launch 안 controller.launch.py가 켜는지
+아직 확인하지 않았다.  # TODO: 실기 확인 필요
+→ 안 켜면 LED 시험 때는 따로 켠다: ros2 launch ros_robot_controller ros_robot_controller.launch.py
+"""
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+
+def generate_launch_description():
+    # 시험할 때는 cmd_vel_topic:=/test_cmd_vel 로 바꿔서 바퀴가 안 움직이게 한다
+    cmd_vel_topic = LaunchConfiguration('cmd_vel_topic')
+    return LaunchDescription([
+        DeclareLaunchArgument('cmd_vel_topic', default_value='/controller/cmd_vel'),
+        Node(package='car_comm', executable='led_node', output='screen',
+             parameters=[{'cmd_vel_topic': cmd_vel_topic}]),
+    ])
