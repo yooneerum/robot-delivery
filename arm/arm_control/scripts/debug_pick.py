@@ -68,8 +68,9 @@ try:
     snap(eye, color, "3_pick_open")
 
     arm.grip(cfg.GRIPPER_CLOSE)
+    # 집는 높이에서는 공이 없어도 집게가 받침대 컵을 눌러 부하가 크게 나온다 (실측 56) → 참고만
     print(f"[4] 닫은 뒤 그리퍼 부하 {arm.gripper_load()}, 열림 {arm.bot.gripper_percent()}%"
-          f" (부하가 {cfg.GRIP_LOAD_MIN} 이하면 헛잡음으로 판단)")
+          f" (참고용: 판단은 들어 올린 뒤에 한다)")
     snap(eye, color, "4_closed")
 
     arm.go_shifted(above, shift, color, cfg.SPEED_SLOW)
