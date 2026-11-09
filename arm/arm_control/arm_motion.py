@@ -46,6 +46,16 @@ def load_camera_setting(color):
         return json.load(f).get(color)
 
 
+def save_pose_raw(bot, name, raw):
+    """계산한 관절 원시값 {관절: raw} 를 자세로 저장 (빠진 관절은 지금 위치를 쓴다)"""
+    positions = bot.positions()
+    positions.update(raw)
+    poses = soarm_robot._load_json(soarm_robot.POSES_FILE, {})
+    poses[name] = {"positions": soarm_robot._encode(positions), "format": soarm_robot.POSE_FORMAT,
+                   "robot": "so101", "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")}
+    soarm_robot._save_json(soarm_robot.POSES_FILE, poses)
+
+
 def save_camera_setting(color, setting):
     data = {}
     if os.path.exists(cfg.CAMERA_TARGETS_FILE):
