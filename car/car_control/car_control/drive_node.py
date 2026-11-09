@@ -8,7 +8,7 @@
   WAIT_START --(보드 버튼 KEY1 또는 /start_switch)--> DRIVE
   DRIVE --(/arm/stop_request)--> LOADING --(/arm/load_result 또는 90초)--> DRIVE
   DRIVE --(/car/crosswalk True)--> CROSSWALK_STOP --(정지 시간 후)--> DRIVE
-        (교차로 앞 횡단보도에서만 멈춤: 멈춘 다음에 오는 횡단보도 = 교차로 건너편은 통과)
+        (어느 횡단보도에서 설지는 인식 쪽이 정해서 보냄. 정지 후 CROSSWALK_COOLDOWN_SEC 동안은 무시)
   DRIVE --(/car/traffic RED)--> TRAFFIC_STOP --(GREEN)--> DRIVE
   DRIVE --(/car/sign, /car/arrow)--> MANEUVER --(시간 끝)--> DRIVE
   DRIVE --(/car/sign PARKING)--> MANEUVER(주차) --> PARKED (/led_cmd PARKED)
@@ -103,10 +103,7 @@ class DriveNode(Node):
         self.state_since = time.monotonic()
         self.loaded_done = False          # 상차는 한 번만
         self.stopped_sent_at = 0.0
-        # 횡단보도 쌍: None → (첫 번째에서 정지) → LEAVE_FIRST → (다음 횡단보도 보임) → SKIP_SECOND → (지나감) → None
-        self.cw_phase = None
-        self.cw_phase_since = 0.0
-        self.cw_last_seen = -1e9
+        self.crosswalk_ignore_until = 0.0
         self.last_traffic = None
         self.sign_last_time = {}
         self.maneuver_steps = []          # [(linear_x, linear_y, angular_z, sec), ...]
@@ -212,26 +209,9 @@ class DriveNode(Node):
         self.stopped_pub.publish(Bool(data=False))
         self.set_state(DRIVE)
 
-    def set_cw_phase(self, phase, reason):
-        if phase != self.cw_phase:
-            self.get_logger().info(f'횡단보도 {self.cw_phase} -> {phase} ({reason})')
-            self.cw_phase = phase
-            self.cw_phase_since = time.monotonic()
-
     def on_crosswalk(self, msg):
-        # 규정 6: 교차로 앞 횡단보도에서만 멈추고, 교차로를 건넌 뒤의 횡단보도(쌍의 두 번째)는 통과
-        if not msg.data:
-            return
-        now = time.monotonic()
-        new_sighting = now - self.cw_last_seen > C.CROSSWALK_GAP_SEC  # 한동안 안 보이다 다시 보임 = 다른 횡단보도
-        self.cw_last_seen = now
-        if self.cw_phase == 'LEAVE_FIRST':
-            if new_sighting and now - self.cw_phase_since > C.CROSSWALK_FIRST_CLEAR_SEC:
-                self.set_cw_phase('SKIP_SECOND', '교차로 건너편 횡단보도 → 통과')
-            return
-        if self.cw_phase == 'SKIP_SECOND':
-            return
-        if self.state == DRIVE:
+        # 규정 6: 교차로 앞 횡단보도만 True 로 온다고 보고 멈춘다 (구분은 인식 쪽 담당)
+        if msg.data and self.state == DRIVE and time.monotonic() > self.crosswalk_ignore_until:
             self.set_state(CROSSWALK_STOP)
 
     def on_traffic(self, msg):
@@ -306,7 +286,6 @@ class DriveNode(Node):
 
         elif self.state == DRIVE:
             twist = self.lane_follow(now)
-            self.update_crosswalk_pair(now)
 
         elif self.state == LOADING:
             # 정지 유지 → 멈춘 뒤 /car/stopped True 반복 전송 → 결과 대기 (상한 시간)
@@ -319,13 +298,11 @@ class DriveNode(Node):
 
         elif self.state == CROSSWALK_STOP:
             if self.elapsed() >= C.CROSSWALK_STOP_SEC:
-                self.set_cw_phase('LEAVE_FIRST', '정지 끝, 출발')
+                self.crosswalk_ignore_until = now + C.CROSSWALK_COOLDOWN_SEC
                 self.set_state(TRAFFIC_STOP if self.last_traffic == 'RED' else DRIVE)
 
         elif self.state == TRAFFIC_STOP:
-            if self.cw_phase == 'LEAVE_FIRST':
-                self.cw_phase_since = now  # 빨간불로 서 있는 시간은 횡단보도 쌍 시간 초과에 넣지 않음
-            # GREEN 을 받으면 on_traffic 에서 DRIVE 로. TODO: GREEN 을 영영 못 받을 때 대책
+            pass  # GREEN 을 받으면 on_traffic 에서 DRIVE 로. TODO: GREEN 을 영영 못 받을 때 대책
 
         elif self.state == SIGN_STOP:
             if self.elapsed() >= C.STOP_SIGN_SEC:
@@ -338,14 +315,6 @@ class DriveNode(Node):
             pass
 
         self.publish_cmd(twist)
-
-    def update_crosswalk_pair(self, now):
-        if self.cw_phase == 'SKIP_SECOND' and now - self.cw_last_seen > C.CROSSWALK_GAP_SEC:
-            self.set_cw_phase(None, '건너편 횡단보도 지나감')
-        elif self.cw_phase == 'LEAVE_FIRST':
-            if now - self.cw_phase_since > C.CROSSWALK_PAIR_TIMEOUT_SEC:
-                # 건너편 횡단보도를 못 보고 끝남 (예: 교차로에서 회전). 다음 횡단보도는 다시 멈춤
-                self.set_cw_phase(None, '건너편 횡단보도 안 보임, 시간 초과')
 
     def run_maneuver(self, now):
         while self.maneuver_steps:

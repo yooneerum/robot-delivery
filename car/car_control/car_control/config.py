@@ -71,10 +71,11 @@ STOPPED_REPEAT_SEC = 1.0   # 결과가 올 때까지 /car/stopped 재전송 간�
 
 # ===== 횡단보도 / 신호등 / 표지판 (규정 6, 8, 9) =====
 CROSSWALK_STOP_SEC = 2.0       # 횡단보도 앞 정지 시간. TODO: 규정상 정지 시간 확인
-# 횡단보도 쌍: 교차로 앞 횡단보도에서만 멈추고, 교차로 건너편 횡단보도는 통과 (이전 CROSSWALK_COOLDOWN_SEC 5초 대신)
-CROSSWALK_GAP_SEC = 1.5            # 감지가 이 시간 넘게 끊겼다가 다시 오면 '다른 횡단보도'. 인식 속도(Hz)보다 충분히 길게. TODO: 실측
-CROSSWALK_FIRST_CLEAR_SEC = 2.0    # 정지 후 출발하고 이 시간 안의 감지는 멈췄던 그 횡단보도로 봄. TODO: 실측
-CROSSWALK_PAIR_TIMEOUT_SEC = 15.0  # 출발 후 이 시간 안에 건너편 횡단보도가 안 보이면 쌍을 끝냄 (다음 횡단보도는 다시 멈춤). TODO: 실측
+# 정지 후 출발하고 이 시간 동안은 /car/crosswalk 를 무시 (같은 횡단보도에서 다시 서지 않게)
+# 어느 횡단보도에서 설지(교차로 앞만)는 인식 쪽이 정해서 보낸다 (지금은 sign_bridge_test, 나중에 D)
+# 2026-11-09: drive_node 의 '정지 다음 횡단보도는 통과' 순서 방식은 실기에서 거꾸로 동작해서 되돌림
+#   (교차로 앞·건너편 횡단보도가 끊김 없이 이어서 보여 하나로 묶임 → 건너편에서 정지)
+CROSSWALK_COOLDOWN_SEC = 5.0
 STOP_SIGN_SEC = 2.0            # TODO: STOP 표지판 동작 팀 확인 필요
 
 # ===== 방향 전환 (규정 7, 8) — 트랙 모양을 모르므로 시간 기반 임시값 =====
@@ -100,6 +101,13 @@ SB_SIGN_MIN_AREA = 3000        # right / go 상자 넓이가 이 이상이어야
 SB_SIGN_FRAMES = 3             # 연속 몇 번 잡혀야 보내는지 (원본 right 는 5). yolov5 CPU 인식이 느리면 줄인다
 SB_CROSSWALK_Y = 150           # 횡단보도 상자 중심 y 가 이 이상이면 '바로 앞' (원본: 70 감속 시작, 180 주차). TODO: 실측
 SB_CROSSWALK_FRAMES = 2
+# 교차로 앞 횡단보도 구분 (규정 6): 교차로 앞에서는 횡단보도 두 개(앞 + 건너편)가 한 화면에 같이 보임
+# 2026-11-09 실기 로그: 앞 횡단보도 y=440 과 건너편 y=260 이 약 0.7초 간격으로 이어서 잡힘
+SB_CROSSWALK_REQUIRE_PAIR = True  # False 면 쌍 확인 없이 가까운 횡단보도마다 (한 쌍에 한 번) 보냄
+SB_PAIR_MIN_DY = 60            # 두 횡단보도 상자 중심 y 가 이만큼 떨어져야 '두 개' (같은 횡단보도 상자 두 개와 구분). TODO: 실측
+SB_PAIR_MEMORY_SEC = 4.0       # '두 개 보임' 후 이 시간 안에 가까운 횡단보도가 기준선에 오면 정지. TODO: 실측
+SB_CROSSWALK_CLEAR_SEC = 2.5   # 보낸 뒤 횡단보도가 이 시간 동안 하나도 안 보이면 교차로를 다 지난 것. 인식이 0.4Hz 까지 떨어진 적 있음. TODO: 실측
+SB_CROSSWALK_PASS_MAX_SEC = 25.0  # 그래도 이 시간이 지나면 다음 횡단보도를 다시 판단. TODO: 실측
 SB_PARK_MIN_AREA = 2000        # 주차 표지판 '가까움' 기준. TODO: 실측
 SB_PARK_MEMORY_SEC = 5.0       # 주차 표지판을 본 뒤 이 시간 안에 가까운 횡단보도가 오면 주차 (원본은 영원히 기억)
 SB_PARK_CROSSWALK_Y = 180      # 원본 주차 시작 조건과 같은 값
