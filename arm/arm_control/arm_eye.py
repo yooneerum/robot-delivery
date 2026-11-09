@@ -18,6 +18,7 @@
 import os
 import statistics
 import sys
+import threading
 import time
 
 import cv2
@@ -168,18 +169,62 @@ def annotate_basket(frame):
 
 
 class BallEye:
-    def __init__(self):
+    """그리퍼 카메라. 뒤에서 계속 새 화면을 읽어 두어서, 언제 물어봐도 '지금' 화면을 준다.
+
+    view: live_view.LiveView 를 주면 읽는 화면(바구니 표시 포함)을 브라우저로 계속 보낸다 (팔이 움직이는 중에도).
+    (예전에는 필요할 때만 읽어서, 카메라에 쌓인 옛 화면을 보거나 실시간 화면이 멈춰 있었다 — 2026-11-09)
+    """
+
+    def __init__(self, view=None):
         self.cap = open_camera()
         if not self.cap.isOpened():
             raise RuntimeError("그리퍼 카메라를 열 수 없습니다 (다른 프로그램이 쓰고 있지 않은지 확인)")
+        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)   # 카메라가 옛 화면을 쌓아 두지 않게
         skip_warmup(self.cap)
+        self.view = view
+        self._lock = threading.Lock()
+        self._frame = None
+        self._count = 0                            # 지금까지 읽은 화면 수 (새 화면인지 구분)
+        self._running = True
+        self._thread = threading.Thread(target=self._read_loop, daemon=True)
+        self._thread.start()
+
+    def _read_loop(self):
+        """뒤에서 계속 화면을 읽는다. 실시간 화면은 1초에 10번까지만 보낸다 (Pi 가 힘들지 않게)"""
+        last_view = 0.0
+        while self._running:
+            ok, frame = self.cap.read()
+            if not ok:
+                time.sleep(0.01)
+                continue
+            with self._lock:
+                self._frame = frame
+                self._count += 1
+            if self.view is not None and time.time() - last_view > 0.1:
+                out, _found = annotate_basket(frame)
+                self.view.update(out)
+                last_view = time.time()
+
+    def frames(self, n):
+        """지금부터 새로 들어오는 화면 n 장 (같은 화면을 두 번 주지 않는다)"""
+        out = []
+        with self._lock:
+            seen = self._count
+        deadline = time.time() + 5.0
+        while len(out) < n and time.time() < deadline:
+            with self._lock:
+                frame, count = self._frame, self._count
+            if count > seen and frame is not None:
+                out.append(frame)
+                seen = count
+            else:
+                time.sleep(0.005)
+        return out
 
     def frame(self):
-        """지금 화면 한 장 (버퍼에 남은 옛 화면은 버린다). 못 읽으면 None"""
-        for _ in range(3):
-            self.cap.read()
-        ok, frame = self.cap.read()
-        return frame if ok else None
+        """지금 화면 한 장. 못 읽으면 None"""
+        got = self.frames(1)
+        return got[0] if got else None
 
     def _locate(self, target, frame):
         """사진 한 장에서 target("basket" / "red" / "blue")의 화면 위치 (x, y). 없으면 None"""
@@ -191,14 +236,9 @@ class BallEye:
 
     def find(self, target):
         """target 의 화면 위치 (x, y). 여러 장을 찍어 가운데값을 쓴다. 절반 넘게 못 찾으면 None"""
-        time.sleep(cfg.CAMERA_SETTLE_SEC)
-        for _ in range(3):                  # 카메라 버퍼에 남은 옛 화면을 버린다
-            self.cap.read()
+        time.sleep(cfg.CAMERA_SETTLE_SEC)   # 팔이 멈춘 뒤 흔들림이 가라앉을 때까지
         xs, ys = [], []
-        for _ in range(cfg.CAMERA_FRAMES):
-            ok, frame = self.cap.read()
-            if not ok:
-                continue
+        for frame in self.frames(cfg.CAMERA_FRAMES):
             pos = self._locate(target, frame)
             if pos is not None:
                 xs.append(pos[0])
@@ -213,12 +253,7 @@ class BallEye:
         None 이면 공을 집지 않는다 (틀린 공을 넣으면 -20).
         """
         time.sleep(cfg.CAMERA_SETTLE_SEC)
-        results = []
-        while len(results) < vision_cfg.VOTE_FRAMES:
-            ok, frame = self.cap.read()
-            if not ok:
-                continue
-            results.append(basket_color_in(frame))
+        results = [basket_color_in(frame) for frame in self.frames(vision_cfg.VOTE_FRAMES)]
         final = decide_color(results)
         print(f"[eye] 바구니 공 색 투표: 빨강 {results.count('RED')}, 파랑 {results.count('BLUE')}, "
               f"모름 {results.count(None)} → {final}")
@@ -227,13 +262,8 @@ class BallEye:
     def basket_fill(self, color):
         """바구니 안을 color 가 차지하는 비율 (여러 장의 가운데값). 절반 넘게 못 재면 None"""
         time.sleep(cfg.CAMERA_SETTLE_SEC)
-        for _ in range(3):                  # 버퍼에 남은 옛 화면 버리기
-            self.cap.read()
         values = []
-        for _ in range(cfg.CAMERA_FRAMES):
-            ok, frame = self.cap.read()
-            if not ok:
-                continue
+        for frame in self.frames(cfg.CAMERA_FRAMES):
             fill = basket_fill_in(frame, color)
             if fill is not None:
                 values.append(fill)
@@ -242,4 +272,6 @@ class BallEye:
         return statistics.median(values)
 
     def close(self):
+        self._running = False
+        self._thread.join(timeout=1.0)
         self.cap.release()

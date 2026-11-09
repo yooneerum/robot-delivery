@@ -2,6 +2,7 @@
 
     python3 arm/arm_control/scripts/run_load.py                 완전 자동 (사람이 답할 것 없음)
     python3 arm/arm_control/scripts/run_load.py --check-color   색을 인식한 뒤 맞는지 y/n 으로 물어봄 (시험용)
+    python3 arm/arm_control/scripts/run_load.py --view          카메라 화면을 브라우저로 보며 (시험용)
 
 자동차 통신(정지 요청·결과 전송, B 담당)은 아직 연결하지 않았다. 자동차는 미리 상차 위치에 세워 둔다.
 
@@ -32,7 +33,12 @@ def stop_signal(_signum, _frame):
 
 signal.signal(signal.SIGTERM, stop_signal)
 
-eye = BallEye()
+# --view 를 붙이면 시험하는 동안 브라우저(http://192.168.0.114:8080)로 카메라 화면을 볼 수 있다 (대회 때는 안 씀)
+view = None
+if "--view" in sys.argv:
+    from live_view import LiveView
+    view = LiveView()
+eye = BallEye(view=view)
 arm = Arm(eye=eye)
 result = "fail"
 try:

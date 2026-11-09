@@ -18,19 +18,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from arm_eye import BallEye, annotate_basket  # noqa: E402
 from live_view import LiveView  # noqa: E402
 
-eye = BallEye()
 view = LiveView()
-last_print = 0.0
+eye = BallEye(view=view)          # 카메라가 뒤에서 읽은 화면을 브라우저로 계속 보낸다
 try:
     while True:
-        ok, frame = eye.cap.read()
-        if not ok:
+        time.sleep(1.0)               # 터미널에는 1초에 한 번만
+        frame = eye.frame()
+        if frame is None:
             continue
-        out, found = annotate_basket(frame)
-        view.update(out)
-        if time.time() - last_print > 1.0:          # 터미널에는 1초에 한 번만
-            print("  [찾음] 가운데 (%.0f, %.0f)" % (found[0], found[1]) if found else "  [못 찾음]")
-            last_print = time.time()
+        _out, found = annotate_basket(frame)
+        print("  [찾음] 가운데 (%.0f, %.0f)" % (found[0], found[1]) if found else "  [못 찾음]")
 except KeyboardInterrupt:
     print("\n끝")
 finally:

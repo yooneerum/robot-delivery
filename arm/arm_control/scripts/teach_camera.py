@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import arm_config as cfg  # noqa: E402
 from arm_eye import BallEye  # noqa: E402
 from arm_motion import NO_SHIFT, Arm, save_camera_setting  # noqa: E402
+from live_view import LiveView  # noqa: E402
 
 TARGETS = (cfg.BASKET_TARGET,) + tuple(cfg.BALL_COLORS)
 
@@ -35,7 +36,8 @@ target = sys.argv[1]
 
 signal.signal(signal.SIGTERM, stop_signal)
 
-eye = BallEye()
+view = LiveView()           # 보정하는 동안 브라우저(http://192.168.0.114:8080)로 화면을 볼 수 있다
+eye = BallEye(view=view)
 arm = Arm(eye=eye)
 try:
     for name in (target, f"above_{target}"):
@@ -86,3 +88,4 @@ except KeyboardInterrupt:
 finally:
     arm.shutdown()
     eye.close()
+    view.stop()

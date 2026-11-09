@@ -34,13 +34,9 @@ def stop_signal(_signum, _frame):
 
 def snap(eye, color, step):
     """지금 카메라 화면을 저장한다"""
-    # 카메라는 옛 화면을 몇 장 쌓아 두므로, 잠깐 기다린 뒤 넉넉히 버린다
-    # (3장만 버렸더니 '집는 높이' 사진이 '공 위' 사진과 같게 찍혔다 — 2026-11-09)
-    time.sleep(0.5)
-    for _ in range(6):
-        eye.cap.read()
-    ok, frame = eye.cap.read()
-    if ok:
+    time.sleep(0.5)                     # 팔이 멈춘 뒤 흔들림이 가라앉을 때까지
+    frame = eye.frame()                 # 카메라가 뒤에서 읽어 둔 '지금' 화면
+    if frame is not None:
         OUT.mkdir(exist_ok=True)
         path = OUT / f"debug_{color}_{step}.jpg"
         cv2.imwrite(str(path), frame)

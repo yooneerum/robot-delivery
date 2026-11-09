@@ -53,8 +53,8 @@ def enter_pressed(wait_sec):
 
 
 signal.signal(signal.SIGTERM, stop_signal)
-eye = BallEye()
 view = LiveView()          # PC 브라우저에서 http://192.168.0.114:8080 으로 실시간 화면
+eye = BallEye(view=view)   # 카메라가 뒤에서 읽은 화면을 브라우저로 계속 보낸다 (1초에 10번)
 arm = Arm(eye=eye)
 bot = arm.bot
 try:
@@ -79,7 +79,6 @@ try:
             print("  카메라 화면을 못 읽었습니다")
         else:
             out, found = annotate_basket(frame)
-            view.update(out)
             cv2.imwrite(str(OUT), out)
             if found is None:
                 found_streak = 0
