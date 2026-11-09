@@ -12,3 +12,6 @@ docker/
 **/*.pyc
 **/logs/
 **/*.db3
+
+# B의 카메라 사진·측정 기록 (arm/arm_vision/snapshots/) — 이미지에 넣지 않는다 (#13)
+**/snapshots/
