@@ -1,0 +1,6 @@
+# Python 실행 중에 자동으로 생기는 파일
+__pycache__/
+*.pyc
+
+# 녹화 파일 (크고 시험마다 바뀜)
+data/recordings/*.json
