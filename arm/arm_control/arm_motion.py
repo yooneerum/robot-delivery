@@ -32,26 +32,28 @@ class Arm:
         """그 이름의 자세가 저장돼 있는지"""
         return name in self.bot.poses()
 
-    def go_pose(self, name, speed=cfg.SPEED_NORMAL):
+    def go_pose(self, name, speed=cfg.SPEED_NORMAL, edge_margin=0.0):
         """저장한 자세로 이동하고, 도착할 때까지 기다린다.
 
         그리퍼(6번)는 건드리지 않는다 (열고 닫기는 grip() 으로 따로).
-        관절이 가동범위 끝에 저장돼 있으면 끝에서 조금 안쪽으로 보낸다 (덜덜거림 방지).
+        edge_margin: 0보다 크면 가동범위 끝에 저장된 관절을 그만큼 안쪽으로 보낸다.
+                     접힌 자세(rest)의 덜덜거림을 막을 때만 쓴다.
+                     공 집기 자세에 쓰면 손목이 몇 도 틀어져 공을 빗나간다 (2026-11-09 실기).
         """
         if not self.has_pose(name):
             raise RuntimeError(f"자세 '{name}' 이 저장돼 있지 않습니다. "
                                f"먼저 티칭하세요: python3 arm/arm_control/scripts/teach_pose.py {name}")
         print(f"[arm] 이동: {name}")
-        targets = self._pose_targets(name)
+        targets = self._pose_targets(name, edge_margin)
         # SDK 의 go_pose 는 끝값을 그대로 쓰므로, 같은 일을 하는 SDK 내부 함수를 직접 부른다
         self.bot._move_positions(targets, speed)
         if not self.bot.wait_until_settled(timeout=cfg.MOVE_TIMEOUT_SEC):
             print(f"[arm] 경고: '{name}' 에 {cfg.MOVE_TIMEOUT_SEC}초 안에 도착하지 못했습니다")
 
-    def _pose_targets(self, name):
-        """저장한 자세 → 관절 1~5 의 목표 위치(원시값). 끝값은 EDGE_MARGIN 만큼 안쪽으로"""
+    def _pose_targets(self, name, edge_margin=0.0):
+        """저장한 자세 → 관절 1~5 의 목표 위치(원시값). 끝값은 edge_margin 만큼 안쪽으로"""
         saved = soarm_robot._load_json(soarm_robot.POSES_FILE, {})[name]["positions"]
-        low, high = cfg.EDGE_MARGIN, 1.0 - cfg.EDGE_MARGIN
+        low, high = edge_margin, 1.0 - edge_margin
         targets = {}
         for key, fraction in saved.items():
             joint = int(key)
@@ -135,7 +137,7 @@ class Arm:
             if self.has_pose(cfg.READY_POSE):
                 self.go_pose(cfg.READY_POSE)
             if self.has_pose(cfg.REST_POSE):
-                self.go_pose(cfg.REST_POSE, speed=cfg.SPEED_SLOW)
+                self.go_pose(cfg.REST_POSE, speed=cfg.SPEED_SLOW, edge_margin=cfg.EDGE_MARGIN)
             else:
                 print(f"[arm] 경고: 접힌 자세 '{cfg.REST_POSE}' 가 없어 지금 자세에서 토크를 끕니다. "
                       f"팔이 떨어질 수 있으니 잡아 주세요")
