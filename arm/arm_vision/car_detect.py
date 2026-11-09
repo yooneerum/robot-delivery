@@ -56,8 +56,9 @@ CHECK_BALL = True          # True면 반쪽 공(빨강/파랑)이 보여야 도�
 CAR_BALL_MIN_AREA_PX = 1500  # 공 덩어리가 이 넓이(픽셀) 이상이어야 함 (A와 같은 값: 자동차 빨간 LED 거르기)  # TODO: 실기 확인 필요
 CAR_RED_S_MIN = 145        # 빨간 덩어리는 가운데 진하기(S)가 이 이상이어야 공. 2026-11-09 실측: 빨간 공 178, 손 98~117 → 중간값  # TODO: 경기장 조명에서 다시 확인
 CAR_BALL_MAX_AREA_PX = 30000  # 이보다 크면 공이 아님 (카메라 바로 앞의 손 등)  # TODO: 실기 확인 필요
-CAR_BALL_MIN_FILL = 0.15   # 덩어리가 자기를 감싸는 원을 이만큼 채워야 함. 대기 자세는 비스듬히 봐서 바구니 벽에 가려
-                           # 공 윗부분만 초승달처럼 보임 (실측 0.26~0.27) → 아주 낮게 둠. 가는 선·끈 정도만 거름
+CAR_BALL_MIN_FILL = 0.35   # 덩어리가 자기를 감싸는 원을 이만큼 채워야 함. 실측: 도착 때 공 0.51~0.94
+                           # (자동차가 들어오는 중 초승달처럼 보일 땐 0.27 → 공이 더 보이면 통과). 가는 볼펜 등은 거름
+CAR_BALL_MAX_ASPECT = 3.0  # 긴 변 / 짧은 변이 이보다 크면 공이 아님 (볼펜·막대처럼 길쭉한 빨간 물건)
 PRINT_INTERVAL_SEC = 0.5   # 카메라 시험 때 상태를 몇 초마다 보여 줄지
 
 
@@ -94,6 +95,8 @@ def find_ball(frame, changed_mask=None, report=None):
             area = cv2.contourArea(c)
             (x, y), r = cv2.minEnclosingCircle(c)
             fill = area / (np.pi * r * r) if r > 0 else 0.0
+            rw, rh = cv2.minAreaRect(c)[1]                    # 덩어리를 감싸는 (기울어질 수 있는) 가장 작은 네모
+            aspect = max(rw, rh) / max(min(rw, rh), 1.0)      # 길쭉한 정도 (공은 1~2, 볼펜은 5 이상)
             blob = np.zeros(mask.shape, np.uint8)
             cv2.drawContours(blob, [c], -1, 255, -1)
             h_med, s_med, v_med = (int(np.median(hsv[..., i][blob > 0])) for i in range(3))   # 덩어리 가운데 색
@@ -103,12 +106,14 @@ def find_ball(frame, changed_mask=None, report=None):
                 reason = f"너무 큼 (기준 {CAR_BALL_MAX_AREA_PX} 이하)"          # 카메라 앞의 손 등
             elif fill < CAR_BALL_MIN_FILL:
                 reason = f"덜 동그람 (기준 {CAR_BALL_MIN_FILL} 이상)"           # 팔·옷
+            elif aspect > CAR_BALL_MAX_ASPECT:
+                reason = f"너무 길쭉함 (기준 {CAR_BALL_MAX_ASPECT} 이하, 볼펜 등)"
             elif color == RED and s_med < CAR_RED_S_MIN:
                 reason = f"빨강이 옅음 (진하기 기준 {CAR_RED_S_MIN} 이상, 손·피부)"
             else:
                 reason = "통과"
             if report is not None and area >= 200 and len(report) < 6:
-                report.append(f"{color} 덩어리: 넓이 {int(area)}px, 동그란 정도 {fill:.2f}, "
+                report.append(f"{color} 덩어리: 넓이 {int(area)}px, 동그란 정도 {fill:.2f}, 길쭉 {aspect:.1f}, "
                               f"색 H {h_med} S {s_med} V {v_med}, 위치 ({int(x)}, {int(y)}) → {reason}")
             if reason != "통과":
                 continue
