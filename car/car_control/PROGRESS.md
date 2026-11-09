@@ -35,6 +35,8 @@ ros2 launch car_control car_control.launch.py video:=true
 - 출발: KEY1 버튼 (또는 `ros2 topic pub --once /start_switch std_msgs/msg/Empty`)
 - 노트북으로 화면 보기: `http://192.168.0.137:8080/stream?topic=/car_drive/image_result`
   (카메라 원본: `topic=/ascamera/camera_publisher/rgb0/image`)
+- 배터리 전압만 보기 (🐳 컨테이너, 보드 노드가 켜져 있을 때): `ros2 topic echo /ros_robot_controller/battery --once` → mV 단위
+  - 2026-11-09 실측 6422 mV(6.42V) = 충전 필요. 보드 노드를 따로 두 번 켜면 시리얼 충돌(`multiple access on port`)이 나므로 주행 launch와 같이 켜지 않는다
 
 ---
 
@@ -65,6 +67,7 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 - **버튼**: KEY1 = `id 1, state 1` (실기 확인), 실행 후 2초 동안 버튼 메시지 무시
 - **LED**: 직접 켜지 않음. `/led_cmd`로만 요청 (`TURN LEFT/RIGHT`, `TURN OFF`, `PARKED`)
 - 실측이 필요한 숫자는 모두 `config.py`에 모음
+- **결과 영상 배터리 표시**: `/car_drive/image_result` 우측 상단에 `BAT 7.85V` (초록 ≥7.4V, 노랑 ≥7.0V, 빨강 미만, 5초간 값 없으면 `BAT --`). 주행 판단에는 안 씀. 실기 미시험
 - **[시험용] 표지판 브리지** `sign_bridge_test.py` (`signs:=true` 로 실행)
   - 원본 yolov5(`/yolov5_ros2/object_detect`) → `/car/sign`(RIGHT·STRAIGHT·PARKING), `/car/crosswalk`, `/car/traffic`
   - 표지판은 상자가 충분히 클 때(가까울 때)·연속 N번일 때만 보냄, 주차 표지판은 5초만 기억

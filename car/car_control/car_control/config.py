@@ -13,6 +13,14 @@ ENABLE_RECEPTION_TOPIC = '/ros_robot_controller/enable_reception'  # TODO: 실�
 CAMERA_TOPIC = '/ascamera/camera_publisher/rgb0/image'
 RESULT_IMAGE_TOPIC = '~/image_result'
 
+# ===== 배터리 표시 (결과 영상 우측 상단, 시험용 화면에만 쓰고 주행 판단에는 안 씀) =====
+# 2026-11-09 실기: 'ros2 topic echo' 로 'data: 6422' 확인 → mV 단위
+BATTERY_TOPIC = '/ros_robot_controller/battery'   # std_msgs/UInt16. TODO: 실기 확인 필요 (ros2 topic info 로 타입)
+# 2셀 리튬(완충 8.4V) 가정. TODO: 배터리 사양 확인 필요
+BATTERY_OK_MV = 7400       # 이상이면 초록
+BATTERY_LOW_MV = 7000      # 이상이면 노랑, 미만이면 빨강 (충전 권장)
+BATTERY_STALE_SEC = 5.0    # 이 시간 넘게 값이 안 오면 'BAT --' 로 표시
+
 # ===== 출발 스위치 (규정 3) =====
 START_BUTTON_ID = 1        # KEY1. TODO: 실기 확인 필요
 # 2026-11-09 실기: KEY1 을 눌렀을 때 'id: 1, state: 1' 확인. 이전 값 0 일 때 버튼 없이 혼자 출발한 적 있음 (원인 미확정)

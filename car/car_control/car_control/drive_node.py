@@ -20,6 +20,7 @@
 """
 import time
 
+import cv2
 import numpy as np
 import rclpy
 from cv_bridge import CvBridge
@@ -29,7 +30,7 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 from ros_robot_controller_msgs.msg import ButtonState
 from sensor_msgs.msg import Image
-from std_msgs.msg import Bool, Empty, String
+from std_msgs.msg import Bool, Empty, String, UInt16
 
 from car_control import config as C
 from car_control.lane_detector import LaneDetector
@@ -76,6 +77,9 @@ class DriveNode(Node):
         self.create_subscription(String, T['TOPIC_TRAFFIC'], self.on_traffic, 10)
         self.create_subscription(String, T['TOPIC_SIGN'], self.on_sign, 10)
         self.create_subscription(String, T['TOPIC_ARROW'], self.on_arrow, 10)
+        self.create_subscription(UInt16, C.BATTERY_TOPIC, self.on_battery, 1)
+        self.battery_mv = None
+        self.battery_time = 0.0
 
         # ----- lane -----
         self.bridge = CvBridge()
@@ -138,6 +142,28 @@ class DriveNode(Node):
     def on_image(self, msg):
         self.latest_image = msg
         self.latest_image_time = time.monotonic()
+
+    def on_battery(self, msg):
+        self.battery_mv = msg.data
+        self.battery_time = time.monotonic()
+
+    def draw_battery(self, img, now):
+        """결과 영상 우측 상단에 배터리 전압 표시 (img 는 RGB)."""
+        if self.battery_mv is None or now - self.battery_time > C.BATTERY_STALE_SEC:
+            text, color = 'BAT --', (200, 200, 200)
+        else:
+            text = f'BAT {self.battery_mv / 1000:.2f}V'
+            if self.battery_mv >= C.BATTERY_OK_MV:
+                color = (0, 255, 0)
+            elif self.battery_mv >= C.BATTERY_LOW_MV:
+                color = (255, 255, 0)
+            else:
+                color = (255, 0, 0)
+        font, scale, thick = cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2
+        (tw, th), base = cv2.getTextSize(text, font, scale, thick)
+        x, y = img.shape[1] - tw - 10, th + 10
+        cv2.rectangle(img, (x - 5, y - th - 5), (x + tw + 5, y + base + 3), (0, 0, 0), -1)
+        cv2.putText(img, text, (x, y), font, scale, color, thick, cv2.LINE_AA)
 
     def on_button(self, msg):
         # 버튼 값의 의미를 실기에서 확인할 수 있도록 받은 메시지를 모두 남긴다
@@ -303,6 +329,7 @@ class DriveNode(Node):
         result, _angle, lane_x = self.lane(binary, rgb.copy())
 
         if self.result_pub.get_subscription_count() > 0:
+            self.draw_battery(result, now)
             self.result_pub.publish(self.bridge.cv2_to_imgmsg(result, 'rgb8'))
 
         if lane_x < 0:
