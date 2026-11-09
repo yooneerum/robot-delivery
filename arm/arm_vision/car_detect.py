@@ -54,6 +54,7 @@ CAR_ROI = (0.0, 0.0, 1.0, 1.0)  # 감지 영역 (왼쪽, 위, 오른쪽, 아래 
 # ===== 반쪽 공 확인 설정 (자동차가 들어오면 바구니 안 반쪽 공이 카메라에 보임) =====
 CHECK_BALL = True          # True면 반쪽 공(빨강/파랑)이 보여야 도착. 문제 생기면 False로 끄면 화면 변화만 봄
 CAR_BALL_MIN_AREA_PX = 1500  # 공 덩어리가 이 넓이(픽셀) 이상이어야 함 (A와 같은 값: 자동차 빨간 LED 거르기)  # TODO: 실기 확인 필요
+CAR_RED_S_MIN = 120        # 빨간 덩어리는 가운데 진하기(S)가 이 이상이어야 공 (손·피부는 덜 진함)  # TODO: --debug로 손·공 S를 재서 조정
 CAR_BALL_MAX_AREA_PX = 30000  # 이보다 크면 공이 아님 (카메라 바로 앞의 손 등)  # TODO: 실기 확인 필요
 CAR_BALL_MIN_FILL = 0.15   # 덩어리가 자기를 감싸는 원을 이만큼 채워야 함. 대기 자세는 비스듬히 봐서 바구니 벽에 가려
                            # 공 윗부분만 초승달처럼 보임 (실측 0.26~0.27) → 아주 낮게 둠. 가는 선·끈 정도만 거름
@@ -93,17 +94,22 @@ def find_ball(frame, changed_mask=None, report=None):
             area = cv2.contourArea(c)
             (x, y), r = cv2.minEnclosingCircle(c)
             fill = area / (np.pi * r * r) if r > 0 else 0.0
+            blob = np.zeros(mask.shape, np.uint8)
+            cv2.drawContours(blob, [c], -1, 255, -1)
+            h_med, s_med, v_med = (int(np.median(hsv[..., i][blob > 0])) for i in range(3))   # 덩어리 가운데 색
             if area < CAR_BALL_MIN_AREA_PX:
                 reason = f"너무 작음 (기준 {CAR_BALL_MIN_AREA_PX} 이상)"        # 빨간 LED 등
             elif area > CAR_BALL_MAX_AREA_PX:
                 reason = f"너무 큼 (기준 {CAR_BALL_MAX_AREA_PX} 이하)"          # 카메라 앞의 손 등
             elif fill < CAR_BALL_MIN_FILL:
                 reason = f"덜 동그람 (기준 {CAR_BALL_MIN_FILL} 이상)"           # 팔·옷
+            elif color == RED and s_med < CAR_RED_S_MIN:
+                reason = f"빨강이 옅음 (진하기 기준 {CAR_RED_S_MIN} 이상, 손·피부)"
             else:
                 reason = "통과"
             if report is not None and area >= 200 and len(report) < 6:
                 report.append(f"{color} 덩어리: 넓이 {int(area)}px, 동그란 정도 {fill:.2f}, "
-                              f"위치 ({int(x)}, {int(y)}) → {reason}")
+                              f"색 H {h_med} S {s_med} V {v_med}, 위치 ({int(x)}, {int(y)}) → {reason}")
             if reason != "통과":
                 continue
             if area > best_area:
