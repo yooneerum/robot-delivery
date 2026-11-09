@@ -189,7 +189,16 @@ docker cp <컨테이너이름>:<찾은 경로> ./recovered/
 - 무엇을 어디서 찾았는지 이 절 아래에 기록한다.
 
 ### 복구 기록
-- (찾은 패키지·경로·기능을 여기에 적는다)
+- `recovered/self_driving/` ← 컨테이너 `/home/ubuntu/ros2_ws/src/example/example/self_driving/` (Pi 본체 `/home/pi/ros2_ws/...`에서 scp)
+  - `self_driving.py`: 차선 추종 + yolov5 표지판 반응 (클래스 `go, right, park, red, green, crosswalk`)
+  - `lane_detect.py`: 노란 선 검출 (`~/software/lab_tool/lab_config.yaml` LAB 기준값 사용)
+  - `self_driving.launch.py`: 카메라 + 모터 컨트롤러 + yolov5 + self_driving 실행
+- 원본 그대로 실행했을 때 확인한 한계
+  - 우회전·직진 표지판은 인식만 하고 사용하지 않음 → 바깥 원만 돎 (규정 8)
+  - 주차 표지판을 한 번 보면 잊지 않아서, 처음 만난 가까운 횡단보도에서 주차함 (규정 10)
+  - 횡단보도에서 정지하지 않음, 감속 속도도 보통 속도와 같음 (규정 6)
+  - 차선을 놓치면 마지막 명령이 유지될 수 있음, 우회전 -0.45 / 좌회전 최대 0.1로 비대칭 (규정 1)
+  - 출발 스위치 없이 실행하면 바로 출발 (규정 2·3)
 
 ---
 
