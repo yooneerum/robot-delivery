@@ -282,7 +282,8 @@ class Arm:
         return load > cfg.GRIP_LOAD_MIN
 
     def load_ball(self, color, basket_shift=None):
-        """1.4 공 한 번 싣기: 바구니 위치를 카메라로 찾고 → color 공을 집어 → 바구니에 넣고 → 대기 자세.
+        """1.4 공 한 번 싣기: 바구니 위치를 카메라로 찾고 → color 공을 집어 → 바구니에 넣는다.
+        넣은 뒤에는 바구니 위에 머문다 (바로 들어갔는지 확인하도록). 대기 자세로는 check_loaded 가 보낸다.
 
         basket_shift: 이미 찾아 둔 바구니 '옮김'. 주면 바구니 찾기를 건너뛴다 (재시도할 때 시간 절약).
         돌려주는 값: (넣는 동작까지 했는지, 바구니 옮김)
@@ -328,8 +329,8 @@ class Arm:
         self.grip(cfg.GRIPPER_OPEN)
         self.go_shifted(f"above_{basket}", basket_shift, basket, slow)
 
-        # 4) 대기 자세로 돌아온다
-        self.go_ready()
+        # 바구니 위에 머문다: 들어갔는지 바로 이 자리에서 확인한다 (check_loaded 가 확인 뒤 대기 자세로 간다)
+        # (예전에는 대기 자세로 갔다가 확인하러 다시 바구니 위로 와서 5~10초가 더 걸렸다 — 2026-11-09)
         return True, basket_shift
 
     # ── 1.5 들어갔는지 자동 확인 ─────────────────────────────────────
@@ -340,9 +341,10 @@ class Arm:
             False 로 보면 이미 들어간 공 위에 공을 또 넣게 되기 때문이다."""
         if self.eye is None or before is None:
             print("[arm] 들어갔는지 확인할 수 없습니다 (카메라 또는 넣기 전 값 없음) → 넣은 것으로 봅니다")
+            self.go_ready()
             return True
         target = cfg.BASKET_TARGET
-        self.go_shifted(f"above_{target}", basket_shift, target)
+        self.go_shifted(f"above_{target}", basket_shift, target)   # 이미 바구니 위라 거의 움직이지 않는다
         after = self.eye.basket_fill(color)
         self.go_ready()
         if after is None:
