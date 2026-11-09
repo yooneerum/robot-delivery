@@ -4,7 +4,8 @@
 
 자동차를 평소 서는 위치에 세워 두고 한다.
   1) 팔이 지금 저장된 above_basket 으로 가고 그리퍼가 열린다 (실전과 같은 모습)
-  2) 팔을 잡고 Enter → 팔(1~4번)의 힘이 빠진다. 손목 회전(5번)은 그대로 고정 (카메라 방향 유지)
+  2) 팔을 잡고 Enter → 팔(1~4번)의 힘이 빠진다. 손목 회전(5번)은 대기 자세와 같은 값으로 고정 (카메라 방향 유지)
+     → 어깨·팔꿈치·손목 기울기만으로 카메라가 바구니를 위에서 보게 맞춘다
   3) 팔을 옮기며 화면 글자를 본다:  [찾음] 가운데 (x, y) / [못 찾음]
      좋은 자세: 카메라가 바구니를 '위에서' 내려다보고, 바구니가 화면 가운데쯤에 통째로, 주변 여유와 함께 보임
   4) [찾음] 이 계속 나오는 자리에서 Enter → above_basket 저장 → 팔에 힘이 들어감
@@ -29,9 +30,11 @@ from arm_eye import BallEye, annotate_basket  # noqa: E402
 from arm_motion import Arm  # noqa: E402
 from live_view import LiveView  # noqa: E402
 
-# 손목 회전(5번)은 힘을 빼지 않는다: 카메라 방향이 90° 돌아가면 같은 자세에서도 전혀 다른 곳을 본다
-# (2026-11-09: 손목 회전이 90° 다르게 저장되어 바구니 대신 자동차 옆면을 봤다 → 1197 을 173 으로 고침)
+# 손목 회전(5번)은 힘을 빼지 않고 '대기 자세(ready)와 같은 값'으로 고정한다.
+# - 카메라 방향은 대기 자세가 기준 (사용자 결정, 2026-11-09): 대기 자세 → 바구니 보는 자세로 갈 때 손목을 돌리지 않는다
+# - 손으로 옮기다 손목이 돌아가면 같은 자세에서도 전혀 다른 곳을 본다
 ARM_JOINTS = [1, 2, 3, 4]
+ROLL = 5
 OUT = Path(__file__).resolve().parent.parent / "snapshots" / "live_basket.jpg"
 POSE = f"above_{cfg.BASKET_TARGET}"
 
@@ -57,9 +60,13 @@ bot = arm.bot
 try:
     if arm.has_pose(POSE):
         arm.go_pose(POSE)
+    # 손목 회전을 대기 자세와 같게 맞춘다
+    ready_roll = arm._pose_targets(cfg.READY_POSE)[ROLL]
+    bot.move_raw(ROLL, ready_roll, speed=cfg.SPEED_SLOW)
+    bot.wait_until_settled(timeout=8)
     arm.grip(cfg.GRIPPER_OPEN)
 
-    input("팔을 손으로 받쳐 잡고 Enter → 팔(1~4번)의 힘이 빠집니다 (손목 회전은 카메라가 아래를 보는 방향으로 고정) ")
+    input("팔을 손으로 받쳐 잡고 Enter → 팔(1~4번)의 힘이 빠집니다 (손목 회전은 대기 자세와 같게 고정) ")
     for joint in ARM_JOINTS:
         bot.torque(False, joint)
     print("팔을 옮기며 아래 글자를 보세요. [찾음] 이 계속 나오는 자리에서 Enter 를 누르면 저장합니다.\n")
