@@ -39,3 +39,20 @@ docker compose -f docker/docker-compose.arm.yml run --rm arm   # 컨테이너 �
 | 카메라 | `/dev/v4l/by-id/usb-icSpring_icspring_camera-video-index0` | `/dev/video0` |
 
 - 팔이나 카메라가 꽂혀 있지 않으면 컨테이너가 뜨지 않는다. 오류가 나면 먼저 `ls /dev/serial/by-id /dev/v4l/by-id`로 확인한다.
+
+## 전원 켜면 자동 실행 (대회용, `arm-auto`)
+
+대회 중에는 사람·노트북이 조종할 수 없다(로봇 2). 그래서 Pi를 켜면 로봇팔 프로그램이 **스스로** 시작해야 한다.
+
+| 하고 싶은 것 | 명령 (Pi, 저장소 폴더에서) |
+|---|---|
+| 자동 실행 **켜기** (한 번만 하면 이후 재부팅마다 자동 시작) | `docker compose -f docker/docker-compose.arm.yml up -d arm-auto` |
+| 자동 실행 **끄기** (시험·티칭할 때) | `docker compose -f docker/docker-compose.arm.yml stop arm-auto` |
+| 지금 무엇을 하는지 보기 | `docker logs -f arm-auto` (Ctrl+C 로 보기만 끝남) |
+| 켜져 있는지 확인 | `docker ps` |
+
+- 켜지면 `arm/arm_control/scripts/run_mission.py` 가 돈다: 대기 자세(1.2) → 자동차 감지 → 정지 요청 → 상차 → 결과 전송 → 다음 자동차.
+- `restart: unless-stopped`: 프로그램이 오류로 꺼지면 다시 켜지고, Pi를 재부팅해도 다시 켜진다. **`stop` 으로 직접 끈 뒤에는 재부팅해도 꺼진 채로** 있다 (시험하다 깜빡 켜지지 않게).
+- 끌 때(`stop`)는 안전 종료(대기 → 접힌 자세 → 토크 끄기)를 30초까지 기다린다.
+- **`arm-auto` 가 켜져 있으면 로봇팔·카메라를 쓰고 있어서 다른 스크립트가 실행되지 않는다.** 시험·티칭 전에 먼저 끈다.
+- Pi의 Docker 는 부팅 때 켜지게 되어 있다 (`systemctl is-enabled docker` → `enabled`, 2026-11-09 확인).
