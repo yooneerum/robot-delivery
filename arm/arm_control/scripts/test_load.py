@@ -3,8 +3,11 @@
     python3 arm/arm_control/scripts/test_load.py red
     python3 arm/arm_control/scripts/test_load.py blue
 
+    python3 arm/arm_control/scripts/test_load.py red --no-camera   (카메라 보정 없이)
+
 필요한 자세 (scripts/teach_pose.py 로 티칭):
     ready, rest, above_red, red, above_blue, blue, above_basket, basket
+카메라 보정을 쓰려면 추가로: far_red, far_blue + scripts/teach_camera.py red / blue
 
 실전에서는 '공이 들어갔나요?' 질문 대신 B의 카메라가 바구니를 확인한다.
 Ctrl+C (또는 docker stop) 를 누르면 안전 종료한다.
@@ -16,6 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import arm_config as cfg  # noqa: E402
+from arm_eye import BallEye  # noqa: E402
 from arm_motion import Arm  # noqa: E402
 
 
@@ -36,7 +40,9 @@ color = sys.argv[1]
 
 signal.signal(signal.SIGTERM, stop_signal)
 
-arm = Arm()
+# --no-camera 를 붙이면 카메라 보정 없이 티칭한 위치로만 집는다 (비교 시험용)
+eye = None if "--no-camera" in sys.argv else BallEye()
+arm = Arm(eye=eye)
 try:
     arm.go_ready()
     ok, tries = arm.load_with_retry(color, ask_user)
@@ -46,3 +52,5 @@ except KeyboardInterrupt:
     print("\n종료 신호를 받았습니다")
 finally:
     arm.shutdown()
+    if eye is not None:
+        eye.close()

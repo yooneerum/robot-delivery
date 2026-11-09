@@ -24,20 +24,24 @@
 ```text
 arm/arm_control/
 ├── arm_config.py           설정값 (포트, 속도, 자세 이름, 대기 시간) — 실측 후 바꾸는 숫자는 여기에
-├── arm_motion.py           Arm 클래스: 1.2 go_ready, 1.3 shutdown, 1.4 load_ball, 1.5 load_with_retry
+├── arm_motion.py           Arm 클래스: 1.2 go_ready, 1.3 shutdown, 1.4 load_ball(+center_on_ball), 1.5 load_with_retry
+├── arm_eye.py              그리퍼 카메라로 공 화면 위치 찾기 (B의 arm_vision/ball_detect.py 를 가져다 씀)
 ├── soarm/                  로봇팔 SDK (이전 실습 so101-lab에서 가져옴)
 │   ├── driver_sdk.py       STS3215 모터 시리얼 드라이버
 │   ├── robot.py            Robot 클래스 (move, gripper, save_pose, go_pose ...)
 │   └── fake.py             가상 팔 (로봇팔 없이 PC에서 시험할 때 port="fake")
 ├── data/
 │   ├── calibration.json    이 팔의 관절별 움직일 수 있는 범위 (팔마다 다름)
-│   └── poses.json          티칭한 자세 (teach_pose.py 가 만든다)
+│   ├── poses.json          티칭한 자세 (teach_pose.py 가 만든다)
+│   └── camera_targets.json 카메라 보정값 (teach_camera.py 가 만든다)
 ├── model/
 │   └── kinematics.json     관절 각도 범위 (SDK가 읽음)
 └── scripts/
     ├── check_motors.py     1.1 모터 6개 점검 (읽기만 함, 팔이 움직이지 않음)
     ├── teach_pose.py       자세 티칭 (손으로 팔을 옮겨 이름 붙여 저장)
     ├── go_ready.py         1.2 대기 자세 + 1.3 안전 종료 시험
+    ├── check_pose.py       자세 오차 측정 (목표와 실제 관절 위치 비교)
+    ├── teach_camera.py     카메라 보정 티칭 (목표 화면 위치, 팔을 옮기면 공이 움직이는 양)
     └── test_load.py        1.4 공 싣기 + 1.5 3회 재시도 시험 (성공 여부는 사람이 y/n)
 ```
 
@@ -47,8 +51,9 @@ arm/arm_control/
 |---|---|---|
 | `ready` | 1.2 대기 자세 | 그리퍼 카메라가 도로를 내려다보는 자세 |
 | `rest` | 1.3 종료 자세 | 팔을 접어서, 토크를 꺼도 떨어지지 않는 자세 |
-| `above_red`, `red` | 1.4 빨강 공 (왼쪽) | 공 위 약 5cm / 그리퍼를 벌린 채 공을 감싸는 높이 |
-| `above_blue`, `blue` | 1.4 파랑 공 (오른쪽) | 공 위 약 5cm / 그리퍼를 벌린 채 공을 감싸는 높이 |
+| `above_red`, `red` | 1.4 빨강 공 (왼쪽) | 공 위 3~5cm, **카메라에 공이 통째로 보이게** / 그리퍼를 벌린 채 공을 감싸는 높이 |
+| `above_blue`, `blue` | 1.4 파랑 공 (오른쪽) | 위와 같음 |
+| `far_red`, `far_blue` | 1.4 카메라 보정 | `above_<색>` 에서 높이는 그대로, 팔만 앞으로 약 5cm 뻗은 자세 |
 | `above_basket`, `basket` | 1.4 자동차 바구니 | 바구니 위 (공을 든 채 지나가도 안 부딪힘) / 공을 놓는 높이 |
 
 - 자세로 갈 때 그리퍼는 그대로 둔다. 열고 닫기는 `grip()` 으로 따로 한다.
@@ -56,13 +61,25 @@ arm/arm_control/
 
 ## 공 싣기 순서 (1.4, 1.5)
 
-1. `above_<색>` → 그리퍼 열기 → `<색>` (천천히) → 그리퍼 닫기 → `above_<색>`
+1. `above_<색>` → 그리퍼 열기 → **카메라로 공 가운데 맞추기** → `<색>` (천천히, 맞춘 만큼 옮겨서) → 그리퍼 닫기 → 들어 올리기
 2. `above_basket` → `basket` (천천히) → 그리퍼 열기 → `above_basket`
 3. `ready` 로 돌아와 카메라가 바구니를 본다 → 들어갔는지 확인 (**B의 카메라**, 시험할 때는 사람이 y/n)
 4. 안 들어갔으면 1부터 다시, 최대 3번. 성공이면 `"success"`, 3번 모두 실패면 `"fail"` 을 자동차에 보낸다 (1.9에서 연결)
 
 - 아직 정하지 않은 것 (B와 협의): 카메라 확인 결과를 A 코드에 어떻게 넘겨줄지. 지금은 `load_with_retry(color, is_loaded)` 의 `is_loaded` 함수 자리만 비워 두었다.
 - 실패한 공이 원래 자리에 남아 있다고 가정하고 같은 자리를 다시 집는다. (TODO: 실기 확인 필요)
+
+### 카메라로 공 가운데 맞추기
+
+공은 왼쪽(빨강)·오른쪽(파랑)으로 고정이지만, 직접 놓으므로 각도·거리가 몇 cm씩 달라질 수 있다.
+그래서 `above_<색>` 에서 그리퍼 카메라로 공을 보고 팔을 옮겨 맞춘 뒤 집는다.
+
+- 팔을 옮기는 방법은 두 가지뿐이다: **몸통 돌리기**(1번 관절)와 **앞으로 뻗기**(`above_<색>` → `far_<색>` 방향).
+  어려운 좌표 계산 없이, 손으로 가르쳐 준 방향으로만 움직인다.
+- `teach_camera.py` 가 미리 잰다: 공을 정확히 집을 수 있을 때 공이 보이는 **목표 화면 위치**, 그리고 몸통·뻗기를 조금 움직이면 공이 화면에서 **얼마나 움직이는지**.
+- 실전: 공 화면 위치와 목표의 차이 → 몸통·뻗기를 얼마나 옮길지 계산 → 옮기고 다시 보기 (최대 6번). 맞춘 만큼 집는 자세도 똑같이 옮긴다.
+- 안전장치: 공이 안 보이거나 끝내 못 맞추면 티칭한 위치 그대로 집는다. 몸통은 최대 약 10°, 뻗기는 앞뒤 약 10cm까지만 옮긴다.
+- 공 찾기는 B의 `arm_vision/ball_detect.py` 를 그대로 쓴다 (고치지 않음). 카메라는 한 번에 한 프로그램만 열 수 있어서, 1.9 에서 B의 포스트잇 인식과 합칠 때 카메라를 같이 쓰도록 맞춰야 한다. (TODO: B와 협의)
 
 - 안전 종료 순서: 하던 동작 멈춤 → `ready` → `rest` → 토크 끄기 → 연결 해제
 - 팔을 든 자세에서 토크를 끄면 중력 때문에 떨어지므로 `rest`에서 끈다. `rest`가 없으면 경고를 띄우고 2초 뒤 그 자리에서 끈다.
@@ -85,8 +102,9 @@ docker compose -f docker/docker-compose.arm.yml run --rm arm      # 컨테이너
 python3 arm/arm_control/scripts/teach_pose.py rest                 # 접힌 자세 저장
 python3 arm/arm_control/scripts/teach_pose.py ready                # 대기 자세 저장
 python3 arm/arm_control/scripts/go_ready.py                        # 대기 자세로 → Ctrl+C 로 안전 종료
-python3 arm/arm_control/scripts/teach_pose.py above_red            # 1.4 자세 6개도 같은 방법으로
-python3 arm/arm_control/scripts/test_load.py red                   # 1.4 + 1.5 시험
+python3 arm/arm_control/scripts/teach_pose.py red                  # 1.4 자세도 같은 방법으로 (red → above_red → far_red ...)
+python3 arm/arm_control/scripts/teach_camera.py red                # 카메라 보정 (공을 움직이지 않은 채로)
+python3 arm/arm_control/scripts/test_load.py red                   # 1.4 + 1.5 시험 (--no-camera: 보정 없이)
 ```
 
 PC에서 팔 없이 시험할 때는 가상 팔을 쓴다 (`ARM_PORT=fake`). Windows에서는 `python -X utf8` 로 실행한다 (캘리브레이션 파일의 한글).

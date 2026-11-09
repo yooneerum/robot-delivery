@@ -31,7 +31,7 @@ EDGE_MARGIN = 0.02
 
 # ===== 1.4 공 집기·넣기 =====
 # 공 색 → 공이 놓인 자세 이름 (빨강은 왼쪽, 파랑은 오른쪽에 고정)
-#   above_<색> : 공 바로 위 (약 5cm)
+#   above_<색> : 공 바로 위 (약 5cm). 그리퍼 카메라에 공이 통째로 보여야 한다
 #   <색>       : 그리퍼를 벌린 채 공을 감싸는 높이
 BALL_COLORS = ("red", "blue")
 
@@ -45,6 +45,21 @@ GRIPPER_OPEN = 60
 GRIPPER_CLOSE = 5
 GRIPPER_SPEED = 300
 GRIP_WAIT_SEC = 0.3          # 그리퍼를 닫거나 연 뒤 공이 자리 잡을 때까지 잠깐 기다림
+
+# ===== 1.4 카메라로 공 가운데 맞추기 =====
+# 공 자리가 매번 몇 cm 달라질 수 있어서, above_<색> 에서 카메라로 공을 보고 팔을 옮겨 맞춘다.
+#   far_<색>  : above_<색> 에서 팔만 앞으로 약 5cm 뻗은 자세 (팔을 '뻗는 방향'을 알려 줌)
+#   목표 화면 위치·보정 비율은 scripts/teach_camera.py 가 재서 아래 파일에 저장한다
+CAMERA_TARGETS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "camera_targets.json")
+CAMERA_SETTLE_SEC = 0.5        # 팔이 멈춘 뒤 화면이 흔들리지 않을 때까지 기다림
+CAMERA_FRAMES = 5              # 공 위치를 이만큼 찍어서 가운데값을 쓴다 (한 장이 튀어도 괜찮게)
+CENTER_TOLERANCE_PX = 12       # 목표 위치와 이만큼(픽셀) 안이면 '맞음'  # TODO: 실기 확인 필요
+CENTER_MAX_STEPS = 6           # 맞추기를 최대 몇 번 반복할지
+CENTER_GAIN = 0.8              # 계산한 이동량의 이 비율만큼만 움직인다 (넘쳐서 왔다 갔다 하지 않게)
+MAX_BASE_CORRECTION = 120      # 몸통을 티칭 위치에서 최대 이만큼(원시값, 약 10°)만 돌린다
+MAX_REACH_CORRECTION = 2.0     # 뻗기는 far 자세 거리(약 5cm)의 최대 2배까지만 (앞뒤 약 10cm)
+TEACH_BASE_STEP = 40           # teach_camera: 몸통을 이만큼(약 3.5°) 돌려 보고 화면 변화를 잰다
+TEACH_REACH_STEP = 0.6         # teach_camera: far 방향으로 이만큼 뻗어 보고 화면 변화를 잰다
 
 # ===== 1.5 재시도 =====
 MAX_TRIES = 3                # 최대 3차까지 (실패 감점: 1차 -5, 2차 -10, 3차 -30)

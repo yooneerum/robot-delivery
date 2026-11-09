@@ -1,16 +1,25 @@
-"""로봇팔 기본 동작 (A 담당): 1.2 대기 자세, 1.3 안전 종료.
+"""로봇팔 기본 동작 (A 담당): 1.2 대기 자세, 1.3 안전 종료, 1.4 공 싣기, 1.5 재시도.
 
     from arm_motion import Arm
+    from arm_eye import BallEye
 
-    arm = Arm()            # 연결 + 토크 켜기 (팔이 지금 자리에서 버팀)
+    arm = Arm(eye=BallEye())   # 연결 + 토크 켜기. eye 를 주면 카메라로 공 위치를 맞춘다
     try:
-        arm.go_ready()     # 1.2 대기 자세로
-        ...                # 공 집기 등 (다음 단계에서 추가)
+        arm.go_ready()         # 1.2 대기 자세로
+        arm.load_ball("red")   # 1.4 공 싣기
     finally:
-        arm.shutdown()     # 1.3 어떤 이유로 끝나든 안전하게 종료
+        arm.shutdown()         # 1.3 어떤 이유로 끝나든 안전하게 종료
 
 나중에 ROS 2 노드도 이 Arm 클래스를 그대로 쓴다.
+
+카메라 보정의 생각 (어려운 좌표 계산 없이):
+    '옮김' = (몸통을 돌리는 양, 팔을 뻗는 양) 두 숫자.
+    - 몸통: 1번 관절 원시값에 더한다
+    - 뻗기: above_<색> → far_<색> 방향(티칭으로 알려 줌)으로 그 비율만큼 모든 관절을 옮긴다
+    above 자세와 집는 자세에 같은 '옮김'을 더하면, 공이 옮겨진 만큼 집는 위치도 따라간다.
 """
+import json
+import os
 import time
 
 from soarm import Robot
@@ -20,8 +29,36 @@ from soarm.driver_sdk import JOINT_LIMITS, position_from_fraction
 import arm_config as cfg
 
 
+NO_SHIFT = (0, 0.0)   # 옮김 없음: (몸통 원시값, 뻗는 비율)
+
+
+def load_camera_setting(color):
+    """teach_camera.py 가 저장한 그 색의 카메라 보정값. 없으면 None
+    {"target": [x, y], "jacobian": [[a, b], [c, d]]}
+      target  : 공을 정확히 집을 수 있을 때 공이 보이는 화면 위치
+      jacobian: 몸통을 1(원시값) 돌리면 화면에서 공이 (a, c) 픽셀,
+                뻗기를 1 하면 (b, d) 픽셀 움직인다
+    """
+    if not os.path.exists(cfg.CAMERA_TARGETS_FILE):
+        return None
+    with open(cfg.CAMERA_TARGETS_FILE, encoding="utf-8") as f:
+        return json.load(f).get(color)
+
+
+def save_camera_setting(color, setting):
+    data = {}
+    if os.path.exists(cfg.CAMERA_TARGETS_FILE):
+        with open(cfg.CAMERA_TARGETS_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    data[color] = setting
+    with open(cfg.CAMERA_TARGETS_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+
+
 class Arm:
-    def __init__(self, port=cfg.PORT):
+    def __init__(self, port=cfg.PORT, eye=None):
+        # eye: 공을 찾는 카메라 (arm_eye.BallEye). 없으면 티칭한 위치 그대로 집는다
+        self.eye = eye
         # 연결할 때 모터 6개가 모두 응답하는지 확인한다 (안 되면 RobotError)
         self.bot = Robot(port, speed=cfg.SPEED_NORMAL)
         # 토크 켜기: SDK가 '목표 = 지금 위치'를 먼저 써서 팔이 튀지 않는다
@@ -44,11 +81,14 @@ class Arm:
             raise RuntimeError(f"자세 '{name}' 이 저장돼 있지 않습니다. "
                                f"먼저 티칭하세요: python3 arm/arm_control/scripts/teach_pose.py {name}")
         print(f"[arm] 이동: {name}")
-        targets = self._pose_targets(name, edge_margin)
+        self._go_targets(self._pose_targets(name, edge_margin), speed, name)
+
+    def _go_targets(self, targets, speed, label):
+        """관절 목표 위치(원시값)로 이동하고 도착할 때까지 기다린다"""
         # SDK 의 go_pose 는 끝값을 그대로 쓰므로, 같은 일을 하는 SDK 내부 함수를 직접 부른다
         self.bot._move_positions(targets, speed)
         if not self.bot.wait_until_settled(timeout=cfg.MOVE_TIMEOUT_SEC):
-            print(f"[arm] 경고: '{name}' 에 {cfg.MOVE_TIMEOUT_SEC}초 안에 도착하지 못했습니다")
+            print(f"[arm] 경고: '{label}' 에 {cfg.MOVE_TIMEOUT_SEC}초 안에 도착하지 못했습니다")
 
     def _pose_targets(self, name, edge_margin=0.0):
         """저장한 자세 → 관절 1~5 의 목표 위치(원시값). 끝값은 edge_margin 만큼 안쪽으로"""
@@ -63,6 +103,65 @@ class Arm:
             targets[joint] = position_from_fraction(fraction, JOINT_LIMITS[joint])
         return targets
 
+    # ── 1.4 카메라로 공 가운데 맞추기 ────────────────────────────────
+    def shifted_targets(self, name, shift, color):
+        """저장한 자세에 '옮김'(몸통, 뻗기)을 더한 관절 목표 위치"""
+        base_shift, reach = shift
+        targets = self._pose_targets(name)
+        if reach:
+            # 뻗는 방향 = far_<색> - above_<색> (관절마다 원시값 차이)
+            above = self._pose_targets(f"above_{color}")
+            far = self._pose_targets(f"far_{color}")
+            for joint in targets:
+                targets[joint] += round(reach * (far[joint] - above[joint]))
+        targets[1] += round(base_shift)
+        return targets
+
+    def go_shifted(self, name, shift, color, speed=cfg.SPEED_NORMAL):
+        print(f"[arm] 이동: {name} (몸통 {shift[0]:+.0f}, 뻗기 {shift[1]:+.2f})")
+        self._go_targets(self.shifted_targets(name, shift, color), speed, name)
+
+    def center_on_ball(self, color):
+        """above_<색> 에서 카메라로 공을 보며, 공이 목표 화면 위치에 오도록 팔을 옮긴다.
+
+        돌려주는 값: 맞춘 '옮김' (몸통, 뻗기). 공을 못 찾거나 끝내 못 맞추면 None.
+        이 함수가 끝나면 팔은 맞춘 위치(또는 마지막으로 옮긴 위치)의 공 위에 있다.
+        """
+        setting = load_camera_setting(color)
+        if self.eye is None or setting is None:
+            return None
+        tx, ty = setting["target"]
+        (a, b), (c, d) = setting["jacobian"]     # 몸통·뻗기를 1씩 옮기면 화면에서 공이 움직이는 픽셀
+        det = a * d - b * c
+        if abs(det) < 1e-9:
+            print("[arm] 경고: 카메라 보정 비율이 잘못됐습니다. teach_camera.py 를 다시 하세요")
+            return None
+
+        base_shift, reach = NO_SHIFT
+        for step in range(1, cfg.CENTER_MAX_STEPS + 1):
+            ball = self.eye.find(color)
+            if ball is None:
+                print(f"[arm] 카메라에 {color} 공이 안 보입니다")
+                return None
+            ex, ey = ball[0] - tx, ball[1] - ty        # 목표에서 벗어난 픽셀
+            print(f"[arm] 맞추기 {step}: 공 화면 위치 ({ball[0]:.0f}, {ball[1]:.0f}), 벗어남 ({ex:+.0f}, {ey:+.0f})")
+            if abs(ex) <= cfg.CENTER_TOLERANCE_PX and abs(ey) <= cfg.CENTER_TOLERANCE_PX:
+                return base_shift, reach
+
+            # 화면 오차를 없애는 (몸통, 뻗기) 변화량: 2x2 연립방정식을 푼다
+            #   a*몸통 + b*뻗기 = -ex,  c*몸통 + d*뻗기 = -ey
+            d_base = (-d * ex + b * ey) / det
+            d_reach = (c * ex - a * ey) / det
+            base_shift += cfg.CENTER_GAIN * d_base
+            reach += cfg.CENTER_GAIN * d_reach
+            # 너무 멀리 가지 않게 제한 (잘못 인식해도 엉뚱한 곳으로 안 가게)
+            base_shift = max(-cfg.MAX_BASE_CORRECTION, min(cfg.MAX_BASE_CORRECTION, base_shift))
+            reach = max(-cfg.MAX_REACH_CORRECTION, min(cfg.MAX_REACH_CORRECTION, reach))
+            self.go_shifted(f"above_{color}", (base_shift, reach), color, cfg.SPEED_SLOW)
+
+        print(f"[arm] {cfg.CENTER_MAX_STEPS}번 맞춰도 목표에 못 들어왔습니다")
+        return None
+
     # ── 1.4 공 집기·넣기 ─────────────────────────────────────────────
     def grip(self, percent):
         """그리퍼를 percent(0 닫힘 ~ 100 열림)로 움직이고 멈출 때까지 기다린다"""
@@ -73,18 +172,24 @@ class Arm:
     def load_ball(self, color):
         """1.4 공 한 번 싣기: color 자리의 공을 집어 자동차 바구니에 넣고 대기 자세로 돌아온다.
 
+        카메라(eye)가 있으면 공 위에서 위치를 맞춘 뒤 집는다.
         이 함수는 '시도'만 한다. 바구니에 실제로 들어갔는지는 카메라로 확인한다 (B 담당).
         """
         if color not in cfg.BALL_COLORS:
             raise ValueError(f"공 색은 {cfg.BALL_COLORS} 중 하나여야 합니다: {color}")
         fast, slow = cfg.SPEED_NORMAL, cfg.SPEED_SLOW
 
-        # 집기: 공 위 → 그리퍼 열기 → 내려가기 → 닫기 → 들어 올리기
+        # 집기: 공 위 → 그리퍼 열기 → (카메라로 위치 맞추기) → 내려가기 → 닫기 → 들어 올리기
         self.go_pose(f"above_{color}", fast)
         self.grip(cfg.GRIPPER_OPEN)
-        self.go_pose(color, slow)
+        shift = self.center_on_ball(color)
+        if shift is None:
+            print("[arm] 카메라 보정 없이 티칭한 위치로 집습니다")
+            shift = NO_SHIFT
+            self.go_pose(f"above_{color}", slow)
+        self.go_shifted(color, shift, color, slow)
         self.grip(cfg.GRIPPER_CLOSE)
-        self.go_pose(f"above_{color}", slow)
+        self.go_shifted(f"above_{color}", shift, color, slow)
 
         # 넣기: 바구니 위 → 내려가기 → 열기 → 올라오기
         self.go_pose(cfg.BASKET_ABOVE_POSE, fast)

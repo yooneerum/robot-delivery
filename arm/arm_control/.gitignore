@@ -4,3 +4,6 @@ __pycache__/
 
 # 녹화 파일 (크고 시험마다 바뀜)
 data/recordings/*.json
+
+# 확인용 카메라 사진
+snapshots/
