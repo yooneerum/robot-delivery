@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""자동차 주행 + 전체 순서 상태 관리 노드 (C 담당).
+
+원본 self_driving.py 를 대신한다. 원본과 같이 켜면 /controller/cmd_vel 이 충돌하므로
+실행 전 ~/.stop_ros.sh 로 자동 실행 앱을 끈다.
+
+상태 흐름
+  WAIT_START --(보드 버튼 KEY1 또는 /start_switch)--> DRIVE
+  DRIVE --(/arm/stop_request)--> LOADING --(/arm/load_result 또는 90초)--> DRIVE
+  DRIVE --(/car/crosswalk True)--> CROSSWALK_STOP --(정지 시간 후)--> DRIVE
+  DRIVE --(/car/traffic RED)--> TRAFFIC_STOP --(GREEN)--> DRIVE
+  DRIVE --(/car/sign, /car/arrow)--> MANEUVER --(시간 끝)--> DRIVE
+  DRIVE --(/car/sign PARKING)--> MANEUVER(주차) --> PARKED (/led_cmd PARKED)
+
+안전 규칙
+- 제어 타이머가 매 주기 반드시 속도를 publish 한다 (원본은 차선을 놓치면 publish 를 안 해서 계속 달렸음)
+- 차선을 LANE_LOST_GRACE_SEC 이상 놓치면 정지 (규정 1)
+- Ctrl+C 시 정지 명령을 보내고 끝낸다 (CLAUDE.md 11-4)
+- LED 는 직접 켜지 않는다. /led_cmd 로만 요청한다 (녹/적은 D 노드가 속도를 보고 자동 처리)
+"""
+import time
+
+import numpy as np
+import rclpy
+from cv_bridge import CvBridge
+from geometry_msgs.msg import Twist
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rclpy.signals import SignalHandlerOptions
+from ros_robot_controller_msgs.msg import ButtonState
+from sensor_msgs.msg import Image
+from std_msgs.msg import Bool, Empty, String
+
+from car_control import config as C
+from car_control.lane_detector import LaneDetector
+from car_control.pid import PID
+from car_control.topics import SOURCE as TOPICS_SOURCE
+from car_control.topics import T
+
+WAIT_START = 'WAIT_START'
+DRIVE = 'DRIVE'
+LOADING = 'LOADING'
+CROSSWALK_STOP = 'CROSSWALK_STOP'
+TRAFFIC_STOP = 'TRAFFIC_STOP'
+SIGN_STOP = 'SIGN_STOP'
+MANEUVER = 'MANEUVER'
+PARKED = 'PARKED'
+
+SIGN_COOLDOWN_SEC = 3.0  # 같은 표지판을 연속으로 받아도 한 번만 반응. TODO: 실측
+
+
+def clamp(v, lo, hi):
+    return max(lo, min(hi, v))
+
+
+class DriveNode(Node):
+    def __init__(self):
+        super().__init__('car_drive')
+        reliable = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
+
+        # ----- publishers -----
+        self.cmd_pub = self.create_publisher(Twist, C.CMD_VEL_TOPIC, 1)
+        self.stopped_pub = self.create_publisher(Bool, T['TOPIC_CAR_STOPPED'], reliable)
+        self.ack_pub = self.create_publisher(String, T['TOPIC_LOAD_ACK'], reliable)
+        self.led_pub = self.create_publisher(String, T['TOPIC_LED_CMD'], 10)
+        self.reception_pub = self.create_publisher(Bool, C.ENABLE_RECEPTION_TOPIC, 1)
+        self.result_pub = self.create_publisher(Image, C.RESULT_IMAGE_TOPIC, 1)
+
+        # ----- subscribers -----
+        self.create_subscription(Image, C.CAMERA_TOPIC, self.on_image, 1)
+        self.create_subscription(ButtonState, C.BUTTON_TOPIC, self.on_button, 10)
+        self.create_subscription(Empty, T['TOPIC_START_SWITCH'], lambda _: self.request_start('start_switch'), 10)
+        self.create_subscription(Empty, T['TOPIC_STOP_REQUEST'], self.on_stop_request, reliable)
+        self.create_subscription(String, T['TOPIC_LOAD_RESULT'], self.on_load_result, reliable)
+        self.create_subscription(Bool, T['TOPIC_CROSSWALK'], self.on_crosswalk, 10)
+        self.create_subscription(String, T['TOPIC_TRAFFIC'], self.on_traffic, 10)
+        self.create_subscription(String, T['TOPIC_SIGN'], self.on_sign, 10)
+        self.create_subscription(String, T['TOPIC_ARROW'], self.on_arrow, 10)
+
+        # ----- lane -----
+        self.bridge = CvBridge()
+        self.lane = LaneDetector(C.LANE_COLOR, C.LAB_CONFIG_PATH,
+                                 max_jump=C.LANE_MAX_JUMP_PX, reset_frames=C.LANE_TRACK_RESET_FRAMES,
+                                 roi_x_max=C.LANE_ROI_X_MAX)
+        self.turn_right_count = 0         # lane_x > LANE_TURN_RIGHT_X 연속 프레임 수
+        self.pid = PID(C.PID_KP, C.PID_KI, C.PID_KD, setpoint=C.LANE_SETPOINT_X)
+        self.latest_image = None
+        self.latest_image_time = 0.0
+        self.last_lane_twist = Twist()
+        self.last_lane_time = 0.0
+
+        # ----- state -----
+        self.state = WAIT_START
+        self.state_since = time.monotonic()
+        self.loaded_done = False          # 상차는 한 번만
+        self.stopped_sent_at = 0.0
+        self.crosswalk_ignore_until = 0.0
+        self.last_traffic = None
+        self.sign_last_time = {}
+        self.maneuver_steps = []          # [(linear_x, linear_y, angular_z, sec), ...]
+        self.maneuver_step_start = 0.0
+        self.maneuver_after = DRIVE
+        self.maneuver_led_off = False
+        self.last_reception_sent = 0.0
+        self.node_start_time = time.monotonic()
+
+        self.timer = self.create_timer(1.0 / C.CONTROL_HZ, self.on_timer)
+
+        if TOPICS_SOURCE is None:
+            self.get_logger().warn('team_interfaces/topics.py 를 찾지 못해 CLAUDE.md 4절 기본값을 씁니다')
+        else:
+            self.get_logger().info(f'topics: {TOPICS_SOURCE}')
+        self.get_logger().info('대기 중: 출발 스위치(KEY1)를 누르면 출발합니다')
+
+    # ================= 상태 전환 =================
+    def set_state(self, new_state):
+        if new_state != self.state:
+            self.get_logger().info(f'{self.state} -> {new_state}')
+            self.state = new_state
+            self.state_since = time.monotonic()
+
+    def elapsed(self):
+        return time.monotonic() - self.state_since
+
+    def start_maneuver(self, steps, after=DRIVE, led=None):
+        if led:
+            self.send_led(led)
+        self.maneuver_led_off = led is not None
+        self.maneuver_steps = list(steps)
+        self.maneuver_step_start = time.monotonic()
+        self.maneuver_after = after
+        self.set_state(MANEUVER)
+
+    def send_led(self, cmd):
+        self.led_pub.publish(String(data=cmd))
+
+    # ================= 콜백 =================
+    def on_image(self, msg):
+        self.latest_image = msg
+        self.latest_image_time = time.monotonic()
+
+    def on_button(self, msg):
+        # 버튼 값의 의미를 실기에서 확인할 수 있도록 받은 메시지를 모두 남긴다
+        self.get_logger().info(f'버튼 메시지 id={msg.id} state={msg.state} (state={self.state})')
+        if time.monotonic() - self.node_start_time < C.BUTTON_IGNORE_SEC:
+            # 실행 직후 보드가 보내는 메시지로 혼자 출발하지 않게 (규정 3)
+            self.get_logger().warn('실행 직후 버튼 메시지라 무시')
+            return
+        if msg.id == C.START_BUTTON_ID and msg.state == C.BUTTON_PRESSED_STATE:
+            self.request_start(f'button id={msg.id} state={msg.state}')
+
+    def request_start(self, source):
+        if self.state == WAIT_START:
+            self.get_logger().warn(f'===== 출발 ({source}) =====')
+            self.set_state(DRIVE)
+
+    def on_stop_request(self, _msg):
+        if self.state in (WAIT_START, PARKED) or self.loaded_done:
+            self.get_logger().warn(f'stop_request 무시 (state={self.state}, loaded_done={self.loaded_done})')
+            return
+        if self.state != LOADING:
+            self.stopped_sent_at = 0.0
+            self.set_state(LOADING)
+
+    def on_load_result(self, msg):
+        result = msg.data.strip().lower()
+        if result not in ('success', 'fail'):
+            self.get_logger().warn(f'알 수 없는 load_result: {msg.data!r}')
+            return
+        # 로봇팔은 ACK 가 올 때까지 재전송하므로 상태와 상관없이 항상 ACK
+        self.ack_pub.publish(String(data=msg.data))
+        if self.state == LOADING:
+            self.get_logger().info(f'상차 결과 {result} → 출발')
+            self.finish_loading()
+
+    def finish_loading(self):
+        self.loaded_done = True
+        self.stopped_pub.publish(Bool(data=False))
+        self.set_state(DRIVE)
+
+    def on_crosswalk(self, msg):
+        if msg.data and self.state == DRIVE and time.monotonic() > self.crosswalk_ignore_until:
+            self.set_state(CROSSWALK_STOP)
+
+    def on_traffic(self, msg):
+        self.last_traffic = msg.data.strip().upper()
+        if self.last_traffic == 'RED' and self.state in (DRIVE, CROSSWALK_STOP):
+            self.set_state(TRAFFIC_STOP)
+        elif self.last_traffic == 'GREEN' and self.state == TRAFFIC_STOP:
+            self.set_state(DRIVE)
+
+    def _sign_ready(self, key):
+        now = time.monotonic()
+        if now - self.sign_last_time.get(key, -1e9) < SIGN_COOLDOWN_SEC:
+            return False
+        self.sign_last_time[key] = now
+        return True
+
+    def on_sign(self, msg):
+        sign = msg.data.strip().upper()
+        if self.state != DRIVE or not self._sign_ready('sign:' + sign):
+            return
+        # TODO: 표지판을 본 즉시가 아니라 교차로에 도착했을 때 동작해야 함 (트랙 보고 결정)
+        if sign == 'STRAIGHT':
+            self.start_maneuver([(C.NORMAL_SPEED, 0.0, 0.0, C.STRAIGHT_THROUGH_SEC)])
+        elif sign == 'RIGHT':
+            self.start_maneuver([(C.TURN_LINEAR, 0.0, -C.TURN_ANGULAR, C.TURN_SEC)])
+        elif sign == 'PARKING':
+            steps = []
+            if C.PARK_FORWARD_SEC > 0:
+                steps.append((C.SLOW_SPEED, 0.0, 0.0, C.PARK_FORWARD_SEC))
+            steps.append((0.0, C.PARK_STRAFE_Y, 0.0, C.PARK_STRAFE_SEC))
+            self.start_maneuver(steps, after=PARKED)
+        elif sign == 'STOP':
+            self.set_state(SIGN_STOP)
+        else:
+            self.get_logger().warn(f'알 수 없는 sign: {msg.data!r}')
+
+    def on_arrow(self, msg):
+        arrow = msg.data.strip().upper()
+        if self.state != DRIVE or not self._sign_ready('arrow:' + arrow):
+            return
+        # 규정 7: 노란 LED 점멸(D) → 그 방향으로 주행
+        if arrow == 'LEFT':
+            self.start_maneuver([(C.TURN_LINEAR, 0.0, C.TURN_ANGULAR, C.TURN_SEC)], led='TURN LEFT')
+        elif arrow == 'RIGHT':
+            self.start_maneuver([(C.TURN_LINEAR, 0.0, -C.TURN_ANGULAR, C.TURN_SEC)], led='TURN RIGHT')
+        else:
+            self.get_logger().warn(f'알 수 없는 arrow: {msg.data!r}')
+
+    # ================= 제어 주기 =================
+    def on_timer(self):
+        now = time.monotonic()
+        twist = Twist()  # 기본값은 정지
+
+        if self.state == WAIT_START:
+            # 버튼 수신 켜기 (보드 SDK: 'get_button enable reception first!'). TODO: 실기 확인 필요
+            if now - self.last_reception_sent > 2.0:
+                self.reception_pub.publish(Bool(data=True))
+                self.last_reception_sent = now
+
+        elif self.state == DRIVE:
+            twist = self.lane_follow(now)
+
+        elif self.state == LOADING:
+            # 정지 유지 → 멈춘 뒤 /car/stopped True 반복 전송 → 결과 대기 (상한 시간)
+            if self.elapsed() >= C.STOP_SETTLE_SEC and now - self.stopped_sent_at >= C.STOPPED_REPEAT_SEC:
+                self.stopped_pub.publish(Bool(data=True))
+                self.stopped_sent_at = now
+            if self.elapsed() >= T['CAR_LOAD_TIMEOUT_SEC']:
+                self.get_logger().warn('상차 결과가 오지 않아 시간 초과로 출발')
+                self.finish_loading()
+
+        elif self.state == CROSSWALK_STOP:
+            if self.elapsed() >= C.CROSSWALK_STOP_SEC:
+                self.crosswalk_ignore_until = now + C.CROSSWALK_COOLDOWN_SEC
+                self.set_state(TRAFFIC_STOP if self.last_traffic == 'RED' else DRIVE)
+
+        elif self.state == TRAFFIC_STOP:
+            pass  # GREEN 을 받으면 on_traffic 에서 DRIVE 로. TODO: GREEN 을 영영 못 받을 때 대책
+
+        elif self.state == SIGN_STOP:
+            if self.elapsed() >= C.STOP_SIGN_SEC:
+                self.set_state(DRIVE)
+
+        elif self.state == MANEUVER:
+            twist = self.run_maneuver(now)
+
+        elif self.state == PARKED:
+            pass
+
+        self.publish_cmd(twist)
+
+    def run_maneuver(self, now):
+        while self.maneuver_steps:
+            lx, ly, az, sec = self.maneuver_steps[0]
+            if now - self.maneuver_step_start < sec:
+                t = Twist()
+                t.linear.x, t.linear.y, t.angular.z = float(lx), float(ly), float(az)
+                return t
+            self.maneuver_steps.pop(0)
+            self.maneuver_step_start = now
+        # 모든 단계 끝
+        if self.maneuver_led_off:
+            self.send_led('TURN OFF')
+        self.pid.clear()
+        # 회전 뒤에는 선 위치가 크게 바뀌므로 추적을 버리고 바깥 선(가장 왼쪽)부터 다시 잡는다
+        self.lane.reset()
+        self.turn_right_count = 0
+        if self.maneuver_after == PARKED:
+            self.send_led('PARKED')  # 규정 11: D 가 전체 LED 점멸
+        self.set_state(self.maneuver_after)
+        return Twist()
+
+    def lane_follow(self, now):
+        if self.latest_image is None or now - self.latest_image_time > C.IMAGE_TIMEOUT_SEC:
+            # 카메라 영상이 안 오면 앞을 못 보므로 정지 (규정 1)
+            self.get_logger().warn('카메라 영상 없음 → 정지', throttle_duration_sec=2.0)
+            self.pid.clear()
+            return Twist()
+        rgb = np.asarray(self.bridge.imgmsg_to_cv2(self.latest_image, 'rgb8'), dtype=np.uint8)
+        binary = self.lane.get_binary(rgb)
+        result, _angle, lane_x = self.lane(binary, rgb.copy())
+
+        if self.result_pub.get_subscription_count() > 0:
+            self.result_pub.publish(self.bridge.cv2_to_imgmsg(result, 'rgb8'))
+
+        if lane_x < 0:
+            # 차선을 놓침: 잠깐은 마지막 명령 유지, 길어지면 정지 (규정 1)
+            lost_for = now - self.last_lane_time
+            if lost_for < C.LANE_LOST_GRACE_SEC:
+                return self.last_lane_twist
+            if self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT and lost_for < C.LANE_LOST_TURN_SEC:
+                # 오른쪽 커브 도중에 놓침: 서면 화면이 안 바뀌어 다시 못 찾으므로 천천히 계속 돈다
+                self.get_logger().warn('우회전 중 차선 놓침 → 천천히 계속 회전', throttle_duration_sec=1.0)
+                t = Twist()
+                t.linear.x = C.LANE_LOST_TURN_LINEAR
+                t.angular.z = C.TURN_RIGHT_ANGULAR
+                return t
+            self.get_logger().warn(f'차선 놓침 {lost_for:.1f}초 → 정지', throttle_duration_sec=1.0)
+            self.pid.clear()
+            return Twist()
+
+        twist = Twist()
+        twist.linear.x = C.NORMAL_SPEED
+        self.turn_right_count = self.turn_right_count + 1 if lane_x > C.LANE_TURN_RIGHT_X else 0
+        if self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT:
+            # 오른쪽 커브: 연속으로 확인됐을 때만 강한 우회전 (한두 프레임 잘못 잡힌 선에 끌려가지 않게)
+            twist.angular.z = C.TURN_RIGHT_ANGULAR
+        else:
+            twist.angular.z = clamp(self.pid.update(lane_x), -C.PID_OUTPUT_LIMIT, C.PID_OUTPUT_LIMIT)
+
+        self.last_lane_twist = twist
+        self.last_lane_time = now
+        return twist
+
+    def publish_cmd(self, twist):
+        twist.linear.x = clamp(twist.linear.x, -C.MAX_LINEAR, C.MAX_LINEAR)
+        twist.linear.y = clamp(twist.linear.y, -C.MAX_LINEAR, C.MAX_LINEAR)
+        twist.angular.z = clamp(twist.angular.z, -C.MAX_ANGULAR, C.MAX_ANGULAR)
+        self.cmd_pub.publish(twist)
+
+    def stop_robot(self):
+        for _ in range(3):
+            try:
+                self.cmd_pub.publish(Twist())
+            except Exception as e:  # 컨텍스트가 이미 닫힌 경우
+                print(f'[car_drive] 정지 명령 전송 실패: {e}')
+                return
+            time.sleep(0.05)
+
+
+def main():
+    # rclpy 기본 SIGINT 처리는 컨텍스트를 먼저 닫아서 finally 의 정지 명령이 안 나갈 수 있다.
+    # → rclpy 신호 처리를 끄고 파이썬 KeyboardInterrupt 로 받은 뒤 정지 명령을 보낸다.
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    node = DriveNode()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.stop_robot()  # Ctrl+C 시 반드시 정지
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

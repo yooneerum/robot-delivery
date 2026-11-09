@@ -189,7 +189,16 @@ docker cp <컨테이너이름>:<찾은 경로> ./recovered/
 - 무엇을 어디서 찾았는지 이 절 아래에 기록한다.
 
 ### 복구 기록
-- (찾은 패키지·경로·기능을 여기에 적는다)
+- `recovered/self_driving/` ← 컨테이너 `/home/ubuntu/ros2_ws/src/example/example/self_driving/` (Pi 본체 `/home/pi/ros2_ws/...`에서 scp)
+  - `self_driving.py`: 차선 추종 + yolov5 표지판 반응 (클래스 `go, right, park, red, green, crosswalk`)
+  - `lane_detect.py`: 노란 선 검출 (`~/software/lab_tool/lab_config.yaml` LAB 기준값 사용)
+  - `self_driving.launch.py`: 카메라 + 모터 컨트롤러 + yolov5 + self_driving 실행
+- 원본 그대로 실행했을 때 확인한 한계
+  - 우회전·직진 표지판은 인식만 하고 사용하지 않음 → 바깥 원만 돎 (규정 8)
+  - 주차 표지판을 한 번 보면 잊지 않아서, 처음 만난 가까운 횡단보도에서 주차함 (규정 10)
+  - 횡단보도에서 정지하지 않음, 감속 속도도 보통 속도와 같음 (규정 6)
+  - 차선을 놓치면 마지막 명령이 유지될 수 있음, 우회전 -0.45 / 좌회전 최대 0.1로 비대칭 (규정 1)
+  - 출발 스위치 없이 실행하면 바로 출발 (규정 2·3)
 
 ---
 
@@ -214,10 +223,15 @@ team-repo/
 - `dev`: 팀 통합용
 - `feature/<담당>-<기능>`: 개인 작업 (예: `feature/C-lane-follow`, `feature/D-led-bridge`)
 - 작업 전 항상 `git pull`
-- PR은 하루 두 번만 `dev`에 합친다: **11:30, 17:00**
+- PR은 정해진 시간 없이 **수시로** `dev`에 합친다. 리뷰어(C)가 확인되는 대로 바로 합친다.
+- PR은 작게 자주 올린다. 오래 묵힌 큰 PR은 충돌이 나기 쉽다.
 - **리뷰어는 C(이름, `@yooneerum`)다.** 모든 PR은 C가 확인·승인한 뒤 C가 `dev`에 합친다.
   - 단, C 자신의 PR은 D(성완, `@sungwan0520`)가 확인·승인한다 (자기 PR은 자기가 승인할 수 없음).
   - `dev` → `main` 반영도 C가 한다.
+- **`dev` → `main`을 합친 직후에는 `main`을 다시 `dev`에 합친다.**
+  - 이유: main에만 merge 커밋이 남으면 두 브랜치의 공통 조상이 2개가 되고, 다음 `dev` → `main` PR에서 GitHub이 dev에서 바꾼 줄을 전부 충돌로 표시한다 (PR #20에서 실제로 겪음).
+  - 방법: `dev`에서 `feature/C-sync-main` 같은 브랜치를 만들고 `git merge origin/main` → PR → `dev`. 내용 변경은 없어야 한다 (`git diff origin/dev HEAD`가 비어 있는지 확인).
+  - 이 동기화 PR은 반드시 **"Create a merge commit"**으로 합친다. Squash·Rebase로 합치면 공통 조상이 정리되지 않는다.
 - PR 설명에 무엇을 바꿨는지, 어떤 감점 규정에 영향이 있는지, 실기에서 시험했는지를 적는다.
 - `.github/CODEOWNERS`가 PR마다 리뷰어를 자동으로 지정한다.
 
@@ -268,7 +282,7 @@ services:
 | 5 | 측정 + 속도 | 실패 상황 테스트, 구간별 속도, **17:00 기능 동결** |
 | 6 | 고정 + 리허설 | 실전 리허설 5회, `v-final` 고정, 장비 점검 |
 
-매일: 09:00–09:15 아침 회의 / 11:30, 17:00 합치기 / 17:30–18:00 시험 기록 정리(D)
+매일: 09:00–09:15 아침 회의 / PR은 수시로 합치기(C) / 17:30–18:00 시험 기록 정리(D)
 
 ---
 

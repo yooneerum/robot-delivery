@@ -2,12 +2,16 @@
 # [B+2 조명 대비] 카메라에 보이는 빨강·파랑의 "실제 색 값"을 재서 기록하는 도구.
 # 밝은 곳 / 어두운 곳 / 그림자에서 각각 재고, 마지막에 모아서 기준값을 추천받는다.
 #
-# 사용 예 (빨간 공·파란 공 또는 포스트잇을 카메라에 보이게 두고):
-#   python measure_color.py --camera bright     ← 밝은 곳에서 재고 "bright"라는 이름으로 기록
-#   python measure_color.py --camera dark       ← 어두운 곳
-#   python measure_color.py --camera shadow     ← 그림자
-#   python measure_color.py --summary           ← 지금까지 기록을 모아 기준값 추천
-#   python measure_color.py 사진.jpg            ← 사진 파일로 재기 (기록은 안 함)
+# 사용 예 (바구니 안 반쪽 공을 카메라에 보이게 두고):
+#   python measure_color.py --camera bright red    ← 빨간 반쪽 공만 재고 "bright"라는 이름으로 기록
+#   python measure_color.py --camera bright blue   ← 파란 반쪽 공만 재기
+#   python measure_color.py --camera dark red      ← 어두운 곳 (shadow = 그림자 등 이름은 자유)
+#   python measure_color.py --summary              ← 지금까지 기록을 모아 기준값 추천
+#   python measure_color.py --clear                ← 기록을 새로 시작 (예전 기록은 백업 파일로 보관)
+#   python measure_color.py 사진.jpg               ← 사진 파일로 재기 (기록은 안 함)
+#
+# 색(red/blue)을 꼭 적는 이유: 안 적으면 화면의 다른 물건(책상·바닥 등)까지 빨강/파랑으로 재서
+# 기록에 섞이고, --summary 추천값이 엉뚱하게 넓어진다.
 #
 # 주의: 측정할 때는 손·피부가 화면에 들어오지 않게 한다 (피부도 빨강 계열로 재질 수 있음).
 # 이 도구는 기준값을 "추천"만 한다. color_config.py는 사람이 보고 직접 고친다.
@@ -39,7 +43,7 @@ LOG_FIELDS = ["time", "label", "color", "pixels", "h5", "h50", "h95",
 def biggest_blob_pixels(hsv, color):
     """넓은 범위로 그 색의 덩어리들을 찾고, 그중 "가장 진한" 덩어리의 점들 HSV 값을 돌려준다.
     가장 큰 덩어리를 고르면 푸르스름한 바닥처럼 넓고 옅은 배경을 재 버릴 수 있어서,
-    색이 가장 진한(S 가운데 값이 가장 큰) 덩어리 = 공·포스트잇을 고른다."""
+    색이 가장 진한(S 가운데 값이 가장 큰) 덩어리 = 반쪽 공을 고른다."""
     mask = color_mask(hsv, WIDE_RANGES[color])
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN,
                             cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
@@ -111,8 +115,9 @@ def append_log(label, result):
     print(f"기록 저장: {LOG_FILE}")
 
 
-def run_on_camera(label):
-    """카메라로 MEASURE_FRAMES장을 모아 재고, 결과와 사진을 남긴다."""
+def run_on_camera(label, only=None):
+    """카메라로 MEASURE_FRAMES장을 모아 재고, 결과와 사진을 남긴다.
+    only="RED"/"BLUE"면 그 색만 재고 기록한다 (보여 준 반쪽 공 색)."""
     cap = open_camera()
     if not cap.isOpened():
         print("카메라를 열 수 없음")
@@ -126,6 +131,8 @@ def run_on_camera(label):
                 frames.append(frame)
         save_snapshot(frames[-1], f"measure_{label}")      # 어떤 조명이었는지 사진으로 남김
         result = measure_frames(frames)
+        if only is not None:
+            result = {only: result[only]}                   # 보여 준 색만 남김 (다른 물건은 무시)
         print(f"[{label}] {MEASURE_FRAMES}장 측정 결과")
         print_result(result)
         append_log(label, result)
@@ -167,6 +174,16 @@ def run_summary():
     print("\n추천값은 참고용이에요. color_config.py에 넣기 전에 다시 시험해 보세요.")
 
 
+def run_clear():
+    """기록을 새로 시작한다. 지우지 않고 measure_log_old_<날짜시간>.csv 로 이름을 바꿔 보관한다."""
+    if not os.path.exists(LOG_FILE):
+        print("지울 기록이 없어요.")
+        return
+    backup = LOG_FILE.replace(".csv", f"_old_{time.strftime('%Y%m%d_%H%M%S')}.csv")
+    os.rename(LOG_FILE, backup)
+    print(f"기록을 새로 시작합니다. 예전 기록은 여기 보관: {backup}")
+
+
 def run_on_images(paths):
     frames = [f for f in (cv2.imread(p) for p in paths) if f is not None]
     if not frames:
@@ -177,11 +194,21 @@ def run_on_images(paths):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
+    colors = {"red": RED, "blue": BLUE}
     if args and args[0] == "--camera":
-        run_on_camera(args[1] if len(args) > 1 else "test")
+        label = args[1] if len(args) > 1 else "test"
+        only = args[2].lower() if len(args) > 2 else None
+        if only is not None and only not in colors:
+            print("색은 red 또는 blue 로 적어 주세요. 예) python measure_color.py --camera bright red")
+        else:
+            if only is None:
+                print("[주의] 색(red/blue)을 안 적어서 빨강·파랑을 다 재요. 화면의 다른 물건이 섞일 수 있어요.")
+            run_on_camera(label, colors.get(only))
     elif args and args[0] == "--summary":
         run_summary()
+    elif args and args[0] == "--clear":
+        run_clear()
     elif args:
         run_on_images(args)
     else:
-        print("사용법: python measure_color.py --camera <조명이름>  |  --summary  |  사진.jpg")
+        print("사용법: python measure_color.py --camera <조명이름> <red|blue>  |  --summary  |  --clear  |  사진.jpg")
