@@ -56,6 +56,6 @@ ros2 launch car_comm car_comm.launch.py
 - [x] LED 토픽 확인 (11-09)
 - [ ] 버튼 토픽 확인 (출발 스위치 KEY1, C 담당 — C 코드에 이미 사용)
 - [x] 2.2 속도 감시 LED (녹/적) — 11-09 가짜 토픽으로 초록→빨강→꺼짐 실기 확인
-- [ ] `/led_cmd` 처리 (노랑 점멸, 주차 완료 점멸) — 코드 완료, 실기 시험 전
+- [x] `/led_cmd` 처리 (노랑 점멸, 주차 완료 점멸) — 11-09 실기 확인 (TURN LEFT/RIGHT, PARKED, RESET)
 - [ ] 상차 통신 (`/car/stopped`, `/car/load_ack`)
 - [ ] 2.11 Host ↔ 컨테이너 LED 통신 (+15)
