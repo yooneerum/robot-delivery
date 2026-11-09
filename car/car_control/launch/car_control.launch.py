@@ -8,16 +8,23 @@
   ros2 launch car_control car_control.launch.py video:=true
   → 노트북 브라우저: http://<자동차 Pi IP>:8080/stream?topic=/car_drive/image_result
   원본 launch 에 주석 처리돼 있던 web_video_server 를 그대로 쓴다. TODO: 실기 확인 필요 (설치 여부, 포트)
+
+[시험용] 원본 yolov5 표지판 인식으로 표지판 따라 주행해 보기 (D 인식 노드가 나오기 전까지)
+  ros2 launch car_control car_control.launch.py signs:=true video:=true
+  → yolov5 노드(원본과 같은 설정) + sign_bridge_test(인식 결과 → /car/sign 등) 를 같이 켠다.
+  D 의 인식 노드를 켤 때는 signs:=false (기본값) 로 둔다.
 """
 import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+
+SIGN_CLASSES = ['go', 'right', 'park', 'red', 'green', 'crosswalk']  # 원본 모델 클래스 (순서 그대로)
 
 
 def _share(pkg, src_fallback):
@@ -27,6 +34,24 @@ def _share(pkg, src_fallback):
     return src_fallback
 
 
+def _sign_nodes(context):
+    if LaunchConfiguration('signs').perform(context).lower() != 'true':
+        return []
+    yolo_share = _share('yolov5_ros2', '/home/ubuntu/ros2_ws/src/yolov5_ros2')
+    return [
+        # 원본 self_driving.launch.py 의 yolov5 노드 설정 그대로
+        Node(package='yolov5_ros2', executable='yolo_detect', output='screen',
+             parameters=[{'classes': SIGN_CLASSES},
+                         {'device': 'cpu',
+                          'model': 'traffic_signs_640s_7_0',
+                          'image_topic': '/ascamera/camera_publisher/rgb0/image',
+                          'camera_info_topic': '/camera/camera_info',
+                          'camera_info_file': f'{yolo_share}/config/camera_info.yaml',
+                          'pub_result_img': True}]),
+        Node(package='car_control', executable='sign_bridge_test', output='screen'),
+    ]
+
+
 def generate_launch_description():
     peripherals = _share('peripherals', '/home/ubuntu/ros2_ws/src/peripherals')
     controller = _share('controller', '/home/ubuntu/ros2_ws/src/driver/controller')
@@ -34,6 +59,8 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('video', default_value='false',
                               description='true 면 web_video_server 를 켜서 브라우저로 카메라 화면을 본다'),
+        DeclareLaunchArgument('signs', default_value='false',
+                              description='[시험용] true 면 원본 yolov5 + sign_bridge_test 를 켠다'),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(
             os.path.join(peripherals, 'launch/depth_camera.launch.py'))),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(
@@ -41,4 +68,5 @@ def generate_launch_description():
         Node(package='car_control', executable='drive_node', output='screen'),
         Node(package='web_video_server', executable='web_video_server', output='screen',
              condition=IfCondition(LaunchConfiguration('video'))),
+        OpaqueFunction(function=_sign_nodes),
     ])

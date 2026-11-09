@@ -8,6 +8,7 @@
   WAIT_START --(보드 버튼 KEY1 또는 /start_switch)--> DRIVE
   DRIVE --(/arm/stop_request)--> LOADING --(/arm/load_result 또는 90초)--> DRIVE
   DRIVE --(/car/crosswalk True)--> CROSSWALK_STOP --(정지 시간 후)--> DRIVE
+        (어느 횡단보도에서 설지는 인식 쪽이 정해서 보냄. 정지 후 CROSSWALK_COOLDOWN_SEC 동안은 무시)
   DRIVE --(/car/traffic RED)--> TRAFFIC_STOP --(GREEN)--> DRIVE
   DRIVE --(/car/sign, /car/arrow)--> MANEUVER --(시간 끝)--> DRIVE
   DRIVE --(/car/sign PARKING)--> MANEUVER(주차) --> PARKED (/led_cmd PARKED)
@@ -15,11 +16,14 @@
 안전 규칙
 - 제어 타이머가 매 주기 반드시 속도를 publish 한다 (원본은 차선을 놓치면 publish 를 안 해서 계속 달렸음)
 - 차선을 LANE_LOST_GRACE_SEC 이상 놓치면 정지 (규정 1)
+- 영상이 늦게 와도 IMAGE_TIMEOUT_SEC 까지는 마지막 명령으로 계속 간다 (yolov5 부하로 멈춤↔출발 반복 방지)
+- 같은 카메라 프레임은 한 번만 처리한다 (제어 20Hz > 카메라 15fps, 늦을 때 CPU 낭비 방지)
 - Ctrl+C 시 정지 명령을 보내고 끝낸다 (CLAUDE.md 11-4)
 - LED 는 직접 켜지 않는다. /led_cmd 로만 요청한다 (녹/적은 D 노드가 속도를 보고 자동 처리)
 """
 import time
 
+import cv2
 import numpy as np
 import rclpy
 from cv_bridge import CvBridge
@@ -29,13 +33,19 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 from ros_robot_controller_msgs.msg import ButtonState
 from sensor_msgs.msg import Image
-from std_msgs.msg import Bool, Empty, String
+from std_msgs.msg import Bool, Empty, String, UInt16
 
 from car_control import config as C
 from car_control.lane_detector import LaneDetector
 from car_control.pid import PID
 from car_control.topics import SOURCE as TOPICS_SOURCE
 from car_control.topics import T
+
+try:
+    # 결과 영상에 yolov5 인식 상자를 그리기 위한 Hiwonder 원본 메시지 (화면 표시에만 씀, 없으면 상자 안 그림)
+    from interfaces.msg import ObjectsInfo
+except ImportError:
+    ObjectsInfo = None
 
 WAIT_START = 'WAIT_START'
 DRIVE = 'DRIVE'
@@ -76,6 +86,12 @@ class DriveNode(Node):
         self.create_subscription(String, T['TOPIC_TRAFFIC'], self.on_traffic, 10)
         self.create_subscription(String, T['TOPIC_SIGN'], self.on_sign, 10)
         self.create_subscription(String, T['TOPIC_ARROW'], self.on_arrow, 10)
+        self.create_subscription(UInt16, C.BATTERY_TOPIC, self.on_battery, 1)
+        self.battery_mv = None
+        self.battery_time = 0.0
+        self.detections = []              # [(받은 시각, class_name, score, box)] 결과 영상 표시용
+        if ObjectsInfo is not None:
+            self.create_subscription(ObjectsInfo, C.SB_DETECT_TOPIC, self.on_detections, 10)
 
         # ----- lane -----
         self.bridge = CvBridge()
@@ -86,6 +102,8 @@ class DriveNode(Node):
         self.pid = PID(C.PID_KP, C.PID_KI, C.PID_KD, setpoint=C.LANE_SETPOINT_X)
         self.latest_image = None
         self.latest_image_time = 0.0
+        self.processed_image = None       # 마지막으로 처리한 프레임 (같은 프레임 두 번 처리 안 함)
+        self.last_follow_twist = Twist()
         self.last_lane_twist = Twist()
         self.last_lane_time = 0.0
 
@@ -101,6 +119,10 @@ class DriveNode(Node):
         self.maneuver_step_start = 0.0
         self.maneuver_after = DRIVE
         self.maneuver_led_off = False
+        # 차선 커브 깜빡이 (규정 7 확장: 노란 선이 굽어 꺾을 때도 그 방향 노랑 점멸)
+        self.curve_led = None             # 지금 켠 방향: None / 'LEFT' / 'RIGHT'
+        self.curve_want = None            # 지금 조향이 원하는 방향
+        self.curve_want_since = 0.0
         self.last_reception_sent = 0.0
         self.node_start_time = time.monotonic()
 
@@ -115,6 +137,8 @@ class DriveNode(Node):
     # ================= 상태 전환 =================
     def set_state(self, new_state):
         if new_state != self.state:
+            if self.state == DRIVE:
+                self.clear_curve_led()    # 차선 주행을 벗어나면 커브 깜빡이 끔
             self.get_logger().info(f'{self.state} -> {new_state}')
             self.state = new_state
             self.state_since = time.monotonic()
@@ -123,6 +147,7 @@ class DriveNode(Node):
         return time.monotonic() - self.state_since
 
     def start_maneuver(self, steps, after=DRIVE, led=None):
+        self.clear_curve_led()            # 표지판·화살표 깜빡이가 커브 깜빡이보다 우선
         if led:
             self.send_led(led)
         self.maneuver_led_off = led is not None
@@ -134,10 +159,91 @@ class DriveNode(Node):
     def send_led(self, cmd):
         self.led_pub.publish(String(data=cmd))
 
+    def clear_curve_led(self):
+        if self.curve_led is not None:
+            self.send_led('TURN OFF')
+        self.curve_led = None
+        self.curve_want = None
+
+    def update_curve_led(self, twist, now):
+        """차선 따라 꺾는 중이면 그 방향 깜빡이. 잠깐 흔들린 조향에는 안 켜고, 펴진 뒤 조금 있다 끈다."""
+        az = twist.angular.z
+        if twist.linear.x <= 0.0:
+            want = None                   # 서 있으면 깜빡이 안 켬
+        elif az <= -C.CURVE_LED_ANGULAR:
+            want = 'RIGHT'
+        elif az >= C.CURVE_LED_ANGULAR:
+            want = 'LEFT'
+        else:
+            want = None
+        if want != self.curve_want:
+            self.curve_want = want
+            self.curve_want_since = now
+        held = now - self.curve_want_since
+        if want == self.curve_led:
+            return
+        if want is not None and held >= C.CURVE_LED_ON_SEC:
+            self.send_led('TURN ' + want)
+            self.curve_led = want
+        elif want is None and held >= C.CURVE_LED_OFF_SEC:
+            self.send_led('TURN OFF')
+            self.curve_led = None
+
     # ================= 콜백 =================
     def on_image(self, msg):
         self.latest_image = msg
         self.latest_image_time = time.monotonic()
+
+    def on_battery(self, msg):
+        self.battery_mv = msg.data
+        self.battery_time = time.monotonic()
+
+    def on_detections(self, msg):
+        now = time.monotonic()
+        # yolov5 는 물체마다 메시지를 따로 보내므로 덮어쓰지 않고 쌓았다가 오래된 것만 지운다
+        self.detections = [d for d in self.detections if now - d[0] <= C.OVERLAY_KEEP_SEC]
+        for obj in msg.objects:
+            self.detections.append((now, obj.class_name, obj.score, list(obj.box)))
+
+    def draw_overlay(self, img, now):
+        """결과 영상에 yolov5 인식 상자 + 라벨, 왼쪽 위에 주행 상태 (img 는 RGB)."""
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        for t, name, score, box in self.detections:
+            if now - t > C.OVERLAY_KEEP_SEC:
+                continue
+            color = C.OVERLAY_COLORS.get(name, (255, 255, 255))
+            x1, y1, x2, y2 = (int(v) for v in box)
+            weak = score < C.SB_MIN_SCORE   # 브리지가 무시하는 낮은 확신도는 얇게
+            cv2.rectangle(img, (x1, y1), (x2, y2), color, 1 if weak else 2)
+            label = f'{name} {score:.2f}'
+            (tw, th), _ = cv2.getTextSize(label, font, 0.5, 1)
+            ty = max(y1, th + 4)
+            cv2.rectangle(img, (x1, ty - th - 4), (x1 + tw + 4, ty), color, -1)
+            cv2.putText(img, label, (x1 + 2, ty - 3), font, 0.5, (0, 0, 0), 1, cv2.LINE_AA)
+        state = self.state
+        if self.state == MANEUVER and self.maneuver_after == PARKED:
+            state = 'MANEUVER(PARK)'
+        (tw, th), base = cv2.getTextSize(state, font, 0.7, 2)
+        cv2.rectangle(img, (5, 5), (15 + tw, 15 + th + base), (0, 0, 0), -1)
+        cv2.putText(img, state, (10, 10 + th), font, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
+
+    def draw_battery(self, img, now):
+        """결과 영상 우측 상단에 배터리 전압 표시 (img 는 RGB)."""
+        if self.battery_mv is None or now - self.battery_time > C.BATTERY_STALE_SEC:
+            text, color = 'BAT --', (200, 200, 200)
+        else:
+            text = f'BAT {self.battery_mv / 1000:.2f}V'
+            if self.battery_mv >= C.BATTERY_OK_MV:
+                color = (0, 255, 0)
+            elif self.battery_mv >= C.BATTERY_LOW_MV:
+                color = (255, 255, 0)
+            else:
+                color = (255, 0, 0)
+        font, scale, thick = cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2
+        (tw, th), base = cv2.getTextSize(text, font, scale, thick)
+        x, y = img.shape[1] - tw - 10, th + 10
+        cv2.rectangle(img, (x - 5, y - th - 5), (x + tw + 5, y + base + 3), (0, 0, 0), -1)
+        cv2.putText(img, text, (x, y), font, scale, color, thick, cv2.LINE_AA)
 
     def on_button(self, msg):
         # 버튼 값의 의미를 실기에서 확인할 수 있도록 받은 메시지를 모두 남긴다
@@ -179,6 +285,7 @@ class DriveNode(Node):
         self.set_state(DRIVE)
 
     def on_crosswalk(self, msg):
+        # 규정 6: 교차로 앞 횡단보도만 True 로 온다고 보고 멈춘다 (구분은 인식 쪽 담당)
         if msg.data and self.state == DRIVE and time.monotonic() > self.crosswalk_ignore_until:
             self.set_state(CROSSWALK_STOP)
 
@@ -204,7 +311,12 @@ class DriveNode(Node):
         if sign == 'STRAIGHT':
             self.start_maneuver([(C.NORMAL_SPEED, 0.0, 0.0, C.STRAIGHT_THROUGH_SEC)])
         elif sign == 'RIGHT':
-            self.start_maneuver([(C.TURN_LINEAR, 0.0, -C.TURN_ANGULAR, C.TURN_SEC)])
+            # 우회전 표지판도 오른쪽 노랑 점멸 (D 의 LED 노드가 TURN RIGHT 처리, 끝나면 TURN OFF)
+            steps = []
+            if C.SIGN_LEAD_SEC > 0:
+                steps.append((C.NORMAL_SPEED, 0.0, 0.0, C.SIGN_LEAD_SEC))
+            steps.append((C.TURN_LINEAR, 0.0, -C.TURN_ANGULAR, C.TURN_SEC))
+            self.start_maneuver(steps, led='TURN RIGHT')
         elif sign == 'PARKING':
             steps = []
             if C.PARK_FORWARD_SEC > 0:
@@ -221,12 +333,20 @@ class DriveNode(Node):
         if self.state != DRIVE or not self._sign_ready('arrow:' + arrow):
             return
         # 규정 7: 노란 LED 점멸(D) → 그 방향으로 주행
+        # D 의 인식은 화살표를 지나기 몇 초 전에 보내므로, LED 는 바로 켜고
+        # ARROW_LEAD_SEC 동안 직진한 뒤 회전한다 (점멸 → 회전 순서도 함께 지켜짐)
         if arrow == 'LEFT':
-            self.start_maneuver([(C.TURN_LINEAR, 0.0, C.TURN_ANGULAR, C.TURN_SEC)], led='TURN LEFT')
+            sign, led = 1.0, 'TURN LEFT'
         elif arrow == 'RIGHT':
-            self.start_maneuver([(C.TURN_LINEAR, 0.0, -C.TURN_ANGULAR, C.TURN_SEC)], led='TURN RIGHT')
+            sign, led = -1.0, 'TURN RIGHT'
         else:
             self.get_logger().warn(f'알 수 없는 arrow: {msg.data!r}')
+            return
+        steps = []
+        if C.ARROW_LEAD_SEC > 0:
+            steps.append((C.NORMAL_SPEED, 0.0, 0.0, C.ARROW_LEAD_SEC))
+        steps.append((C.TURN_LINEAR, 0.0, sign * C.TURN_ANGULAR, C.TURN_SEC))
+        self.start_maneuver(steps, led=led)
 
     # ================= 제어 주기 =================
     def on_timer(self):
@@ -241,6 +361,7 @@ class DriveNode(Node):
 
         elif self.state == DRIVE:
             twist = self.lane_follow(now)
+            self.update_curve_led(twist, now)
 
         elif self.state == LOADING:
             # 정지 유지 → 멈춘 뒤 /car/stopped True 반복 전송 → 결과 대기 (상한 시간)
@@ -294,15 +415,25 @@ class DriveNode(Node):
 
     def lane_follow(self, now):
         if self.latest_image is None or now - self.latest_image_time > C.IMAGE_TIMEOUT_SEC:
-            # 카메라 영상이 안 오면 앞을 못 보므로 정지 (규정 1)
+            # 카메라 영상이 오래 안 오면 앞을 못 보므로 정지 (규정 1)
             self.get_logger().warn('카메라 영상 없음 → 정지', throttle_duration_sec=2.0)
             self.pid.clear()
             return Twist()
+        if self.latest_image is self.processed_image:
+            # 새 프레임이 아직 안 옴 (늦게 오는 중): 멈추지 않고 직전 명령 유지
+            return self.last_follow_twist
+        self.processed_image = self.latest_image
+        self.last_follow_twist = self._lane_follow_frame(now)
+        return self.last_follow_twist
+
+    def _lane_follow_frame(self, now):
         rgb = np.asarray(self.bridge.imgmsg_to_cv2(self.latest_image, 'rgb8'), dtype=np.uint8)
         binary = self.lane.get_binary(rgb)
         result, _angle, lane_x = self.lane(binary, rgb.copy())
 
         if self.result_pub.get_subscription_count() > 0:
+            self.draw_battery(result, now)
+            self.draw_overlay(result, now)
             self.result_pub.publish(self.bridge.cv2_to_imgmsg(result, 'rgb8'))
 
         if lane_x < 0:
