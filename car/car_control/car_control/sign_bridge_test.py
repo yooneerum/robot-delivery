@@ -116,7 +116,11 @@ class SignBridgeTest(Node):
             ok = obj.score >= C.SB_MIN_SCORE_BY_CLASS.get(name, C.SB_MIN_SCORE)
             near = ok and self.is_near(obj)
             mark = '가까움' if near else ('' if ok else '낮음')
-            seen.append(f'{name}(s={obj.score:.2f} c={cx:.0f},{cy:.0f} {mark})')
+            # 기준값 정하는 데 쓰는 숫자: h=상자 높이 비율, x=중심 가로 위치 비율, b=아래 끝 세로 위치 비율 (모두 0~1)
+            img_h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
+            img_w = getattr(obj, 'width', 0) or C.SB_IMAGE_WIDTH
+            hr, xr, br = (obj.box[3] - obj.box[1]) / img_h, cx / img_w, obj.box[3] / img_h
+            seen.append(f'{name}(s={obj.score:.2f} h={hr:.3f} x={xr:.2f} b={br:.2f} {mark})')
             if not ok:
                 continue
             if name == 'crosswalk':
@@ -138,8 +142,11 @@ class SignBridgeTest(Node):
 
         for name in confirmed:
             if name in TRAFFIC_MAP:
-                # 신호등은 색이 바뀔 때만 보냄
-                if TRAFFIC_MAP[name] != self.traffic_state:
+                # 신호등은 색이 바뀔 때 보내고, 같은 색이 계속 보이면 쿨다운마다 다시 보냄
+                # (색이 바뀔 때만 보내면, 회전·횡단보도 정지 중이라 drive_node 가 무시한 RED 를 다시 안 보내 신호를 지나칠 수 있음)
+                changed = TRAFFIC_MAP[name] != self.traffic_state
+                if changed or now - self.sent_at.get(name, -1e9) >= C.SB_COOLDOWN_SEC:
+                    self.sent_at[name] = now
                     self.traffic_state = TRAFFIC_MAP[name]
                     self.traffic_pub.publish(String(data=self.traffic_state))
                     self.get_logger().warn(f'→ /car/traffic {self.traffic_state}')
