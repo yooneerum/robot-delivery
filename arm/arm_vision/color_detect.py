@@ -12,10 +12,14 @@
 #   python color_detect.py --camera 0            ← 카메라 번호를 직접 정해서 시험
 #   python color_detect.py --camera --save       ← 카메라 사진도 한 장 저장 (arm/arm_vision/snapshots/)
 #
-# [B+3] 바구니 네모 안만 보기 (A(연주)의 바구니 인식과 연결, 이슈 #18):
-#   python color_detect.py --camera --box 94,252,366,469   ← 네모를 손으로 정해서 시험 (x1,y1,x2,y2 픽셀)
-#   python color_detect.py --camera --basket               ← A의 find_basket()으로 매 장 바구니를 찾아서 그 안만 봄
-#   바구니를 못 찾은 장은 색을 판단하지 않는다(None) → 끝까지 못 찾으면 최종 None (틀린 색이면 -20)
+# 방법 (2026-11-09 결정: 바구니 찾기가 어려워서, 바구니 안 반쪽 공을 직접 찾는다):
+#   화면(ROI) 안에서 "동그란" 빨강/파랑 덩어리를 찾고, 가장 큰 것을 반쪽 공으로 본다.
+#   - 작은 점(자동차 빨간 LED)·동그랗지 않은 것(피부, 옷)은 거른다.
+#   - 반쪽 공의 화면 위치 (x, y, 반지름)도 같이 알려 준다 → 바구니 위치 대신 쓸 수 있음 (A가 공 넣을 자리)
+#   - 빨강·파랑이 비슷하게 같이 보이면 애매하므로 None (틀린 색이면 -20)
+#
+# [B+3] 찾는 곳을 네모로 좁히기 (받침대 위 공이 화면에 같이 보일 때):
+#   python color_detect.py --camera --box 94,252,366,469   ← 이 네모(x1,y1,x2,y2 픽셀) 안에서만 반쪽 공을 찾음
 
 import os
 import sys
@@ -29,9 +33,6 @@ import color_config as cfg  # 같은 폴더의 설정 파일 (색 범위 등 숫
 RED = "RED"
 BLUE = "BLUE"
 
-# 저장소 맨 위 폴더 (이 파일 기준 3단계 위) — A의 arm/arm_control 코드를 찾을 때 쓴다
-_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 
 def area_coords(frame, box=None):
     """색을 볼 네모의 픽셀 좌표 (x1, y1, x2, y2)를 돌려준다.
@@ -42,7 +43,7 @@ def area_coords(frame, box=None):
         left, top, right, bottom = cfg.ROI      # 비율(0~1)로 적힌 영역
         x1, y1, x2, y2 = int(left * w), int(top * h), int(right * w), int(bottom * h)
     else:
-        x1, y1, x2, y2 = (int(v) for v in box)  # A가 준 픽셀 좌표
+        x1, y1, x2, y2 = (int(v) for v in box)  # --box로 준 픽셀 좌표
         x1, x2 = max(0, min(x1, w)), max(0, min(x2, w))   # 화면 안으로 자르기
         y1, y2 = max(0, min(y1, h)), max(0, min(y2, h))
     if x2 - x1 < cfg.BOX_MIN_SIDE_PX or y2 - y1 < cfg.BOX_MIN_SIDE_PX:
@@ -103,46 +104,75 @@ def color_to_side(color):
     return cfg.COLOR_TO_SIDE.get(color)
 
 
-def load_find_basket():
-    """A(연주)의 arm/arm_control/arm_eye.py 에 있는 find_basket 함수를 가져온다. 없으면 None.
-    find_basket(frame) → (x1, y1, x2, y2) 또는 None (이슈 #18에서 정한 모양)"""
-    folder = os.path.join(_REPO_ROOT, "arm", "arm_control")
-    if folder not in sys.path:
-        sys.path.insert(0, folder)
-    try:
-        from arm_eye import find_basket
-    except ImportError:
+def find_round_blob(hsv, ranges):
+    """한 가지 색에서 가장 큰 "동그란" 덩어리를 찾아 (x, y, 반지름, 넓이)를 돌려준다. 없으면 None."""
+    mask = color_mask(hsv, ranges)                                   # 그 색인 점만 흰색으로
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN,                     # 작은 잡티 지우기
+                            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE,                    # 빛 반사로 생긴 작은 구멍 메우기
+                            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    best = None
+    for c in contours:
+        (x, y), r = cv2.minEnclosingCircle(c)                         # 덩어리를 감싸는 가장 작은 원
+        if not (cfg.HALF_BALL_MIN_RADIUS_PX <= r <= cfg.HALF_BALL_MAX_RADIUS_PX):
+            continue                                                  # 너무 작음(LED) / 너무 큼
+        area = cv2.contourArea(c)
+        if area / (np.pi * r * r) < cfg.HALF_BALL_MIN_FILL:
+            continue                                                  # 동그랗지 않음 (피부·옷·네모난 물건)
+        if best is None or area > best[3]:
+            best = (int(x), int(y), int(r), area)                     # 여러 개면 가장 큰 것
+    return best
+
+
+def find_half_ball(frame, box=None):
+    """사진 한 장에서 반쪽 공을 찾는다.
+    찾으면 ("RED" 또는 "BLUE", x, y, r) ← 화면 원본 기준 중심 좌표와 반지름(픽셀)
+    없거나 애매하면 None (빨강·파랑이 비슷한 크기로 같이 보일 때 등)
+    box=(x1, y1, x2, y2)를 주면 그 네모 안에서만 찾고, 없으면 설정 파일의 ROI 안에서 찾는다."""
+    c = area_coords(frame, box)
+    if c is None:
         return None
-    return find_basket
+    x1, y1, x2, y2 = c
+    roi = frame[y1:y2, x1:x2]
+    hsv = cv2.cvtColor(cv2.GaussianBlur(roi, (5, 5), 0), cv2.COLOR_BGR2HSV)
+    red = find_round_blob(hsv, cfg.RED_RANGES)
+    blue = find_round_blob(hsv, cfg.BLUE_RANGES)
+    red_area = red[3] if red else 0.0
+    blue_area = blue[3] if blue else 0.0
+    if red and red_area >= blue_area * cfg.WIN_RATIO:
+        color, blob = RED, red
+    elif blue and blue_area >= red_area * cfg.WIN_RATIO:
+        color, blob = BLUE, blue
+    else:
+        return None                                                   # 없음 또는 두 색이 비슷 → 애매
+    return color, blob[0] + x1, blob[1] + y1, blob[2]                 # 잘라낸 곳 기준 → 원본 기준 좌표
 
 
-def look(frame, box_fn=None):
-    """사진 한 장에서 (색, 빨강 비율, 파랑 비율, 네모)를 구한다.
-    box_fn이 있으면 바구니 네모를 찾고, 못 찾으면 색을 판단하지 않는다."""
-    if box_fn is None:
-        return (*detect_color(frame), None)      # 설정 파일의 ROI로 봄
-    box = box_fn(frame)
-    if box is None:
-        return None, 0.0, 0.0, None              # 바구니 못 찾음 → 판단 안 함
-    return (*detect_color(frame, box), box)
+def look(frame, box=None):
+    """사진 한 장에서 (색, 반쪽 공 위치)를 구한다. 위치는 (x, y, r) 또는 None."""
+    found = find_half_ball(frame, box)
+    if found is None:
+        return None, None
+    return found[0], found[1:]
 
 
-def describe(color, r, b, box, box_fn):
+def describe(color, pos):
     """한 장의 결과를 사람이 읽기 좋은 글로."""
-    if box_fn is not None and box is None:
-        return "None  (바구니 못 찾음)"
-    where = f"  바구니 {tuple(box)}" if box is not None else ""
-    return f"{color}  (빨강 {r:.1%}, 파랑 {b:.1%}){where}"
+    if color is None:
+        return "None  (반쪽 공 못 찾음 또는 애매함)"
+    x, y, r = pos
+    return f"{color}  (위치 x={x}, y={y}, 반지름 {r}px)"
 
 
-def run_on_images(paths, box_fn=None):
+def run_on_images(paths, box=None):
     """사진 파일들로 시험한다."""
     for path in paths:
         frame = cv2.imread(path)
         if frame is None:
             print(f"{path}: 사진을 열 수 없음")
             continue
-        print(f"{path}: {describe(*look(frame, box_fn), box_fn)}")
+        print(f"{path}: {describe(*look(frame, box))}")
 
 
 def open_camera(source=None):
@@ -169,13 +199,18 @@ def save_snapshot(frame, tag):
     return path
 
 
-def draw_roi(frame, box=None):
-    """사진 위에 색을 보는 네모를 노란색으로 그린 복사본을 돌려준다 (box가 있으면 그 네모)."""
+def draw_roi(frame, box=None, pos=None, color=None):
+    """사진 위에 찾는 영역을 노란 네모로, 찾은 반쪽 공을 초록 동그라미로 그린 복사본을 돌려준다."""
     out = frame.copy()                                   # 원본은 건드리지 않음
     c = area_coords(out, box)
     if c is not None:
         x1, y1, x2, y2 = c
         cv2.rectangle(out, (x1, y1), (x2 - 1, y2 - 1), (0, 255, 255), 2)
+    if pos is not None:
+        x, y, r = pos
+        cv2.circle(out, (x, y), r, (0, 255, 0), 3)                   # 반쪽 공 = 초록 동그라미
+        cv2.putText(out, str(color), (x - r, max(20, y - r - 8)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
     return out
 
 
@@ -185,47 +220,56 @@ def skip_warmup(cap):
         cap.read()                               # 읽기만 하고 판단에는 안 씀
 
 
-def read_color(cap, save=False, box_fn=None):
-    """[B+1, B+5] 열려 있는 카메라로 최종 색을 정한다. "RED" / "BLUE" / None(끝내 모름).
+def read_half_ball(cap, save=False, box=None):
+    """[B+1, B+5] 열려 있는 카메라로 반쪽 공의 최종 색과 위치를 정한다.
+    돌려주는 값: ("RED" 또는 "BLUE", (x, y, r)) / 끝내 모르면 (None, None)
     1) VOTE_FRAMES장을 모아 투표한다.
     2) 애매하면 바로 포기하지 않고 UNSURE_EXTRA_SEC초 동안 더 보면서,
        새로 들어온 사진을 포함한 최근 VOTE_FRAMES장으로 다시 투표한다.
-    [B+3] box_fn(frame) → (x1, y1, x2, y2)/None 을 주면 매 장 바구니 네모 안만 본다.
-    나중에 ROS 노드(1.9)에서도 이 함수를 그대로 쓴다."""
-    results = []
+    위치는 확정된 색으로 찍힌 장들의 가운데 값(중앙값)이라 한두 장 튀어도 흔들리지 않는다."""
+    results = []                                 # 장마다 (색, 위치)
     extra_until = None                           # "더 보기"를 언제까지 할지 (아직 안 시작)
     while True:
         ok, frame = cap.read()
         if not ok:
             continue                             # 한 장 못 읽으면 다음 장
-        color, r, b, box = look(frame, box_fn)
-        if save and not results:                 # 첫 장만 저장 (노란 네모 = 색을 본 곳)
-            save_snapshot(draw_roi(frame, box), "color")
-        results.append(color)
-        print(f"{len(results):2d}장: {describe(color, r, b, box, box_fn)}")
+        color, pos = look(frame, box)
+        if save and not results:                 # 첫 장만 저장 (노란 네모 = 찾는 곳, 초록 동그라미 = 반쪽 공)
+            save_snapshot(draw_roi(frame, box, pos, color), "color")
+        results.append((color, pos))
+        print(f"{len(results):2d}장: {describe(color, pos)}")
         if len(results) < cfg.VOTE_FRAMES:
             continue                             # 아직 투표할 만큼 안 모임
-        final = decide_color(results[-cfg.VOTE_FRAMES:])  # 최근 VOTE_FRAMES장으로 투표
+        recent = results[-cfg.VOTE_FRAMES:]
+        final = decide_color([c for c, _ in recent])   # 최근 VOTE_FRAMES장으로 투표
         if final is not None:
-            return final                         # 확실하면 바로 확정
+            spots = np.array([p for c, p in recent if c == final])
+            x, y, r = (int(v) for v in np.median(spots, axis=0))
+            return final, (x, y, r)              # 확실하면 바로 확정
         if extra_until is None:                  # 처음 애매해진 순간
             extra_until = time.time() + cfg.UNSURE_EXTRA_SEC
             print(f"애매함: {cfg.UNSURE_EXTRA_SEC}초 더 보고 판단합니다")
         elif time.time() >= extra_until:
-            return None                          # 더 봤는데도 애매하면 모름
+            return None, None                    # 더 봤는데도 애매하면 모름
 
 
-def run_on_camera(source=None, save=False, box_fn=None):
+def read_color(cap, save=False, box=None):
+    """최종 색만 필요할 때: "RED" / "BLUE" / None. 나중에 ROS 노드(1.9)에서 이 함수를 쓴다."""
+    return read_half_ball(cap, save, box)[0]
+
+
+def run_on_camera(source=None, save=False, box=None):
     """카메라로 최종 색을 정해 출력한다. Ctrl+C로 안전하게 끝난다.
-    save=True면 첫 장을 사진으로 저장한다 (노란 네모 = 색을 보는 영역)."""
+    save=True면 첫 장을 사진으로 저장한다 (노란 네모 = 찾는 곳, 초록 동그라미 = 반쪽 공)."""
     cap = open_camera(source)
     if not cap.isOpened():
         print("카메라를 열 수 없음")
         return
     try:
         skip_warmup(cap)                         # 처음 몇 장은 버림 (색이 흔들리는 구간)
-        color = read_color(cap, save, box_fn)
+        color, pos = read_half_ball(cap, save, box)
         print("최종 결정:", color)
+        print("반쪽 공 위치 (x, y, 반지름):", pos)
         print("집을 공 위치:", color_to_side(color))  # LEFT / RIGHT / None(집지 않음)
     except KeyboardInterrupt:
         print("\nCtrl+C: 종료합니다")
@@ -238,27 +282,21 @@ if __name__ == "__main__":
     save = "--save" in args                      # --save가 있으면 사진 저장
     args = [a for a in args if a != "--save"]
 
-    box_fn = None                                # 바구니 네모를 정하는 방법 (없으면 설정 파일 ROI)
+    box = None                                   # 반쪽 공을 찾을 네모 (없으면 설정 파일 ROI)
     if "--box" in args:                          # --box x1,y1,x2,y2 : 손으로 정한 네모
         i = args.index("--box")
         try:
-            fixed = tuple(int(v) for v in args[i + 1].split(","))
-            assert len(fixed) == 4
+            box = tuple(int(v) for v in args[i + 1].split(","))
+            assert len(box) == 4
         except (IndexError, ValueError, AssertionError):
             sys.exit("--box 뒤에는 x1,y1,x2,y2 처럼 숫자 4개를 쉼표로 적어 주세요. 예) --box 94,252,366,469")
-        box_fn = lambda frame, b=fixed: b        # 매 장 같은 네모
         del args[i:i + 2]
-    if "--basket" in args:                       # --basket : A의 find_basket()으로 매 장 찾기
-        box_fn = load_find_basket()
-        if box_fn is None:
-            sys.exit("A(연주)의 바구니 인식(arm/arm_control/arm_eye.py)을 찾을 수 없어요. dev에 합쳐진 뒤 git pull 해 주세요.")
-        args.remove("--basket")
 
     if args and args[0] == "--camera":
         # "--camera"만 쓰면 설정 파일의 주소, "--camera 0"처럼 쓰면 그 번호
-        run_on_camera(int(args[1]) if len(args) > 1 else None, save, box_fn)
+        run_on_camera(int(args[1]) if len(args) > 1 else None, save, box)
     elif args:
-        run_on_images(args, box_fn)
+        run_on_images(args, box)
     else:
         print("사용법: python color_detect.py 사진.jpg ...  또는  "
-              "python color_detect.py --camera [번호] [--save] [--box x1,y1,x2,y2 | --basket]")
+              "python color_detect.py --camera [번호] [--save] [--box x1,y1,x2,y2]")
