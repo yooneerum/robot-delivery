@@ -13,7 +13,7 @@
      팔을 손으로 옮겨, 쥔 공을 받침대에 원래처럼 '쏙' 앉힌 뒤 Enter → <색> 저장
   3) 몸통은 그대로 두고 팔만 '수직으로' 5cm 이상 들어 올린 뒤 Enter → above_<색> 저장
   4) 팔에 다시 힘이 들어가고, <색> 자리로 내려가 공을 놓은 뒤 위로 올라온다
-공을 쥐었을 때의 그리퍼 열림(%)도 알려 준다 → arm_config.GRIP_EMPTY_PERCENT 를 정할 때 쓴다.
+공을 쥐었을 때와 빈 채로 닫았을 때의 그리퍼 부하도 알려 준다 → arm_config.GRIP_LOAD_MIN 을 정할 때 쓴다.
 """
 import signal
 import sys
@@ -57,8 +57,8 @@ try:
     arm.grip(cfg.GRIPPER_OPEN)
     input(f"[1] 그리퍼가 열렸습니다. {color} 공을 손으로 집게 사이(가운데 높이)에 넣고 Enter → 공을 쥡니다 ")
     arm.grip(cfg.GRIPPER_CLOSE)
-    held = bot.gripper_percent()
-    print(f"    공을 쥔 그리퍼 열림: {held}%  (헛잡았을 때는 약 5%)")
+    held = arm.gripper_load()
+    print(f"    공을 쥔 그리퍼 부하: {held}  (열림 {bot.gripper_percent()}%)")
 
     # 2) 팔만 힘 빼고 공을 받침대에 앉히기
     input("[2] 팔을 손으로 받쳐 잡고 Enter → 팔(1~4번)의 힘이 빠집니다 (손목 회전·그리퍼는 그대로) ")
@@ -82,7 +82,12 @@ try:
     arm.grip(cfg.GRIPPER_OPEN)
     arm.go_pose(f"above_{color}", cfg.SPEED_SLOW)
 
-    print(f"\n끝. 공을 쥔 그리퍼 열림 {held}% → arm_config.GRIP_EMPTY_PERCENT 는 5 와 {held} 사이로 정하세요")
+    # 빈 그리퍼를 닫았을 때 부하도 재서 비교한다
+    arm.grip(cfg.GRIPPER_CLOSE)
+    empty = arm.gripper_load()
+    arm.grip(cfg.GRIPPER_OPEN)
+    print(f"\n끝. 그리퍼 부하: 공을 쥠 {held} / 빈 채로 닫음 {empty}"
+          f" → arm_config.GRIP_LOAD_MIN 은 두 값 사이로 정하세요 (지금 {cfg.GRIP_LOAD_MIN})")
 except KeyboardInterrupt:
     print("\n취소했습니다")
 finally:

@@ -216,11 +216,26 @@ class Arm:
         self.bot.wait_until_settled(timeout=6)
         time.sleep(cfg.GRIP_WAIT_SEC)
 
+    def gripper_load(self):
+        """그리퍼 모터 부하 (0~1023, 여러 번 읽은 평균). 못 읽으면 None"""
+        values = []
+        for _ in range(cfg.GRIP_LOAD_SAMPLES):
+            load = self.bot.driver.get_load(6)
+            if load is not None:
+                values.append(abs(load))
+            time.sleep(0.05)
+        return round(sum(values) / len(values)) if values else None
+
     def holding_ball(self):
-        """그리퍼에 공이 있는지: 닫은 뒤 공 크기만큼 덜 닫혀 있으면 True"""
+        """그리퍼에 공이 있는지: 공을 쥐고 있으면 모터가 계속 밀어서 부하가 크다"""
+        if not cfg.GRIP_CHECK:
+            return True
+        load = self.gripper_load()
         percent = self.bot.gripper_percent()
-        print(f"[arm] 그리퍼 {percent}% 열림 (헛잡음 기준 {cfg.GRIP_EMPTY_PERCENT}% 이하)")
-        return percent is not None and percent > cfg.GRIP_EMPTY_PERCENT
+        print(f"[arm] 그리퍼 부하 {load} (쥠 기준 {cfg.GRIP_LOAD_MIN} 초과), 열림 {percent}%")
+        if load is None:
+            return True          # 못 읽으면 바구니로 간다 (괜히 멀쩡한 공을 버리지 않게)
+        return load > cfg.GRIP_LOAD_MIN
 
     def load_ball(self, color, basket_shift=None):
         """1.4 공 한 번 싣기: 바구니 위치를 카메라로 찾고 → color 공을 집어 → 바구니에 넣고 → 대기 자세.

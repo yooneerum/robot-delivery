@@ -68,11 +68,12 @@ try:
     snap(eye, color, "3_pick_open")
 
     arm.grip(cfg.GRIPPER_CLOSE)
-    print(f"[4] 닫은 뒤 그리퍼 {arm.bot.gripper_percent()}% 열림 (거의 0 이면 헛잡음)")
+    print(f"[4] 닫은 뒤 그리퍼 부하 {arm.gripper_load()}, 열림 {arm.bot.gripper_percent()}%"
+          f" (부하가 {cfg.GRIP_LOAD_MIN} 이하면 헛잡음으로 판단)")
     snap(eye, color, "4_closed")
 
     arm.go_shifted(above, shift, color, cfg.SPEED_SLOW)
-    print(f"[5] 들어 올린 뒤 그리퍼 {arm.bot.gripper_percent()}% 열림")
+    print(f"[5] 들어 올린 뒤 그리퍼 부하 {arm.gripper_load()}, 쥐고 있다고 판단: {arm.holding_ball()}")
     snap(eye, color, "5_lifted")
 
     # 공을 받침대에 돌려놓기
