@@ -50,7 +50,9 @@ def find_basket_in(frame):
     left, top, right, bottom = cfg.BASKET_IGNORE_BOX
     edges[int(top * h):int(bottom * h), int(left * w):int(right * w)] = 0
 
-    contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    # 바깥 윤곽만 보면 자동차 몸체 경계선과 바구니가 한 덩어리로 붙어 '너무 큼'으로 걸러진다
+    # (2026-11-09 실기) → 안쪽 윤곽까지 모두 후보로 본다
+    contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     best = None
     for c in contours:
         # 선이 조금 끊겨 있어도 되도록, 덩어리를 감싸는 볼록한 테두리(hull)로 본다

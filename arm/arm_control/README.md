@@ -119,6 +119,7 @@ python3 arm/arm_control/scripts/go_ready.py                        # 대기 자�
 python3 arm/arm_control/scripts/teach_pick.py red                  # 공 집기 자세: 공을 쥔 채로 받침대에 앉혀 red·above_red 저장 (추천)
 python3 arm/arm_control/scripts/debug_pick.py red                  # 공 집기 진단 (단계별 사진·그리퍼 값)
 python3 arm/arm_control/scripts/teach_pose.py basket               # 바구니: basket → above_basket → far_basket
+python3 arm/arm_control/scripts/teach_basket_view.py               # above_basket: 손으로 옮기며 0.5초마다 '바구니 찾음/못 찾음' 확인 후 저장 (추천)
 python3 arm/arm_control/scripts/check_basket.py                    # 바구니가 화면에서 잘 찾아지는지 사진 확인
 python3 arm/arm_control/scripts/teach_camera.py basket             # 바구니 카메라 보정 (자동차를 움직이지 않은 채로)
 python3 arm/arm_control/scripts/test_load.py red                   # 1.4 + 1.5 시험 (--no-camera: 바구니 보정 없이)
