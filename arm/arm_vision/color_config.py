@@ -43,6 +43,7 @@ SNAPSHOT_DIR = "~/arm_snapshots"   # ~ 는 홈 폴더 (Pi에서는 /home/intel/a
 # ===== 여러 장을 보고 최종 결정 (오인식 -20 방지) =====
 VOTE_FRAMES   = 15      # 몇 장을 볼지
 VOTE_REQUIRED = 12      # 그중 같은 색이 몇 장 이상이어야 확정할지
+UNSURE_EXTRA_SEC = 1.0  # [B+5] 애매하면 바로 포기하지 않고 이만큼(초) 더 보면서 다시 판단
 
 # ===== 공 찾기 (ball_detect.py) =====
 # 공 색 범위는 위의 RED_RANGES / BLUE_RANGES를 같이 쓴다.

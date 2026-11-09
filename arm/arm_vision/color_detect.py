@@ -117,8 +117,37 @@ def skip_warmup(cap):
         cap.read()                               # 읽기만 하고 판단에는 안 씀
 
 
+def read_color(cap, save=False):
+    """[B+1, B+5] 열려 있는 카메라로 최종 색을 정한다. "RED" / "BLUE" / None(끝내 모름).
+    1) VOTE_FRAMES장을 모아 투표한다.
+    2) 애매하면 바로 포기하지 않고 UNSURE_EXTRA_SEC초 동안 더 보면서,
+       새로 들어온 사진을 포함한 최근 VOTE_FRAMES장으로 다시 투표한다.
+    나중에 ROS 노드에서도 이 함수를 그대로 쓴다."""
+    results = []
+    extra_until = None                           # "더 보기"를 언제까지 할지 (아직 안 시작)
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            continue                             # 한 장 못 읽으면 다음 장
+        if save and not results:                 # 첫 장만 저장
+            save_snapshot(draw_roi(frame), "color")
+        color, r, b = detect_color(frame)
+        results.append(color)
+        print(f"{len(results):2d}장: {color}  (빨강 {r:.1%}, 파랑 {b:.1%})")
+        if len(results) < cfg.VOTE_FRAMES:
+            continue                             # 아직 투표할 만큼 안 모임
+        final = decide_color(results[-cfg.VOTE_FRAMES:])  # 최근 VOTE_FRAMES장으로 투표
+        if final is not None:
+            return final                         # 확실하면 바로 확정
+        if extra_until is None:                  # 처음 애매해진 순간
+            extra_until = time.time() + cfg.UNSURE_EXTRA_SEC
+            print(f"애매함: {cfg.UNSURE_EXTRA_SEC}초 더 보고 판단합니다")
+        elif time.time() >= extra_until:
+            return None                          # 더 봤는데도 애매하면 모름
+
+
 def run_on_camera(source=None, save=False):
-    """카메라로 VOTE_FRAMES장을 보고 최종 색을 정한다. Ctrl+C로 안전하게 끝난다.
+    """카메라로 최종 색을 정해 출력한다. Ctrl+C로 안전하게 끝난다.
     save=True면 첫 장을 사진으로 저장한다 (노란 네모 = 색을 보는 영역)."""
     cap = open_camera(source)
     if not cap.isOpened():
@@ -126,17 +155,7 @@ def run_on_camera(source=None, save=False):
         return
     try:
         skip_warmup(cap)                         # 처음 몇 장은 버림 (색이 흔들리는 구간)
-        results = []
-        while len(results) < cfg.VOTE_FRAMES:
-            ok, frame = cap.read()
-            if not ok:
-                continue                         # 한 장 못 읽으면 다음 장
-            if save and not results:             # 첫 장만 저장
-                save_snapshot(draw_roi(frame), "color")
-            color, r, b = detect_color(frame)
-            results.append(color)
-            print(f"{len(results):2d}장: {color}  (빨강 {r:.1%}, 파랑 {b:.1%})")
-        print("최종 결정:", decide_color(results))
+        print("최종 결정:", read_color(cap, save))
     except KeyboardInterrupt:
         print("\nCtrl+C: 종료합니다")
     finally:
