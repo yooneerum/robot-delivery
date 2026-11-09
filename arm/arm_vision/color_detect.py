@@ -1,0 +1,105 @@
+# arm/arm_vision/color_detect.py  ← B 담당
+# [작업 1.7] 자동차 바구니에 붙은 포스트잇 색(빨강/파랑)을 알아내는 코드.
+# 관련 감점: 포스트잇 색 오인식 -20
+#   → 애매하면 "모름(None)"을 돌려주고, 여러 장을 보고 확실할 때만 색을 확정한다.
+#
+# 아직 ROS는 쓰지 않는다. 나중에 ROS 노드에서 이 함수들을 가져다 쓴다.
+#
+# 사용 예 (이 PC나 Pi에서):
+#   python color_detect.py 사진1.jpg 사진2.jpg   ← 사진 파일로 시험
+#   python color_detect.py --camera 0            ← 카메라로 시험 (Ctrl+C로 종료)
+
+import sys
+
+import cv2           # OpenCV: 사진·카메라를 다루는 라이브러리
+import numpy as np   # 숫자 배열 계산용
+
+import color_config as cfg  # 같은 폴더의 설정 파일 (색 범위 등 숫자 모음)
+
+RED = "RED"
+BLUE = "BLUE"
+
+
+def crop_roi(frame):
+    """화면에서 바구니가 보이는 부분(ROI)만 잘라낸다."""
+    h, w = frame.shape[:2]                     # 사진의 세로·가로 크기
+    left, top, right, bottom = cfg.ROI          # 비율(0~1)로 적힌 영역
+    return frame[int(top * h):int(bottom * h), int(left * w):int(right * w)]
+
+
+def color_mask(hsv, ranges):
+    """HSV 사진에서 주어진 색 범위에 들어가는 점만 흰색(255)으로 표시한 그림을 만든다."""
+    mask = np.zeros(hsv.shape[:2], dtype=np.uint8)  # 처음엔 전부 검은색
+    for low, high in ranges:
+        mask |= cv2.inRange(hsv, np.array(low), np.array(high))  # 범위 안이면 흰색으로
+    return mask
+
+
+def detect_color(frame):
+    """사진 한 장을 보고 "RED" / "BLUE" / None(모름)과 각 색의 비율을 돌려준다."""
+    roi = crop_roi(frame)
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)   # 색 판단이 쉬운 HSV 방식으로 바꿈
+    blur = cv2.GaussianBlur(hsv, (5, 5), 0)      # 자잘한 잡티를 흐리게 해서 줄임
+
+    total = blur.shape[0] * blur.shape[1]        # 전체 점(픽셀) 개수
+    red_ratio = cv2.countNonZero(color_mask(blur, cfg.RED_RANGES)) / total
+    blue_ratio = cv2.countNonZero(color_mask(blur, cfg.BLUE_RANGES)) / total
+
+    # 빨강이 충분히 보이고, 파랑보다 확실히 많을 때만 빨강
+    if red_ratio >= cfg.MIN_AREA_RATIO and red_ratio >= blue_ratio * cfg.WIN_RATIO:
+        return RED, red_ratio, blue_ratio
+    # 파랑도 같은 방식
+    if blue_ratio >= cfg.MIN_AREA_RATIO and blue_ratio >= red_ratio * cfg.WIN_RATIO:
+        return BLUE, red_ratio, blue_ratio
+    return None, red_ratio, blue_ratio           # 애매하면 모른다고 한다
+
+
+def decide_color(results):
+    """여러 장의 결과를 모아 최종 색을 정한다. 기준 장수를 못 넘으면 None."""
+    for color in (RED, BLUE):
+        if results.count(color) >= cfg.VOTE_REQUIRED:
+            return color
+    return None
+
+
+def run_on_images(paths):
+    """사진 파일들로 시험한다."""
+    for path in paths:
+        frame = cv2.imread(path)
+        if frame is None:
+            print(f"{path}: 사진을 열 수 없음")
+            continue
+        color, r, b = detect_color(frame)
+        print(f"{path}: {color}  (빨강 {r:.1%}, 파랑 {b:.1%})")
+
+
+def run_on_camera(index):
+    """카메라로 VOTE_FRAMES장을 보고 최종 색을 정한다. Ctrl+C로 안전하게 끝난다."""
+    cap = cv2.VideoCapture(index)                # TODO: 실기 확인 필요 (카메라 번호 / 장치 경로)
+    if not cap.isOpened():
+        print("카메라를 열 수 없음")
+        return
+    try:
+        results = []
+        while len(results) < cfg.VOTE_FRAMES:
+            ok, frame = cap.read()
+            if not ok:
+                continue                         # 한 장 못 읽으면 다음 장
+            color, r, b = detect_color(frame)
+            results.append(color)
+            print(f"{len(results):2d}장: {color}  (빨강 {r:.1%}, 파랑 {b:.1%})")
+        print("최종 결정:", decide_color(results))
+    except KeyboardInterrupt:
+        print("\nCtrl+C: 종료합니다")
+    finally:
+        cap.release()                            # 어떤 경우에도 카메라를 놓아준다
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if len(args) == 2 and args[0] == "--camera":
+        run_on_camera(int(args[1]))
+    elif args:
+        run_on_images(args)
+    else:
+        print("사용법: python color_detect.py 사진.jpg ...  또는  python color_detect.py --camera 0")
