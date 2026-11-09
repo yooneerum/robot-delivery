@@ -1,0 +1,14 @@
+# Dockerfile.arm 전용 제외 목록 (BuildKit은 Dockerfile 옆의 <이름>.dockerignore 를 쓴다)
+# 로봇팔 이미지에 필요 없는 것은 넣지 않는다
+
+.git
+.github
+car/
+recovered/
+docker/
+
+# 실행 중에 생기는 파일
+**/__pycache__/
+**/*.pyc
+**/logs/
+**/*.db3
