@@ -8,7 +8,8 @@
   3) 팔을 옮기며 화면 글자를 본다:  [찾음] 가운데 (x, y) / [못 찾음]
      좋은 자세: 카메라가 바구니를 '위에서' 내려다보고, 바구니가 화면 가운데쯤에 통째로, 주변 여유와 함께 보임
   4) [찾음] 이 계속 나오는 자리에서 Enter → above_basket 저장 → 팔에 힘이 들어감
-최근 화면은 arm/arm_control/snapshots/live_basket.jpg 에 계속 저장된다 (초록 네모 = 찾은 바구니).
+실시간 화면: PC 브라우저에서 http://192.168.0.114:8080 (초록 네모 = 찾은 바구니)
+최근 화면은 arm/arm_control/snapshots/live_basket.jpg 에도 계속 저장된다.
 
 저장한 뒤 할 것: basket, far_basket 다시 티칭 → scripts/teach_camera.py basket
 """
@@ -24,8 +25,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import cv2  # noqa: E402
 
 import arm_config as cfg  # noqa: E402
-from arm_eye import BallEye, draw_basket, find_basket_in  # noqa: E402
+from arm_eye import BallEye, annotate_basket  # noqa: E402
 from arm_motion import Arm  # noqa: E402
+from live_view import LiveView  # noqa: E402
 
 ARM_JOINTS = [1, 2, 3, 4, 5]
 OUT = Path(__file__).resolve().parent.parent / "snapshots" / "live_basket.jpg"
@@ -47,6 +49,7 @@ def enter_pressed(wait_sec):
 
 signal.signal(signal.SIGTERM, stop_signal)
 eye = BallEye()
+view = LiveView()          # PC 브라우저에서 http://192.168.0.114:8080 으로 실시간 화면
 arm = Arm(eye=eye)
 bot = arm.bot
 try:
@@ -66,8 +69,9 @@ try:
         if frame is None:
             print("  카메라 화면을 못 읽었습니다")
         else:
-            found = find_basket_in(frame)
-            cv2.imwrite(str(OUT), draw_basket(frame, found))
+            out, found = annotate_basket(frame)
+            view.update(out)
+            cv2.imwrite(str(OUT), out)
             if found is None:
                 found_streak = 0
                 print("  [못 찾음]")
@@ -92,4 +96,5 @@ finally:
     if OUT.exists():
         os.chmod(OUT, 0o666)
     arm.shutdown()
+    view.stop()
     eye.close()

@@ -37,6 +37,11 @@ from color_detect import color_mask, decide_color, detect_color, open_camera, sk
 COLOR_NAME = {"RED": "red", "BLUE": "blue"}
 
 
+def blur_color(frame):
+    """색을 보기 전에 잔잔한 잡티를 흐리게"""
+    return cv2.GaussianBlur(frame, (5, 5), 0)
+
+
 def find_basket_in(frame):
     """사진 한 장에서 바구니를 찾는다. 돌려주는 값: (가운데 x, 가운데 y, 바구니 네 꼭짓점) 또는 None"""
     h, w = frame.shape[:2]
@@ -53,6 +58,11 @@ def find_basket_in(frame):
     # 바깥 윤곽만 보면 자동차 몸체 경계선과 바구니가 한 덩어리로 붙어 '너무 큼'으로 걸러진다
     # (2026-11-09 실기) → 안쪽 윤곽까지 모두 후보로 본다
     contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+
+    # 빨강 또는 파랑인 점 (B의 색 범위) — 바구니 안 반쪽 공을 확인하는 데 쓴다
+    hsv = cv2.cvtColor(blur_color(frame), cv2.COLOR_BGR2HSV)
+    colored = color_mask(hsv, vision_cfg.RED_RANGES) | color_mask(hsv, vision_cfg.BLUE_RANGES)
+
     best = None
     for c in contours:
         # 선이 조금 끊겨 있어도 되도록, 덩어리를 감싸는 볼록한 테두리(hull)로 본다
@@ -65,6 +75,12 @@ def find_basket_in(frame):
             continue                                         # 너무 길쭉하면 바구니가 아님
         if area / (bw * bh) < 0.7:
             continue                                         # 네모를 잘 채우지 못하면 (삼각형 등) 아님
+        # 네모 안에 빨강/파랑(반쪽 공)이 충분히 있어야 바구니
+        inside = np.zeros(edges.shape, np.uint8)
+        cv2.drawContours(inside, [hull], -1, 255, -1)
+        color_ratio = cv2.countNonZero(colored & inside) / max(1.0, area)
+        if color_ratio < cfg.BASKET_MIN_COLOR_RATIO:
+            continue
         if best is None or area > best[0]:
             corners = cv2.boxPoints(((cx, cy), (bw, bh), _angle)).astype(int)
             best = (area, cx, cy, corners)
@@ -133,6 +149,23 @@ def draw_basket(frame, found):
         cv2.drawContours(out, [corners], -1, (0, 255, 0), 2)
         cv2.circle(out, (int(cx), int(cy)), 6, (0, 255, 0), -1)
     return out
+
+
+def annotate_basket(frame):
+    """실시간 화면용: 바구니 네모·가운데·색을 그린 복사본과 찾은 결과를 돌려준다.
+    (글자는 OpenCV 가 한글을 못 그려서 영어로 쓴다)"""
+    found = find_basket_in(frame)
+    out = draw_basket(frame, found)
+    h, w = out.shape[:2]
+    cv2.drawMarker(out, (w // 2, h // 2), (255, 255, 255), cv2.MARKER_CROSS, 20, 1)   # 화면 가운데
+    if found is None:
+        text, color = "BASKET: NOT FOUND", (0, 0, 255)
+    else:
+        ball = basket_color_in(frame)
+        text, color = f"BASKET ({found[0]:.0f},{found[1]:.0f})  color: {ball}", (0, 255, 0)
+    cv2.rectangle(out, (0, 0), (w, 30), (0, 0, 0), -1)
+    cv2.putText(out, text, (8, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.65, color, 2)
+    return out, found
 
 
 class BallEye:
