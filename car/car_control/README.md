@@ -22,6 +22,7 @@ car_control/
 ├── launch/car_control.launch.py   # 카메라 + 모터 컨트롤러 + drive_node
 └── car_control/
     ├── drive_node.py     # 상태 관리 + 차선 추종 → /controller/cmd_vel
+    ├── sign_bridge_test.py  # [시험용] 원본 yolov5 → /car/sign 등 (launch signs:=true)
     ├── lane_detector.py  # 원본 lane_detect.py 의 LaneDetector 정리본
     ├── pid.py
     ├── config.py         # 실측해서 바꿀 숫자 전부 (속도, PID, 시간, 버튼 ID)

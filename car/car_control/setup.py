@@ -23,6 +23,7 @@ setup(
     entry_points={
         'console_scripts': [
             'drive_node = car_control.drive_node:main',
+            'sign_bridge_test = car_control.sign_bridge_test:main',
         ],
     },
 )

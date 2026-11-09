@@ -1,0 +1,37 @@
+{
+  "robot": "so101",
+  "source": "ArmStudio 캘리브레이션",
+  "savedAt": "2026-11-04T03:23:11.230Z",
+  "joints": {
+    "1": {
+      "min": 808,
+      "max": 3253,
+      "homing_offset": -1824
+    },
+    "2": {
+      "min": 829,
+      "max": 3199,
+      "homing_offset": 1710
+    },
+    "3": {
+      "min": 874,
+      "max": 3110,
+      "homing_offset": -1427
+    },
+    "4": {
+      "min": 824,
+      "max": 3178,
+      "homing_offset": 1660
+    },
+    "5": {
+      "min": 0,
+      "max": 4095,
+      "homing_offset": 1894
+    },
+    "6": {
+      "min": 2030,
+      "max": 3551,
+      "homing_offset": 1293
+    }
+  }
+}

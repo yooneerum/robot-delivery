@@ -1,0 +1,12 @@
+# Python 실행 중에 자동으로 생기는 파일
+__pycache__/
+*.pyc
+
+# 녹화 파일 (크고 시험마다 바뀜)
+data/recordings/*.json
+
+# 확인용 카메라 사진
+snapshots/
+
+# 자세 파일을 고치기 전에 남긴 백업
+data/*.bak*

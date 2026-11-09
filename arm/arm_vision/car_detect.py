@@ -1,0 +1,312 @@
+# arm/arm_vision/car_detect.py  ← B 담당
+# [작업 1.6] 상차 구역에 도착한 자동차를 로봇팔 카메라로 "스스로" 감지한다 (로봇 규정 3: 사람이 시작 신호를 주지 않음).
+#
+# 방법: "빈 도로 사진과 비교하기"
+#   1) 프로그램을 켜면 처음 LEARN_FRAMES장(자동차가 없는 빈 도로)을 모아 기준 사진으로 기억한다.
+#   2) 그다음 사진마다 기준 사진과 비교해서, 감지 영역(CAR_ROI) 중 많이 달라진 부분의 비율을 잰다.
+#   3) 그 비율이 CAR_AREA_RATIO 이상인 상태가 CONFIRM_SEC초 동안 계속되면 "자동차 도착"으로 판단한다.
+#      (장 수가 아니라 시간으로 센다: 카메라는 1초에 30장쯤 찍어서, 5장이면 0.17초라 손만 넣어도 넘어감)
+#   4) 추가 확인: 달라진 곳 안에 "반쪽 공(빨강/파랑)"이 보여야 자동차로 인정한다 (CHECK_BALL).
+#      (2026-11-09 팀 결정: 바구니는 찾지 않고 바구니 안 반쪽 공으로 판단 — A의 임시 감지와 같은 기준)
+#      손·팔·검은 옷·그림자에는 빨강/파랑 동그란 덩어리가 없어서 걸러진다.
+#   - 자동차 모양·색을 몰라도 되고, 그리퍼 날처럼 늘 보이는 것은 기준 사진에 들어가서 무시된다.
+#   - 자동차가 없을 때는 기준 사진을 아주 천천히 갱신해서, 조명이 조금씩 바뀌어도 따라간다.
+#
+# 주의:
+#   - 로봇팔이 "대기 자세"로 가만히 있을 때만 맞다. 팔이 움직이면 화면 전체가 바뀌어서 감지가 틀린다.
+#   - 켤 때 카메라 아래에 자동차·사람 손이 없어야 한다 (그게 기준 사진이 되므로).
+#
+# 사용 예 (로봇팔 Docker 컨테이너 안):
+#   python3 car_detect.py --camera           ← 빈 도로를 기억한 뒤, 자동차가 오면 "자동차 도착!" 출력
+#   python3 car_detect.py --camera --save    ← 도착 순간 사진 저장 (달라진 곳을 빨갛게 표시)
+#   python3 car_detect.py --camera --stop    ← 도착하면 정지 요청(/arm/stop_request)도 실제로 보냄 (ROS 2 필요)
+#   python3 car_detect.py --camera --debug   ← 공을 못 잡을 때: 3초마다 "왜 탈락했는지" 출력 + 사진 저장
+#   python3 car_detect.py --camera --view    ← 내 컴퓨터에 카메라 창 (바뀐 곳 빨강, 공 초록 동그라미, 상태 글자)
+#                                              도착해도 안 끝나고, 자동차가 떠나면 다시 기다림 (Ctrl+C로 종료)
+# 끝낼 때는 Ctrl+C
+#
+# A(연주)의 run_mission.py에서 쓰는 법 (카메라는 A의 BallEye가 이미 열어 둔 것을 같이 쓴다):
+#   detector = CarDetector()
+#   detector.learn(eye.frames(LEARN_FRAMES))     ← 대기 자세 + 자동차 없을 때 빈 도로 기억
+#   detector.update(eye.frame())[0]              ← 도착했는지 (1.5초 확인 포함, 한 번 True면 reset() 전까지 True)
+#   detector.present(eye.frame())                ← 지금 자동차가 있는지 (떠났는지 볼 때)
+#   detector.reset()                             ← 자동차가 떠난 뒤 다음 자동차를 기다리기 전에
+
+import sys
+import time
+
+import cv2
+import numpy as np
+
+import color_config as color_cfg   # 공 색 범위 (색 인식과 같은 기준)
+from color_detect import BLUE, RED, color_mask, open_camera, save_snapshot, skip_warmup  # 카메라 열기·사진 저장은 색 인식과 같이 쓴다
+
+# ===== 자동차 감지 설정 (실측해서 바꿀 값) =====
+LEARN_FRAMES = 20          # 빈 도로 기준 사진을 만들 때 모을 장수
+DIFF_THRESHOLD = 35        # 기준 사진과 밝기 차이가 이보다 크면 "달라진 점"  # TODO: 실기 확인 필요
+CAR_AREA_RATIO = 0.05      # 감지 영역의 이 비율(5%) 이상이 달라지면 "자동차 같음"  # TODO: 실기 확인 필요
+                           # 트랙 바닥이 검정이라 검은 차체는 거의 안 바뀜 → 낮게 둠 (손 등은 반쪽 공 확인이 거름)
+CONFIRM_SEC = 1.5          # "자동차 같음"이 이 시간(초) 동안 계속돼야 도착으로 확정 (잠깐 지나가는 손·그림자 무시)
+                           # 너무 길면 자동차가 그만큼 더 지나가서 멈춤 → C의 APPROACH 속도와 맞춰 조정  # TODO: 실기 확인 필요
+BG_UPDATE_RATE = 0.02      # 자동차가 없을 때 기준 사진을 새 사진 쪽으로 얼마나 섞을지 (조명 변화 따라가기)
+CAR_ROI = (0.0, 0.0, 1.0, 1.0)  # 감지 영역 (왼쪽, 위, 오른쪽, 아래 비율). 자동차가 들어오는 도로 부분  # TODO: 실기 확인 필요
+
+# ===== 반쪽 공 확인 설정 (자동차가 들어오면 바구니 안 반쪽 공이 카메라에 보임) =====
+CHECK_BALL = True          # True면 반쪽 공(빨강/파랑)이 보여야 도착. 문제 생기면 False로 끄면 화면 변화만 봄
+CAR_BALL_MIN_AREA_PX = 1500  # 공 덩어리가 이 넓이(픽셀) 이상이어야 함 (A와 같은 값: 자동차 빨간 LED 거르기)  # TODO: 실기 확인 필요
+CAR_RED_S_MIN = 145        # 빨간 덩어리는 가운데 진하기(S)가 이 이상이어야 공. 2026-11-09 실측: 빨간 공 178, 손 98~117 → 중간값  # TODO: 경기장 조명에서 다시 확인
+CAR_BALL_MAX_AREA_PX = 30000  # 이보다 크면 공이 아님 (카메라 바로 앞의 손 등)  # TODO: 실기 확인 필요
+CAR_BALL_MIN_FILL = 0.15   # 덩어리가 자기를 감싸는 원을 이만큼 채워야 함. 대기 자세는 비스듬히 봐서 바구니 벽에 가려
+                           # 공 윗부분만 초승달처럼 보임 (실측 0.26~0.27) → 아주 낮게 둠. 가는 선·끈 정도만 거름
+PRINT_INTERVAL_SEC = 0.5   # 카메라 시험 때 상태를 몇 초마다 보여 줄지
+
+
+def to_gray(frame):
+    """비교하기 쉽게 흑백 + 살짝 흐리게 (자잘한 잡티·카메라 떨림 줄이기)."""
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    return cv2.GaussianBlur(gray, (21, 21), 0)
+
+
+def roi_slice(shape):
+    """CAR_ROI 비율을 실제 픽셀 범위로 바꾼다."""
+    h, w = shape[:2]
+    left, top, right, bottom = CAR_ROI
+    return slice(int(top * h), int(bottom * h)), slice(int(left * w), int(right * w))
+
+
+def find_ball(frame, changed_mask=None, report=None):
+    """사진에서 반쪽 공(빨강/파랑)을 찾는다. 찾으면 ("RED"/"BLUE", x, y, 반지름), 없으면 None.
+    changed_mask를 주면 "달라진 곳" 근처에서만 찾는다 (늘 있는 빨강·파랑 물건은 제외).
+    색 범위는 B의 color_config(RED_RANGES / BLUE_RANGES)를 같이 쓴다.
+    report에 빈 리스트를 주면 큰 덩어리마다 "왜 통과/탈락했는지"를 글로 채운다 (--debug)."""
+    hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)
+    near = None
+    if changed_mask is not None:
+        near = cv2.dilate(changed_mask, np.ones((15, 15), np.uint8))   # 달라진 곳을 조금 넓혀서 테두리까지 포함
+    best, best_area = None, 0.0
+    for color, ranges in ((RED, color_cfg.RED_RANGES), (BLUE, color_cfg.BLUE_RANGES)):
+        mask = color_mask(hsv, ranges)                       # 그 색인 점만 흰색으로
+        if near is not None:
+            mask = cv2.bitwise_and(mask, near)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))   # 자잘한 점 지우기
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for c in sorted(contours, key=cv2.contourArea, reverse=True):
+            area = cv2.contourArea(c)
+            (x, y), r = cv2.minEnclosingCircle(c)
+            fill = area / (np.pi * r * r) if r > 0 else 0.0
+            blob = np.zeros(mask.shape, np.uint8)
+            cv2.drawContours(blob, [c], -1, 255, -1)
+            h_med, s_med, v_med = (int(np.median(hsv[..., i][blob > 0])) for i in range(3))   # 덩어리 가운데 색
+            if area < CAR_BALL_MIN_AREA_PX:
+                reason = f"너무 작음 (기준 {CAR_BALL_MIN_AREA_PX} 이상)"        # 빨간 LED 등
+            elif area > CAR_BALL_MAX_AREA_PX:
+                reason = f"너무 큼 (기준 {CAR_BALL_MAX_AREA_PX} 이하)"          # 카메라 앞의 손 등
+            elif fill < CAR_BALL_MIN_FILL:
+                reason = f"덜 동그람 (기준 {CAR_BALL_MIN_FILL} 이상)"           # 팔·옷
+            elif color == RED and s_med < CAR_RED_S_MIN:
+                reason = f"빨강이 옅음 (진하기 기준 {CAR_RED_S_MIN} 이상, 손·피부)"
+            else:
+                reason = "통과"
+            if report is not None and area >= 200 and len(report) < 6:
+                report.append(f"{color} 덩어리: 넓이 {int(area)}px, 동그란 정도 {fill:.2f}, "
+                              f"색 H {h_med} S {s_med} V {v_med}, 위치 ({int(x)}, {int(y)}) → {reason}")
+            if reason != "통과":
+                continue
+            if area > best_area:
+                best, best_area = (color, int(x), int(y), int(r)), area   # 가장 큰 것 하나
+    return best
+
+
+class CarDetector:
+    """빈 도로 사진과 비교해서 자동차 도착을 판단한다."""
+
+    def __init__(self):
+        self.background = None      # 빈 도로 기준 사진 (흑백, 소수점 값)
+        self.streak = 0             # "자동차 같음"이 몇 장 연속인지 (화면 표시용)
+        self.since = None           # "자동차 같음"이 처음 시작된 시각 (초)
+        self.ball = None            # 마지막으로 찾은 반쪽 공 (색, x, y, 반지름) — 표시용
+        self.arrived = False        # 도착으로 확정했는지
+
+    def learn(self, frames):
+        """빈 도로 사진 여러 장의 평균을 기준 사진으로 기억한다."""
+        grays = [to_gray(f).astype(np.float32) for f in frames]
+        self.background = np.mean(grays, axis=0)
+        self.streak, self.since, self.arrived = 0, None, False
+
+    def changed_ratio(self, frame):
+        """감지 영역 중 기준 사진과 많이 달라진 점의 비율 (0~1)과 달라진 점 표시 그림."""
+        gray = to_gray(frame).astype(np.float32)
+        diff = cv2.absdiff(gray, self.background)
+        mask = (diff > DIFF_THRESHOLD).astype(np.uint8) * 255
+        ys, xs = roi_slice(mask.shape)
+        area = mask[ys, xs]
+        return cv2.countNonZero(area) / area.size, mask
+
+    def held_sec(self, now=None):
+        """"자동차 같음"이 지금까지 몇 초째 계속되는지."""
+        if self.since is None:
+            return 0.0
+        return (time.time() if now is None else now) - self.since
+
+    def update(self, frame, now=None):
+        """사진 한 장을 넣고 (지금 도착 확정인지, 달라진 비율)을 돌려준다. now: 찍은 시각(초), 시험용."""
+        now = time.time() if now is None else now
+        if self.background is None:
+            raise RuntimeError("먼저 learn()으로 빈 도로를 기억해야 해요")
+        ratio, mask = self.changed_ratio(frame)
+        big_change = ratio >= CAR_AREA_RATIO
+        self.ball = find_ball(frame, mask) if (big_change and CHECK_BALL) else None
+        car_like = big_change and (self.ball is not None or not CHECK_BALL)   # 크게 바뀜 + 반쪽 공
+        if car_like:
+            self.streak += 1
+            if self.since is None:
+                self.since = now         # "자동차 같음"이 시작된 시각 기억
+        else:
+            self.streak, self.since = 0, None   # 한 장이라도 끊기면 처음부터 다시 셈
+        if not big_change:
+            # 자동차가 없을 때만 기준 사진을 아주 조금씩 새 사진에 맞춤 (조명이 서서히 바뀌는 것 따라가기)
+            cv2.accumulateWeighted(to_gray(frame).astype(np.float32), self.background, BG_UPDATE_RATE)
+        if self.since is not None and now - self.since >= CONFIRM_SEC:
+            self.arrived = True
+        return self.arrived, ratio
+
+    def present(self, frame):
+        """지금 이 사진에 자동차가 있어 보이는지만 본다 (시간 확인 없음, 기준 사진도 안 바꿈).
+        자동차가 "떠났는지" 볼 때 쓴다: update()는 한 번 도착하면 reset() 전까지 계속 True라서."""
+        if self.background is None:
+            raise RuntimeError("먼저 learn()으로 빈 도로를 기억해야 해요")
+        ratio, mask = self.changed_ratio(frame)
+        if ratio < CAR_AREA_RATIO:
+            return False                                   # 거의 안 바뀜 → 자동차 없음
+        return (not CHECK_BALL) or find_ball(frame, mask) is not None
+
+    def reset(self):
+        """자동차가 떠난 뒤 다음 자동차를 기다릴 때 쓴다 (기준 사진은 그대로)."""
+        self.streak, self.since, self.arrived = 0, None, False
+
+
+def draw_changes(frame, mask, ball=None):
+    """달라진 곳을 빨갛게 덮고, 감지 영역을 노란 네모로, 찾은 반쪽 공을 초록 동그라미로 그린 복사본."""
+    out = frame.copy()
+    out[mask > 0] = (0.5 * out[mask > 0] + 0.5 * np.array([0, 0, 255])).astype(np.uint8)
+    ys, xs = roi_slice(out.shape)
+    cv2.rectangle(out, (xs.start, ys.start), (xs.stop - 1, ys.stop - 1), (0, 255, 255), 2)
+    if ball is not None:
+        _, x, y, r = ball
+        cv2.circle(out, (x, y), r, (0, 255, 0), 3)           # 반쪽 공 = 초록 동그라미
+    return out
+
+
+def draw_status(frame, det, ratio, arrived, now):
+    """--view 화면: 바뀐 곳(빨강)·공(초록 동그라미) 위에 상태 글자를 얹은 그림.
+    (OpenCV 글자는 한글이 안 나와서 영어로 쓴다)"""
+    out = draw_changes(frame, det.changed_ratio(frame)[1], det.ball)
+    ball = det.ball[0] if det.ball is not None else "none"
+    if arrived:
+        line, color = "CAR ARRIVED", (0, 255, 0)
+    elif det.since is not None:
+        line, color = f"car? {det.held_sec(now):.1f}/{CONFIRM_SEC}s", (0, 255, 255)
+    else:
+        line, color = "waiting for car", (255, 255, 255)
+    cv2.rectangle(out, (0, 0), (out.shape[1], 62), (0, 0, 0), -1)          # 글자 뒤 검은 띠
+    cv2.putText(out, line, (10, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
+    cv2.putText(out, f"changed {ratio:.0%} (need {CAR_AREA_RATIO:.0%})  ball: {ball}", (10, 52),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
+    return out
+
+
+def run_on_camera(save=False, send_stop=False, debug=False, view=None):
+    """빈 도로를 기억한 뒤 자동차를 기다린다. Ctrl+C로 안전하게 끝난다.
+    view(camera_stream.LiveView)를 주면 내 컴퓨터로 화면을 보내고, 도착해도 끝내지 않고
+    자동차가 떠나면 다시 기다린다 (여러 번 시험하기 좋게)."""
+    comm = None
+    if send_stop:                                   # --stop: 실제로 정지 요청을 보낼 때만 ROS 2를 켬
+        import rclpy
+        from arm_comm import ArmComm
+        rclpy.init()
+        comm = ArmComm()
+    cap = open_camera()
+    if not cap.isOpened():
+        print("카메라를 열 수 없음")
+        return
+    try:
+        skip_warmup(cap)
+        print(f"빈 도로 기억 중... 카메라 아래에 자동차·손이 없게 해 주세요 ({LEARN_FRAMES}장)")
+        frames = []
+        while len(frames) < LEARN_FRAMES:
+            ok, f = cap.read()
+            if ok:
+                frames.append(f)
+                if view is not None:
+                    view.update(f)
+        det = CarDetector()
+        det.learn(frames)
+        print("기억 완료. 자동차를 기다립니다 (Ctrl+C로 종료)")
+        next_print = 0.0
+        next_debug = 0.0
+        next_view = 0.0
+        announced = False   # "자동차 도착!"을 이미 알렸는지 (--view에서 계속 돌 때)
+        gone = 0            # --view: 자동차가 안 보인 장 수 (떠났는지 판단)
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                continue
+            arrived, ratio = det.update(frame)
+            now = time.time()
+            if now >= next_print:
+                print(f"달라진 비율 {ratio:.1%} (기준 {CAR_AREA_RATIO:.0%}, {det.held_sec(now):.1f}초째 / {CONFIRM_SEC}초 필요, "
+                      f"반쪽 공 {det.ball[0] if det.ball is not None else '안 보임'})")
+                next_print = now + PRINT_INTERVAL_SEC
+            if debug and now >= next_debug:             # --debug: 3초마다 공 판정 이유 + 사진 저장
+                report = []
+                mask = det.changed_ratio(frame)[1]
+                ball = find_ball(frame, mask, report)
+                hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+                print("  [debug] " + ("\n  [debug] ".join(report) if report else
+                      "빨강/파랑 덩어리 없음 → 색 기준(color_config의 RED/BLUE_RANGES) 밖일 수 있음"))
+                cy, cx = frame.shape[0] // 2, frame.shape[1] // 2
+                h_, s_, v_ = (int(v) for v in hsv[cy, cx])
+                print(f"  [debug] 화면 가운데 점 색: H {h_}, S {s_}, V {v_}  (공을 화면 가운데에 두면 공 색이 나옴)")
+                save_snapshot(draw_changes(frame, mask, ball), "car_debug")
+                next_debug = now + 3.0
+            if view is not None and now >= next_view:   # 1초에 15장까지만 그려서 보냄
+                view.update(draw_status(frame, det, ratio, arrived, now))
+                next_view = now + 1 / 15
+            if arrived and not announced:
+                print("자동차 도착!")
+                announced = True
+                if save:
+                    save_snapshot(draw_changes(frame, det.changed_ratio(frame)[1], det.ball), "car_arrived")
+                if comm is not None:
+                    comm.request_stop()             # 1.8 통신: 정지 요청
+                if view is None:
+                    break                           # 화면 보기가 아니면 여기서 끝
+            if arrived and view is not None:        # --view: 자동차가 떠나면 다시 기다림
+                gone = 0 if det.present(frame) else gone + 1
+                if gone >= 15:
+                    print("자동차가 떠났어요. 다시 기다립니다")
+                    det.reset()
+                    announced, gone = False, 0
+    except KeyboardInterrupt:
+        print("\nCtrl+C: 종료합니다")
+    finally:
+        cap.release()                               # 어떤 경우에도 카메라를 놓아준다
+        if view is not None:
+            view.stop()
+        if comm is not None:
+            import rclpy
+            comm.destroy_node()
+            if rclpy.ok():
+                rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if args and args[0] == "--camera":
+        live = None
+        if "--view" in args:                        # --view: 내 컴퓨터로 카메라 화면 보내기 (시험용)
+            from camera_stream import LiveView
+            live = LiveView(lan="--lan" in args)
+        run_on_camera(save="--save" in args, send_stop="--stop" in args, debug="--debug" in args, view=live)
+    else:
+        print("사용법: python3 car_detect.py --camera [--save] [--stop] [--debug] [--view [--lan]]")
