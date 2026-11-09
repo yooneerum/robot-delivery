@@ -16,6 +16,10 @@ _FALLBACK = dict(
     TOPIC_CAR_STOPPED='/car/stopped',
     TOPIC_LOAD_ACK='/car/load_ack',
     TOPIC_LED_CMD='/led_cmd',
+    TOPIC_SIGN='/car/sign',
+    TOPIC_CROSSWALK='/car/crosswalk',
+    TOPIC_TRAFFIC='/car/traffic',
+    TOPIC_ARROW='/car/arrow',
 )
 
 _FOLDERS = ('team_interfaces', 'interfaces')   # TODO: B가 이름을 바꾸면 'interfaces'는 지운다
