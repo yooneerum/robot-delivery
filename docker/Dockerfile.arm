@@ -1,0 +1,28 @@
+# 로봇팔 이미지 team/arm (A 관리)
+# - 라즈베리파이 5(ARM64)에서 ROS 2 Humble을 쓰기 위한 이미지
+# - 바탕: 이전 실습 so101-lab의 docker/Dockerfile (ros:humble-ros-base + OpenCV + pyserial)
+# - ros:humble-ros-base는 arm64·amd64 둘 다 있어서 PC에서도 같은 파일로 빌드된다
+FROM ros:humble-ros-base
+
+# 로봇팔(soarm SDK)에 필요한 것: pyserial
+# 카메라 색 인식(B)에 필요한 것: OpenCV, numpy
+# TODO: B가 필요한 라이브러리를 더 알려 주면 여기에 추가
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        python3-pip python3-serial python3-opencv python3-numpy \
+    && rm -rf /var/lib/apt/lists/*
+
+# 팀 고유 ROS 도메인 번호 (CLAUDE.md: 4)
+ENV ROS_DOMAIN_ID=4
+
+# 팀 코드를 이미지 안에 넣는다 (매일 17:00 버전 이미지 = 그날 합친 코드)
+# 개발할 때는 compose가 Pi의 저장소 폴더를 같은 자리에 덮어 연결해서, git pull 만으로 코드가 바뀐다
+WORKDIR /root/robot-delivery
+COPY . .
+
+# 어느 폴더에서 실행해도 import soarm 이 되도록
+ENV PYTHONPATH=/root/robot-delivery/arm/arm_control
+
+# 컨테이너 안에서 bash를 열면 ROS 2 명령을 바로 쓸 수 있게
+RUN echo 'source /opt/ros/humble/setup.bash' >> /root/.bashrc
+
+CMD ["bash"]
