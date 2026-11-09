@@ -130,6 +130,13 @@ LIVE_VIEW_PORT = 8080
 LOADED_MIN_RATIO = 1.4         # 넣은 뒤 비율이 넣기 전의 이 배 이상이고
 LOADED_MIN_DELTA = 0.03        # 이만큼(화면 비율 3%) 이상 늘었으면 '들어감'
 
+# ===== 1.9 전체 순서 (scripts/run_mission.py) =====
+# 자동차가 왔는지: 대기 자세 카메라에 '반쪽 공이 든 바구니'가 이만큼 연속으로 보이면 도착으로 본다
+# (자동차 감지는 원래 B 담당 — B의 감지 코드가 생기면 run_mission.car_arrived 를 바꿔 끼운다)
+CAR_ARRIVE_FRAMES = 5          # TODO: 실기 확인 필요 (대기 자세에서 바구니가 보이기 시작하는 거리)
+CAR_LEAVE_FRAMES = 15          # 바구니가 이만큼 연속으로 안 보이면 자동차가 떠난 것
+CAR_LEAVE_TIMEOUT_SEC = 30.0   # 결과를 보낸 뒤 자동차가 떠나기를 최대 이만큼 기다린다
+
 # ===== 화살표 조절 (scripts/jog_pose.py) =====
 JOG_STEP_M = 0.005             # 화살표 한 번에 그리퍼 끝을 옮기는 거리 (5mm)
 # 공 집는 자세를 저장하면 '수직으로 이만큼 위'를 above_<색> 으로 자동 저장한다
