@@ -21,6 +21,8 @@
 #   python3 car_detect.py --camera --save    ← 도착 순간 사진 저장 (달라진 곳을 빨갛게 표시)
 #   python3 car_detect.py --camera --stop    ← 도착하면 정지 요청(/arm/stop_request)도 실제로 보냄 (ROS 2 필요)
 #   python3 car_detect.py --camera --debug   ← 공을 못 잡을 때: 3초마다 "왜 탈락했는지" 출력 + 사진 저장
+#   python3 car_detect.py --camera --view    ← 내 컴퓨터에 카메라 창 (바뀐 곳 빨강, 공 초록 동그라미, 상태 글자)
+#                                              도착해도 안 끝나고, 자동차가 떠나면 다시 기다림 (Ctrl+C로 종료)
 # 끝낼 때는 Ctrl+C
 #
 # A(연주)의 run_mission.py에서 쓰는 법 (카메라는 A의 BallEye가 이미 열어 둔 것을 같이 쓴다):
@@ -189,8 +191,28 @@ def draw_changes(frame, mask, ball=None):
     return out
 
 
-def run_on_camera(save=False, send_stop=False, debug=False):
-    """빈 도로를 기억한 뒤 자동차를 기다린다. Ctrl+C로 안전하게 끝난다."""
+def draw_status(frame, det, ratio, arrived, now):
+    """--view 화면: 바뀐 곳(빨강)·공(초록 동그라미) 위에 상태 글자를 얹은 그림.
+    (OpenCV 글자는 한글이 안 나와서 영어로 쓴다)"""
+    out = draw_changes(frame, det.changed_ratio(frame)[1], det.ball)
+    ball = det.ball[0] if det.ball is not None else "none"
+    if arrived:
+        line, color = "CAR ARRIVED", (0, 255, 0)
+    elif det.since is not None:
+        line, color = f"car? {det.held_sec(now):.1f}/{CONFIRM_SEC}s", (0, 255, 255)
+    else:
+        line, color = "waiting for car", (255, 255, 255)
+    cv2.rectangle(out, (0, 0), (out.shape[1], 62), (0, 0, 0), -1)          # 글자 뒤 검은 띠
+    cv2.putText(out, line, (10, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
+    cv2.putText(out, f"changed {ratio:.0%} (need {CAR_AREA_RATIO:.0%})  ball: {ball}", (10, 52),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
+    return out
+
+
+def run_on_camera(save=False, send_stop=False, debug=False, view=None):
+    """빈 도로를 기억한 뒤 자동차를 기다린다. Ctrl+C로 안전하게 끝난다.
+    view(camera_stream.LiveView)를 주면 내 컴퓨터로 화면을 보내고, 도착해도 끝내지 않고
+    자동차가 떠나면 다시 기다린다 (여러 번 시험하기 좋게)."""
     comm = None
     if send_stop:                                   # --stop: 실제로 정지 요청을 보낼 때만 ROS 2를 켬
         import rclpy
@@ -209,11 +231,16 @@ def run_on_camera(save=False, send_stop=False, debug=False):
             ok, f = cap.read()
             if ok:
                 frames.append(f)
+                if view is not None:
+                    view.update(f)
         det = CarDetector()
         det.learn(frames)
         print("기억 완료. 자동차를 기다립니다 (Ctrl+C로 종료)")
         next_print = 0.0
         next_debug = 0.0
+        next_view = 0.0
+        announced = False   # "자동차 도착!"을 이미 알렸는지 (--view에서 계속 돌 때)
+        gone = 0            # --view: 자동차가 안 보인 장 수 (떠났는지 판단)
         while True:
             ok, frame = cap.read()
             if not ok:
@@ -236,17 +263,30 @@ def run_on_camera(save=False, send_stop=False, debug=False):
                 print(f"  [debug] 화면 가운데 점 색: H {h_}, S {s_}, V {v_}  (공을 화면 가운데에 두면 공 색이 나옴)")
                 save_snapshot(draw_changes(frame, mask, ball), "car_debug")
                 next_debug = now + 3.0
-            if arrived:
+            if view is not None and now >= next_view:   # 1초에 15장까지만 그려서 보냄
+                view.update(draw_status(frame, det, ratio, arrived, now))
+                next_view = now + 1 / 15
+            if arrived and not announced:
                 print("자동차 도착!")
+                announced = True
                 if save:
                     save_snapshot(draw_changes(frame, det.changed_ratio(frame)[1], det.ball), "car_arrived")
                 if comm is not None:
                     comm.request_stop()             # 1.8 통신: 정지 요청
-                break
+                if view is None:
+                    break                           # 화면 보기가 아니면 여기서 끝
+            if arrived and view is not None:        # --view: 자동차가 떠나면 다시 기다림
+                gone = 0 if det.present(frame) else gone + 1
+                if gone >= 15:
+                    print("자동차가 떠났어요. 다시 기다립니다")
+                    det.reset()
+                    announced, gone = False, 0
     except KeyboardInterrupt:
         print("\nCtrl+C: 종료합니다")
     finally:
         cap.release()                               # 어떤 경우에도 카메라를 놓아준다
+        if view is not None:
+            view.stop()
         if comm is not None:
             import rclpy
             comm.destroy_node()
@@ -257,6 +297,10 @@ def run_on_camera(save=False, send_stop=False, debug=False):
 if __name__ == "__main__":
     args = sys.argv[1:]
     if args and args[0] == "--camera":
-        run_on_camera(save="--save" in args, send_stop="--stop" in args, debug="--debug" in args)
+        live = None
+        if "--view" in args:                        # --view: 내 컴퓨터로 카메라 화면 보내기 (시험용)
+            from camera_stream import LiveView
+            live = LiveView(lan="--lan" in args)
+        run_on_camera(save="--save" in args, send_stop="--stop" in args, debug="--debug" in args, view=live)
     else:
-        print("사용법: python3 car_detect.py --camera [--save] [--stop] [--debug]")
+        print("사용법: python3 car_detect.py --camera [--save] [--stop] [--debug] [--view [--lan]]")

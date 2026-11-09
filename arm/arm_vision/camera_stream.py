@@ -46,12 +46,20 @@ USE_TOKEN = False                  # --lan이면 True
 class LatestFrame:
     """카메라를 계속 읽으면서 가장 최근 사진(JPEG) 1장만 들고 있는다."""
 
-    def __init__(self, cap):
-        self.cap = cap
+    def __init__(self, cap=None):
+        self.cap = cap                  # None이면 다른 코드가 push()로 사진을 넣어 준다 (LiveView)
         self.jpeg = None
         self.count = 0                  # 지금까지 읽은 장 수 (새 사진인지 구분용)
         self.cond = threading.Condition()
         self.running = True
+
+    def push(self, frame):
+        """사진 한 장을 JPEG로 바꿔서 "가장 최근 사진"으로 둔다."""
+        ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+        if ok:
+            with self.cond:
+                self.jpeg, self.count = buf.tobytes(), self.count + 1
+                self.cond.notify_all()          # 기다리는 브라우저들에게 "새 사진 왔어" 알림
 
     def run(self):
         while self.running:
@@ -59,11 +67,7 @@ class LatestFrame:
             if not ok:
                 time.sleep(0.01)
                 continue
-            ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
-            if ok:
-                with self.cond:
-                    self.jpeg, self.count = buf.tobytes(), self.count + 1
-                    self.cond.notify_all()      # 기다리는 브라우저들에게 "새 사진 왔어" 알림
+            self.push(frame)
 
     def wait_new(self, last_count, timeout=1.0):
         """last_count 다음 사진이 올 때까지 기다렸다가 (사진, 번호)를 돌려준다."""
@@ -125,6 +129,40 @@ def my_ip():
         return "<Pi의 IP 주소>"
     finally:
         s.close()
+
+
+class LiveView:
+    """다른 코드(car_detect.py 등)가 그린 화면을 내 컴퓨터로 보내는 창.
+    카메라는 그 코드가 이미 열어 둔 것을 쓰고, 여기서는 update(사진)으로 받은 것만 보낸다.
+        view = LiveView()        ← 켜기 (기본: Pi 안에서만 열림 → VS Code가 화면에 띄움)
+        view.update(frame)       ← 보여 줄 사진 넣기 (1초에 15장까지만 보냄, Pi 부담 줄이기)
+        view.stop()              ← 끄기"""
+
+    def __init__(self, port=PORT, lan=False):
+        global USE_TOKEN
+        USE_TOKEN = lan
+        self.source = LatestFrame()
+        self.server = ThreadingHTTPServer(("0.0.0.0" if lan else "127.0.0.1", port), make_handler(self.source))
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.last = 0.0
+        if lan:
+            print(f"카메라 화면: 같은 와이파이 브라우저에서  http://{my_ip()}:{port}/?k={TOKEN}")
+        else:
+            print(f"카메라 화면: VS Code가 내 컴퓨터로 연결해서 엽니다  http://localhost:{port}/")
+
+    def update(self, frame):
+        now = time.time()
+        if now - self.last >= 1 / 15:
+            self.source.push(frame)
+            self.last = now
+
+    def stop(self):
+        self.source.running = False
+        with self.source.cond:
+            self.source.cond.notify_all()
+        self.server.shutdown()
+        self.server.server_close()
 
 
 def main():
