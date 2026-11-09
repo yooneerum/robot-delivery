@@ -7,8 +7,9 @@
 상태로 저장하므로 어긋날 수가 없다.
 
 순서
+  0) 손목을 90° 돌려 카메라가 위로 오게 한다 (반대쪽이면 r 로 반대로 돌림)
   1) 그리퍼가 열린다 → 공을 손으로 집게 사이에 넣고 Enter → 그리퍼가 공을 쥔다
-  2) 팔(1~5번 관절)만 힘이 빠진다. 그리퍼는 공을 계속 쥐고 있다.
+  2) 팔(1~4번 관절)만 힘이 빠진다. 손목 회전(5번)은 카메라가 위인 채로 고정, 그리퍼는 공을 계속 쥐고 있다.
      팔을 손으로 옮겨, 쥔 공을 받침대에 원래처럼 '쏙' 앉힌 뒤 Enter → <색> 저장
   3) 몸통은 그대로 두고 팔만 '수직으로' 5cm 이상 들어 올린 뒤 Enter → above_<색> 저장
   4) 팔에 다시 힘이 들어가고, <색> 자리로 내려가 공을 놓은 뒤 위로 올라온다
@@ -24,7 +25,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import arm_config as cfg  # noqa: E402
 from arm_motion import Arm  # noqa: E402
 
-ARM_JOINTS = [1, 2, 3, 4, 5]     # 그리퍼(6번)를 뺀 팔 관절
+ARM_JOINTS = [1, 2, 3, 4]        # 손으로 옮길 관절 (손목 회전 5번·그리퍼 6번은 고정)
+ROLL = 5                         # 손목 회전 관절
+QUARTER_TURN = 1024              # 90° (원시값 4096 = 한 바퀴)
+
+
+def turn_roll(bot, delta):
+    """손목 회전을 delta(원시값)만큼 돌리고 멈출 때까지 기다린다"""
+    now = bot.positions()[ROLL]
+    bot.move_raw(ROLL, (now + delta) % 4096, speed=cfg.SPEED_SLOW)
+    bot.wait_until_settled(timeout=8)
 
 
 def stop_signal(_signum, _frame):
@@ -39,6 +49,19 @@ signal.signal(signal.SIGTERM, stop_signal)
 arm = Arm()
 bot = arm.bot
 try:
+    # 0) 카메라가 위로 오게 손목 돌리기
+    print("[0] 손목을 90° 돌려 카메라를 위로 보냅니다")
+    turn_roll(bot, QUARTER_TURN)
+    while True:
+        answer = input("    카메라가 위에 있나요? (y: 맞음 / r: 반대로 돌리기 / s: 처음 자세 그대로) ").strip().lower()
+        if answer == "y":
+            break
+        if answer == "r":
+            turn_roll(bot, -2 * QUARTER_TURN)      # 처음 자리에서 반대쪽 90°
+        elif answer == "s":
+            turn_roll(bot, -QUARTER_TURN)          # 처음 자리로 되돌림
+            break
+
     # 1) 공 쥐기
     arm.grip(cfg.GRIPPER_OPEN)
     input(f"[1] 그리퍼가 열렸습니다. {color} 공을 손으로 집게 사이(가운데 높이)에 넣고 Enter → 공을 쥡니다 ")
@@ -47,7 +70,7 @@ try:
     print(f"    공을 쥔 그리퍼 열림: {held}%  (헛잡았을 때는 약 5%)")
 
     # 2) 팔만 힘 빼고 공을 받침대에 앉히기
-    input("[2] 팔을 손으로 받쳐 잡고 Enter → 팔(1~5번)의 힘이 빠집니다 (그리퍼는 계속 쥠) ")
+    input("[2] 팔을 손으로 받쳐 잡고 Enter → 팔(1~4번)의 힘이 빠집니다 (손목 회전·그리퍼는 그대로) ")
     for joint in ARM_JOINTS:
         bot.torque(False, joint)
     input(f"    쥔 공을 받침대에 원래처럼 앉힌 뒤, 팔을 잡은 채로 Enter → '{color}' 저장 ")
