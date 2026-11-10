@@ -393,7 +393,7 @@ class Arm:
             return NO_SHIFT
 
         # 둘러볼 자리: ① 지난번에 바구니를 찾은 자리 (자동차는 보통 비슷한 곳에 선다 → 둘러보기 시간 절약)
-        #              ② 티칭 자리 → 뻗기 줄마다 몸통을 가운데 → 좌우로 점점 크게
+        #              ② 뻗기 줄마다 몸통을 오른쪽 끝 → 왼쪽 끝으로 (자동차가 오른쪽에서 들어온다)
         spots = [(base, reach) for reach in cfg.BASKET_SEARCH_REACH for base in cfg.BASKET_SEARCH_BASE]
         last = (load_camera_setting(target) or {}).get("last_shift")
         if last is not None:
@@ -464,7 +464,11 @@ class Arm:
               f"{'모름' if by_load is None else ('쥠' if by_load else '빈 손')}")
 
         by_camera = None
-        if self.eye is not None and cfg.GRIP_CAMERA_CHECK and color is not None and seen_before is not None:
+        if seen_before is not None and seen_before < cfg.GRIP_SEEN_MIN_PX:
+            # 집기 전에 받침대에 공이 안 보였다 → 카메라로는 비교할 수 없어 부하만 믿는다
+            # (빈 받침대에서 헛잡았는데 컵·그리퍼의 색이 4110 으로 잡혀 '쥠'으로 본 적 있음 — 2026-11-10)
+            print(f"[arm] 집기 전 {color} 공이 안 보였습니다 (넓이 {seen_before}) → 카메라 판단은 쓰지 않습니다")
+        elif self.eye is not None and cfg.GRIP_CAMERA_CHECK and color is not None and seen_before is not None:
             seen_after = self.eye.ball_area(color)
             if seen_after is not None:
                 need = max(seen_before * cfg.GRIP_SEEN_RATIO, cfg.GRIP_SEEN_MIN_PX)

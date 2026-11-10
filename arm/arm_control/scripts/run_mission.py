@@ -89,19 +89,25 @@ def wait_for_car(eye, comm, detector):
 
 
 def wait_car_leave(eye, comm, detector):
-    """자동차가 떠날 때까지 기다린다 (CAR_LEAVE_FRAMES 장 연속 안 보이면 떠남). 떠났으면 True"""
+    """자동차가 떠날 때까지 기다린다 (CAR_LEAVE_FRAMES 장 연속 안 보이면 떠남).
+    시간이 지나도 다음으로 넘어가지 않는다: 예전에는 30초 뒤 넘어가서, 서 있던 '같은 자동차'를
+    새 자동차로 보고 이미 실은 바구니에 또 실으려 했다 (2026-11-10 가짜 자동차 시험).
+    자동차는 한 대뿐이라, 떠나지 않으면 계속 기다리는 쪽이 안전하다."""
     gone = 0
-    end = time.time() + cfg.CAR_LEAVE_TIMEOUT_SEC
-    while gone < cfg.CAR_LEAVE_FRAMES and time.time() < end:
+    start = time.time()
+    next_notice = start + cfg.CAR_LEAVE_NOTICE_SEC
+    while gone < cfg.CAR_LEAVE_FRAMES:
         frame = eye.frame()
         if frame is None:
             continue
         gone = 0 if detector.present(frame) else gone + 1
         eye.status = f"WAIT CAR LEAVE {gone}/{cfg.CAR_LEAVE_FRAMES}"
         rclpy.spin_once(comm, timeout_sec=0.0)
-    left = gone >= cfg.CAR_LEAVE_FRAMES
-    say("자동차가 떠났습니다" if left else "자동차가 아직 보이지만 다음으로 넘어갑니다")
-    return left
+        if time.time() >= next_notice:          # 오래 서 있으면 기록에 알려만 준다
+            say(f"자동차가 아직 보입니다 ({time.time() - start:.0f}초째). 떠날 때까지 기다립니다")
+            next_notice += cfg.CAR_LEAVE_NOTICE_SEC
+    say("자동차가 떠났습니다")
+    return True
 
 
 def load_once(arm, eye):
