@@ -307,6 +307,14 @@ class Arm:
             return None
         # 몸통(원시값)과 뻗기(m)는 크기 단위가 많이 달라서, 비율을 고칠 때는 비슷한 크기로 맞춰 계산한다
         scale = np.array([100.0, 0.04])          # 몸통 100 ≈ 뻗기 4cm 를 같은 '1' 로 본다
+        # 기준 비율: teach_camera 로 잰 값 (없으면 지금 저장된 값). 맞추다 고친 비율이 이것과 너무 다르면 쓰지도 저장하지도 않는다
+        # (2026-11-10 밤: 빨라진 팔이 멈출 때 흔들린 화면으로 고쳐져 몸통 비율이 2.7배, 위아래가 48배로 망가져 저장됐다
+        #  → 맞추기가 엉뚱한 방향으로 가서 6번 → 12번으로 늘었다)
+        J_ref = np.array(setting.get("jacobian_ref", setting["jacobian"]), dtype=float)
+
+        def change_from_ref(M):
+            """기준 비율과 얼마나 다른지 (0 = 같음, 1 = 기준만큼 다름). 단위를 맞춘 행렬로 잰다"""
+            return float(np.linalg.norm((M - J_ref) * scale) / np.linalg.norm(J_ref * scale))
 
         shift = np.array(start, dtype=float)
         gain = cfg.CENTER_GAIN
@@ -317,7 +325,7 @@ class Arm:
         best = None                                 # 가장 가까웠던 (오차 크기, 옮김)
         self.center_best = None                     # 못 맞췄을 때 다시 시작할 '가장 가까웠던 자리' (locate_basket 이 씀)
         for step in range(1, cfg.CENTER_MAX_STEPS_IMPROVING + 1):
-            seen = self.eye.find(target)
+            seen = self.eye.find(target, settle=cfg.CENTER_SETTLE_SEC)   # 흔들림이 가라앉은 화면으로 잰다
             if seen is None:
                 print(f"[arm] 카메라에 {target} 이(가) 안 보입니다")
                 return None
@@ -345,8 +353,9 @@ class Arm:
                     Js = J * scale                         # 같은 단위로 맞춘 비율
                     Js_new = Js + np.outer(moved_px - Js @ dq, dq) / (dq @ dq)
                     J_new = Js_new / scale
-                    # 방향이 뒤집히거나 거의 0 이 되는 이상한 값이면 버린다
-                    if abs(np.linalg.det(J_new)) > 1e-9 and np.sign(np.linalg.det(J_new)) == det_sign:
+                    # 방향이 뒤집히거나 거의 0 이 되거나, 기준 비율과 너무 다른 이상한 값이면 버린다
+                    if abs(np.linalg.det(J_new)) > 1e-9 and np.sign(np.linalg.det(J_new)) == det_sign \
+                            and change_from_ref(J_new) <= cfg.CENTER_J_MAX_CHANGE_USE:
                         J = J_new
                 now, before = np.linalg.norm(err), np.linalg.norm(prev_err)
                 improving = now < cfg.CENTER_IMPROVING_RATIO * before
@@ -366,11 +375,16 @@ class Arm:
                 return float(shift[0]), float(shift[1])
 
             if abs(err[0]) <= cfg.CENTER_TOLERANCE_PX and abs(err[1]) <= cfg.CENTER_TOLERANCE_PX:
-                # 맞춘 비율을 저장해 두면 다음번에는 처음부터 정확하다
+                # 맞춘 비율을 저장해 두면 다음번에는 처음부터 정확하다. 단, 기준 비율과 많이 다르면 저장하지 않는다
                 if not np.allclose(J, J_saved):
-                    setting["jacobian"] = J.tolist()
-                    save_camera_setting(target, setting)
-                    print(f"[arm] 보정 비율을 실제 움직임에 맞춰 고쳐 저장했습니다: {np.round(J, 2).tolist()}")
+                    diff = change_from_ref(J)
+                    if diff <= cfg.CENTER_J_MAX_CHANGE_SAVE:
+                        setting["jacobian"] = J.tolist()
+                        save_camera_setting(target, setting)
+                        print(f"[arm] 보정 비율을 실제 움직임에 맞춰 고쳐 저장했습니다: {np.round(J, 2).tolist()} "
+                              f"(기준과 차이 {diff:.0%})")
+                    else:
+                        print(f"[arm] 고친 보정 비율이 기준과 {diff:.0%} 달라서 저장하지 않습니다 (흔들린 화면 때문일 수 있음)")
                 return float(shift[0]), float(shift[1])
 
             # ③ 기본 횟수(CENTER_MAX_STEPS)를 다 썼으면, 오차가 줄어드는 중일 때만 더 맞춘다

@@ -314,10 +314,11 @@ class BallEye:
         ball = detect_balls(frame).get(target.upper())   # B 코드는 "RED"/"BLUE" 로 돌려준다
         return None if ball is None else (ball[0], ball[1], "ball")
 
-    def find(self, target):
+    def find(self, target, settle=None):
         """target 의 화면 위치 (x, y). 여러 장을 찍어 가운데값을 쓴다. 절반 넘게 못 찾으면 None
-        바구니는 상자로 찾은 사진이 절반을 넘으면 그 사진들만 쓴다 (상자 가운데와 공 가운데를 섞지 않게)"""
-        time.sleep(cfg.CAMERA_SETTLE_SEC)   # 팔이 멈춘 뒤 흔들림이 가라앉을 때까지
+        바구니는 상자로 찾은 사진이 절반을 넘으면 그 사진들만 쓴다 (상자 가운데와 공 가운데를 섞지 않게)
+        settle: 사진 찍기 전 기다릴 시간 (기본 CAMERA_SETTLE_SEC)"""
+        time.sleep(cfg.CAMERA_SETTLE_SEC if settle is None else settle)   # 팔이 멈춘 뒤 흔들림이 가라앉을 때까지
         found = [pos for pos in (self._locate(target, f) for f in self.frames(cfg.CAMERA_FRAMES)) if pos is not None]
         if len(found) <= cfg.CAMERA_FRAMES // 2:
             return None

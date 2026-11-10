@@ -172,7 +172,8 @@ try:
     if abs(a * d - b * c) < 1e-3:
         sys.exit("몸통과 뻗기의 화면 움직임을 구분할 수 없습니다. above 자세를 바꿔 다시 하세요")
 
-    save_camera_setting(target, {"target": goal, "jacobian": [[a, b], [c, d]]})
+    # jacobian_ref: 맞추기가 비율을 고쳐 저장할 때 너무 달라지지 않았는지 비교하는 기준 (teach 때 잰 값)
+    save_camera_setting(target, {"target": goal, "jacobian": [[a, b], [c, d]], "jacobian_ref": [[a, b], [c, d]]})
     print(f"저장 완료: {cfg.CAMERA_TARGETS_FILE} ({target})")
 except KeyboardInterrupt:
     print("\n종료 신호를 받았습니다")
