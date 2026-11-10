@@ -59,6 +59,10 @@ CAR_BALL_MAX_AREA_PX = 30000  # 이보다 크면 공이 아님 (카메라 바로
 CAR_BALL_MIN_FILL = 0.35   # 덩어리가 자기를 감싸는 원을 이만큼 채워야 함. 실측: 도착 때 공 0.51~0.94
                            # (자동차가 들어오는 중 초승달처럼 보일 땐 0.27 → 공이 더 보이면 통과). 가는 볼펜 등은 거름
 CAR_BALL_MAX_ASPECT = 3.0  # 긴 변 / 짧은 변이 이보다 크면 공이 아님 (볼펜·막대처럼 길쭉한 빨간 물건)
+# 화면 가장자리에 닿아 잘린 덩어리는 모양이 덜 동그랗게 계산되므로 느슨하게 본다
+# (2026-11-10 실측: 오른쪽 끝에서 들어오는 빨간 공 동그란 정도 0.22~0.34, 길쭉 2.7~4.1 / 볼펜 0.07~0.13, 10~16)
+CAR_EDGE_MIN_FILL = 0.2
+CAR_EDGE_MAX_ASPECT = 5.0
 PRINT_INTERVAL_SEC = 0.5   # 카메라 시험 때 상태를 몇 초마다 보여 줄지
 
 
@@ -97,6 +101,11 @@ def find_ball(frame, changed_mask=None, report=None):
             fill = area / (np.pi * r * r) if r > 0 else 0.0
             rw, rh = cv2.minAreaRect(c)[1]                    # 덩어리를 감싸는 (기울어질 수 있는) 가장 작은 네모
             aspect = max(rw, rh) / max(min(rw, rh), 1.0)      # 길쭉한 정도 (공은 1~2, 볼펜은 5 이상)
+            bx, by, bw, bh = cv2.boundingRect(c)
+            fh, fw = mask.shape[:2]
+            at_edge = bx <= 1 or by <= 1 or bx + bw >= fw - 1 or by + bh >= fh - 1   # 화면 끝에 닿아 잘렸는지
+            min_fill = CAR_EDGE_MIN_FILL if at_edge else CAR_BALL_MIN_FILL
+            max_aspect = CAR_EDGE_MAX_ASPECT if at_edge else CAR_BALL_MAX_ASPECT
             blob = np.zeros(mask.shape, np.uint8)
             cv2.drawContours(blob, [c], -1, 255, -1)
             h_med, s_med, v_med = (int(np.median(hsv[..., i][blob > 0])) for i in range(3))   # 덩어리 가운데 색
@@ -104,10 +113,10 @@ def find_ball(frame, changed_mask=None, report=None):
                 reason = f"너무 작음 (기준 {CAR_BALL_MIN_AREA_PX} 이상)"        # 빨간 LED 등
             elif area > CAR_BALL_MAX_AREA_PX:
                 reason = f"너무 큼 (기준 {CAR_BALL_MAX_AREA_PX} 이하)"          # 카메라 앞의 손 등
-            elif fill < CAR_BALL_MIN_FILL:
-                reason = f"덜 동그람 (기준 {CAR_BALL_MIN_FILL} 이상)"           # 팔·옷
-            elif aspect > CAR_BALL_MAX_ASPECT:
-                reason = f"너무 길쭉함 (기준 {CAR_BALL_MAX_ASPECT} 이하, 볼펜 등)"
+            elif fill < min_fill:
+                reason = f"덜 동그람 (기준 {min_fill} 이상{', 가장자리' if at_edge else ''})"   # 팔·옷
+            elif aspect > max_aspect:
+                reason = f"너무 길쭉함 (기준 {max_aspect} 이하{', 가장자리' if at_edge else ''}, 볼펜 등)"
             elif color == RED and s_med < CAR_RED_S_MIN:
                 reason = f"빨강이 옅음 (진하기 기준 {CAR_RED_S_MIN} 이상, 손·피부)"
             else:
