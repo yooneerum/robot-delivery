@@ -96,7 +96,7 @@ ros2 launch car_control car_control.launch.py video:=true
 - 실기 확인: KEY1 버튼 출발 ✅, 바깥 선 따라 트랙 주행(코너 포함) ✅, 카메라 원본 웹 스트림 ✅
 - 미확인: 결과 영상 스트림, 표지판·화살표·횡단보도·신호등 반응(D 인식 필요), 상차 정지·ACK, 주차
 - 다음 할 일
-  - 교차로 회전 값 실측 (`TURN_SEC`, `TURN_ANGULAR`, `STRAIGHT_THROUGH_SEC`, 지금은 시간 기반 임시값)
+  - 교차로 회전 값 실측 (`TURN_ANGLE`, `TURN_ANGULAR`, `STRAIGHT_THROUGH_M`. 거리·각도로 적고 시간은 코드에서 계산)
   - 표지판을 본 순간이 아니라 교차로에 도착했을 때 회전하도록
   - 주차 동작 값 실측, 신호등 초록을 못 받을 때 대책
 - D에게 부탁한 것: 표지판은 가까울 때만 보내기, 바닥 화살표 인식 새로 만들기, 신호등 판단 조건 점검

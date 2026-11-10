@@ -42,8 +42,15 @@ BUTTON_IGNORE_SEC = 2.0    # 노드 실행 후 이 시간 동안 오는 버튼 �
 # ===== 속도 (m/s, rad/s) =====
 MAX_LINEAR = 0.3           # /controller/cmd_vel 에는 제한이 없으므로 직접 자른다
 MAX_ANGULAR = 1.0
+# 속도 올리기 (2026-11-10): 감점 0 으로 완주한 뒤 NORMAL_SPEED 만 0.1 → 0.13 → 0.16 처럼 단계적으로 올린다.
+#   정지는 화면 위치(횡단보도 b, 주차 h)로, 정해진 동작(직진 통과·주차·회전 전 직진)은 거리(_M)로 적어 두었으므로
+#   속도를 바꿔도 시간은 코드에서 거리 ÷ 속도로 다시 계산된다.
+#   함께 볼 것: ① 인식 확정까지 약 1초(yolov5 약 3Hz × 3번 연속) → 그동안 NORMAL_SPEED × 1초 만큼 더 감
+#               (0.1 → 10cm, 0.16 → 16cm). 횡단보도는 CROSSWALK_SLOW_B 에서 미리 감속해 이를 줄인다
+#               ② 같은 조향(rad/s)이라도 빠르면 회전 반지름이 커짐 → PID_KP, TURN_RIGHT_ANGULAR, LANE_TURN_RIGHT_MARGIN 다시 맞추기
+#               ③ 시간 기반 값(LANE_LOST_GRACE_SEC 등) 동안 가는 거리도 늘어남
 NORMAL_SPEED = 0.1         # 원본 normal_speed
-SLOW_SPEED = 0.06          # 원본은 0.1 (=normal 과 같아 감속이 없었음). 실측 필요
+SLOW_SPEED = 0.06          # 원본은 0.1 (=normal 과 같아 감속이 없었음). 횡단보도 다가가기·감속에 씀. 실측 필요
 APPROACH_SPEED = 0.06      # 상차 구역 접근 속도. TODO: 상차 구역을 어떻게 알지 미정
 
 # ===== 차선 추종 (원본 lane_detect + self_driving 값) =====
@@ -109,8 +116,12 @@ CROSSWALK_COOLDOWN_SEC = 5.0
 # 2026-11-10 2차: 2.0 → 3.7 (아직 멀어서 10cm 더 → 약 22cm)
 # 2026-11-10 3차: 시간 대신 횡단보도 상자 아래 끝(b)을 보며 다가가 CROSSWALK_STOP_B 에서 정지. 이 시간은 상자를 놓쳤을 때의 상한
 #   3.7 → 5.0 (약 30cm). 상자가 계속 보이면 그 전에 b 로 선다
-CROSSWALK_APPROACH_SEC = 5.0
-CROSSWALK_APPROACH_SPEED = 0.06   # = SLOW_SPEED
+# 2026-11-10 4차: 속도를 올려도 같게 시간 → 거리. 5.0초 × 0.06 = 0.30m. 0 이면 바로 정지
+CROSSWALK_APPROACH_MAX_M = 0.30
+CROSSWALK_APPROACH_SPEED = SLOW_SPEED
+# 주행 중 횡단보도 상자 아래 끝이 이 값 이상이면 (브리지 확정 ~1초를 기다리지 않고) 바로 SLOW_SPEED 로 감속
+# = 브리지의 '가까움' 기준 SB_CROSSWALK_NEAR_Y. 속도를 올렸을 때 확정 전에 정지 위치를 지나치지 않게. 정지 뒤 쿨다운 동안은 감속 안 함
+CROSSWALK_SLOW_B = 0.55
 # 횡단보도 상자 아래 끝 b (사진 높이 비율, 클수록 가까움). 가장 가까운(가장 아래) 상자 기준
 # 손으로 놓고 찍은 값 (기록 20261110_030027): 횡단보도 앞 정지 b 0.67~0.73 (5장 중간 0.70), 빨간불 앞 정지 b 0.61~0.66 (중간 0.64)
 CROSSWALK_STOP_B = 0.70
@@ -125,7 +136,7 @@ CROSSWALK_B_KEEP_SEC = 0.7         # 이 시간 안에 받은 상자만 씀 (인
 #   (이미 그보다 가까우면 바로 섬). 멀리서 RED 를 보고 너무 일찍 서지 않게
 TRAFFIC_LOST_SEC = 3.0
 TRAFFIC_BACKUP_SPEED = 0.04        # m/s (뒤로)
-TRAFFIC_BACKUP_MAX_SEC = 3.0       # 한 번 신호 대기에서 뒤로 가는 시간 합의 상한 (약 12cm). TODO: 실측
+TRAFFIC_BACKUP_MAX_M = 0.12        # 한 번 신호 대기에서 뒤로 가는 거리 합의 상한 (예전 3초 × 0.04). TODO: 실측
 TRAFFIC_LIGHT_MIN_SCORE = 0.5      # 이 점수 이상 red/green 상자가 오면 '신호등이 보임' (위치 상관없이)
 # 마지막 RED 를 이 시간 안에 받았으면 '아직 빨간불'. 브리지가 보이는 동안 5초(SB_COOLDOWN_SEC)마다 다시 보내므로 그보다 길게.
 # 출발 전·횡단보도 정지 중 등 바로 못 선 RED 도, 주행으로 돌아오는 순간 이 시간 안이면 바로 선다.
@@ -134,29 +145,31 @@ TRAFFIC_RED_VALID_SEC = 6.0
 STOP_SIGN_SEC = 2.0            # TODO: STOP 표지판 동작 팀 확인 필요
 
 # ===== 방향 전환 (규정 7, 8) — 트랙 모양을 모르므로 시간 기반 임시값 =====
+# 2026-11-10 4차: 시간 → 거리·각도 (속도를 올려도 같은 자리에서 같은 만큼 움직이게). 시간은 코드에서 계산
+# 회전은 반지름 = TURN_LINEAR / TURN_ANGULAR (= 0.13m) 이 NORMAL_SPEED 와 상관없음. 회전을 빠르게 하려면 둘을 같은 비율로 올린다
 TURN_ANGULAR = 0.6             # TODO: 실측
 TURN_LINEAR = 0.08
-TURN_SEC = 1.5
-STRAIGHT_THROUGH_SEC = 1.5     # 교차로 직진 시 차선 무시하고 직진하는 시간
-SIGN_LEAD_SEC = 0.0            # 우회전 표지판: 점멸 켠 뒤 회전 전까지 직진하는 시간. 0 이면 점멸과 동시에 회전. TODO: 실측
+TURN_ANGLE = 0.9               # rad (약 52°). 예전 0.6 rad/s × 1.5초. TODO: 실측
+STRAIGHT_THROUGH_M = 0.15      # 교차로 직진 시 차선 무시하고 직진하는 거리 (예전 1.5초 × 0.1)
+SIGN_LEAD_M = 0.0              # 우회전 표지판: 점멸 켠 뒤 회전 전까지 직진하는 거리. 0 이면 점멸과 동시에 회전. TODO: 실측
 # 우회전 표지판으로 돈 뒤 이 시간 동안은 왼쪽으로 꺾지 않음 (오른쪽 커브는 그대로)
 # 2026-11-10 실기: 우회전 뒤 왼쪽 노란 선이 왼쪽에 뚫린 길로 휘어 들어가서, 선을 따라 좌회전해 버림 (목적지는 직진 쪽 주차 표지판)
 # 이 시간 동안 선을 놓쳐도 서지 않고 직진한다 (뚫린 길 앞은 왼쪽 선이 없음). 0 이면 끔
 # TODO: 실측 — 뚫린 길 입구를 다 지날 때까지의 시간. 지나기 전에 좌회전하면 ↑, 그 뒤 왼쪽 커브를 못 돌면 ↓
-AFTER_RIGHT_NO_LEFT_SEC = 4.0
+AFTER_RIGHT_NO_LEFT_M = 0.40   # 2026-11-10 4차: 4.0초 × 0.1 → 거리. 시간 = 이 거리 ÷ NORMAL_SPEED
 AFTER_RIGHT_MAX_LEFT = 0.05    # 그동안 허용하는 왼쪽 조향 최대값 (rad/s). 0 이면 완전 직진
 # 차선 커브 깜빡이: 조향이 이 값 이상으로 CURVE_LED_ON_SEC 동안 이어지면 그 방향 점멸, 펴진 뒤 CURVE_LED_OFF_SEC 지나면 끔
 # 강한 우회전 TURN_RIGHT_ANGULAR(-0.35)는 항상 켜짐, 왼쪽은 PID 출력(최대 ±0.3)이라 0.2 이상일 때. TODO: 실측 (직선에서 깜빡이면 ↑)
 CURVE_LED_ANGULAR = 0.2
 CURVE_LED_ON_SEC = 0.3
 CURVE_LED_OFF_SEC = 0.5
-ARROW_LEAD_SEC = 1.5           # /car/arrow 수신 후 노랑 점멸을 켠 채 회전 전까지 직진하는 시간 (D 인식이 화살표 몇 초 전에 옴). 0 이면 바로 회전. TODO: 실측
+ARROW_LEAD_M = 0.15            # /car/arrow 수신 후 노랑 점멸을 켠 채 회전 전까지 직진하는 거리 (예전 1.5초 × 0.1, D 인식이 화살표 앞에서 옴). 0 이면 바로 회전. TODO: 실측
 
 # ===== 주차 (규정 10) — Mecanum 옆이동 =====
 # 주차 표지판 쪽으로 다가가기 (PARK_APPROACH): /car/sign PARKING 을 받으면 차선·다른 표지판·횡단보도·신호등을 무시하고
 # yolov5 의 park 상자를 화면 PARK_TARGET_X 에 두도록 조향하며 다가간 뒤 아래 주차 동작을 한다
 # 2026-11-10 실기: 우회전 뒤 주차 표지판이 가까이 보여도 왼쪽 노란 선을 따라가다 놓쳤음
-PARK_APPROACH_SPEED = 0.06
+PARK_APPROACH_SPEED = SLOW_SPEED   # 주차 다가가기는 NORMAL_SPEED 를 올려도 느리게
 # 다가갈 때 표지판 상자 중심을 둘 가로 위치 (0~1). 0.5 면 표지판으로 곧장 감
 # 2026-11-10 2차: 0.5 → 0.79. 표지판은 주차 칸 오른쪽 옆에 있으므로, 인식을 시작한 위치(x≈0.79)에 표지판을 둔 채 나아가게. TODO: 실측
 #   영상(10:30) 161초: x≈0.83 에서 PARKING → 0.5 로 맞추려 오른쪽으로 세게 꺾다 표지판이 화면 밖으로 → 1초 만에 '도착' 처리
@@ -173,13 +186,13 @@ PARK_ARRIVE_H = 0.07
 # 이 가로 거리(비율) 안에 있는 상자만 따라감. 처음에는 PARK_TARGET_X 에 가장 가까운 상자
 PARK_TRACK_MAX_JUMP = 0.15
 PARK_LOST_SEC = 1.5           # park 상자가 이 시간 넘게 안 보이면 (너무 가까워 화면 밖) 도착으로 봄. 그 전에는 직진
-PARK_APPROACH_MAX_SEC = 15.0   # 다가가기가 이 시간을 넘으면 그 자리에서 주차 동작
+PARK_APPROACH_MAX_M = 0.90     # 다가가기가 이 거리를 넘으면 그 자리에서 주차 동작 (예전 15초 × 0.06)
 # 2026-11-10 3차 (사용자 실측): 주차 시작 자리에서 66cm 직진 → 오른쪽 44cm 옆이동 = 주차 완료
-# 시간 = 거리 ÷ 속도 (명령 속도 그대로 간다고 가정). TODO: 실측 — 실제 간 거리를 재서 SEC 를 맞춘다
+# 시간은 코드에서 거리 ÷ 속도 (명령 속도 그대로 간다고 가정). TODO: 실측 — 실제 간 거리가 다르면 _M 을 고친다
+PARK_FORWARD_M = 0.66
 PARK_FORWARD_SPEED = 0.1
-PARK_FORWARD_SEC = 0.66 / PARK_FORWARD_SPEED
+PARK_STRAFE_M = 0.44           # 2026-11-10 3차: 38cm → 44cm
 PARK_STRAFE_Y = -0.2           # 음수 = 오른쪽. 원본 park_action: y=-0.2 로 0.38/0.2 초
-PARK_STRAFE_SEC = 0.44 / 0.2   # 2026-11-10 3차: 38cm → 44cm
 
 # ===== 조종 기록 (drive_recorder.py, launch record:=true) =====
 # 사람이 조종기로 운전하는 동안 카메라 사진 + 차선 위치 + yolov5 상자 + 조종 명령을 파일로 남긴다.
