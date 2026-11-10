@@ -128,6 +128,7 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
     → `SIGN_LEAD_M` 0 → 0.15 (조금 더 간 뒤 회전), 회전 뒤 왼쪽 금지 구간(0.40m) 동안 오른쪽 조향도 `AFTER_RIGHT_MAX_RIGHT` 0.15 rad/s 로 제한
   - 횡단보도 정지 15cm 멂 (건너편 b 0.71 에서 섬, 49.5초) → 건너편 기준에 닿은 뒤 `CROSSWALK_STOP_EXTRA_M` 0.15m 더 간 뒤 정지 (빨간불 정지에는 안 씀). b 를 올리지 않은 이유: 0.80 이상은 '바로 앞 횡단보도'로 분류됨
   - 이어진 주행(오후): 횡단보도 아직 5cm 멂 → `CROSSWALK_STOP_EXTRA_M` 0.15 → 0.20. 우회전 커브는 여전히 섬 밟음 → 어젯밤 값(`2400f99`: 목표 130, 기준 150, -0.35)으로 되돌릴까 했지만 카메라 각도가 바뀌어 뜻이 없음 → **snap_key 로 새로 찍기 전까지 값 그대로**
+  - 강한 우회전을 **오른쪽 바퀴 축 회전**으로 (`RIGHT_TURN_PIVOT`, 사용자 제안): 앞 속도 = |`PIVOT_RIGHT_ANGULAR` -0.5| × `PIVOT_OFFSET_M` 0.14 = 0.07 m/s → Mecanum 식에서 오른쪽 바퀴 속도 0. 예전(0.1 m/s, -0.30)은 회전 중심이 0.33m 오른쪽이라 차 오른쪽 앞이 섬으로 들어감. 차선 놓친 채 계속 도는 경우도 같은 동작. 표지판 우회전 동작은 그대로. `PIVOT_OFFSET_M` 은 어림값 → 자로 (앞뒤 + 좌우 바퀴 중심 거리) ÷ 2 재기
   - 신호등: 이 주행에서 신호등은 유턴하던 73~74초에만 보였고 화면에 빨간불이 또렷한데 **yolov5 상자가 아예 안 나옴** (76초 green 0.54 만, 기준 0.6 미만). 위치도 x≈0.2 라 `SB_TRAFFIC_MIN_X` 0.5 에도 걸림 → 주행 코드가 아니라 인식 문제. 표지판 회전을 고친 뒤 정상 경로에서 다시 보기
 - **[시험용] 표지판 브리지** `sign_bridge_test.py` (`signs:=true` 로 실행)
   - 원본 yolov5(`/yolov5_ros2/object_detect`) → `/car/sign`(RIGHT·STRAIGHT·PARKING), `/car/crosswalk`, `/car/traffic`
@@ -199,6 +200,7 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 - [ ] 횡단보도 가까이 섰을 때 신호등이 화면에 남는지 확인 (안 보이면 초록을 못 받아 계속 서 있음)
 - [ ] 카메라 각도가 다시 바뀌었으므로(2026-11-10 14:47 뒤 고정) `snap_key` 로 길 가운데(1)·커브(2)·횡단보도(3)·빨간불(4)·주차 시작(6)을 다시 찍어 `LANE_SETPOINT_X`, `LANE_TURN_RIGHT_MARGIN`, `CROSSWALK_*_B`, `PARK_*` 다시 맞추기
 - [ ] 14:47 조정값 실주행 확인: `SIGN_LEAD_M` 0.15, `AFTER_RIGHT_MAX_RIGHT` 0.15, `CROSSWALK_STOP_EXTRA_M` 0.15, `TURN_RIGHT_ANGULAR` -0.30
+- [ ] 바퀴 거리 재서 `PIVOT_OFFSET_M` 맞추기 (앞뒤 + 좌우 바퀴 중심 거리 ÷ 2), 축 회전 실주행 확인
 - [ ] 신호등 인식: 정상 경로에서 빨간불이 yolov5 에 잡히는지 확인 → 안 잡히면 성완님 모델 쪽으로 부탁
 - [ ] 속도 올리기는 감점 0으로 완주한 뒤에: `NORMAL_SPEED` 0.1 → 0.13 → 0.16, 단계마다 차선·커브·정지 위치 확인 (config 맨 위 '속도 올리기' 주석)
 
@@ -239,4 +241,5 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 | (`feature/C-drive-tune`) | 손으로 놓고 찍기 `snap_key` (`3808a24`), 찍은 기준값 반영 (`435314a`) |
 | (`feature/C-drive-tune`) | 정해진 동작 시간 → 거리 (`4d6a31f`), 횡단보도 두 단계 정지·미리 감속 끔 (`36b2f2a`) |
 | (`feature/C-drive-tune`) | 14:47 주행: 우회전 늦고 약하게, 표지판 우회전 0.15m 뒤 + 회전 뒤 오른쪽 제한, 횡단보도 15cm 더 (`dfed406`) |
-| (`feature/C-drive-tune`) | 횡단보도 5cm 더 (0.20m), 로봇팔 통신 성공 기록 |
+| (`feature/C-drive-tune`) | 횡단보도 5cm 더 (0.20m), 로봇팔 통신 성공 기록 (`173dcec`) |
+| (`feature/C-drive-tune`) | 강한 우회전을 오른쪽 바퀴 축 회전으로 (`RIGHT_TURN_PIVOT`) |

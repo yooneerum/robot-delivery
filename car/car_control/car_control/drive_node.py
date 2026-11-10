@@ -675,6 +675,8 @@ class DriveNode(Node):
             if self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT and lost_for < C.LANE_LOST_TURN_SEC:
                 # 오른쪽 커브 도중에 놓침: 서면 화면이 안 바뀌어 다시 못 찾으므로 천천히 계속 돈다
                 self.get_logger().warn('우회전 중 차선 놓침 → 천천히 계속 회전', throttle_duration_sec=1.0)
+                if C.RIGHT_TURN_PIVOT:
+                    return self.pivot_right_twist()
                 t = Twist()
                 t.linear.x = C.LANE_LOST_TURN_LINEAR
                 t.angular.z = C.TURN_RIGHT_ANGULAR
@@ -688,7 +690,10 @@ class DriveNode(Node):
         self.turn_right_count = self.turn_right_count + 1 if lane_x > C.LANE_TURN_RIGHT_X else 0
         if self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT:
             # 오른쪽 커브: 연속으로 확인됐을 때만 강한 우회전 (한두 프레임 잘못 잡힌 선에 끌려가지 않게)
-            twist.angular.z = C.TURN_RIGHT_ANGULAR
+            if C.RIGHT_TURN_PIVOT:
+                twist = self.pivot_right_twist()   # 오른쪽 바퀴를 축으로 (섬 쪽 바퀴가 앞으로 안 나감)
+            else:
+                twist.angular.z = C.TURN_RIGHT_ANGULAR
         else:
             twist.angular.z = clamp(self.pid.update(lane_x), -C.PID_OUTPUT_LIMIT, C.PID_OUTPUT_LIMIT)
         if no_left:
@@ -699,6 +704,14 @@ class DriveNode(Node):
         self.last_lane_twist = twist
         self.last_lane_time = now
         return twist
+
+    @staticmethod
+    def pivot_right_twist():
+        """오른쪽 바퀴를 축으로 우회전: 오른쪽 바퀴 속도가 0 이 되게 앞 속도 = |회전| × PIVOT_OFFSET_M."""
+        t = Twist()
+        t.angular.z = C.PIVOT_RIGHT_ANGULAR
+        t.linear.x = abs(C.PIVOT_RIGHT_ANGULAR) * C.PIVOT_OFFSET_M
+        return t
 
     def publish_cmd(self, twist):
         twist.linear.x = clamp(twist.linear.x, -C.MAX_LINEAR, C.MAX_LINEAR)  # 음수 = 뒤로 (신호등 다시 보기)
