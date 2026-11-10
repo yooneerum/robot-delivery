@@ -119,7 +119,9 @@ python3 arm/arm_control/scripts/teach_pick.py red                  # 공 집기 
 python3 arm/arm_control/scripts/jog_pose.py red                    # 화살표로 5mm씩 다듬어 저장 + above_red = 수직 6cm 위 자동 저장
 python3 arm/arm_control/scripts/debug_pick.py red                  # 공 집기 진단 (단계별 사진·그리퍼 값)
 python3 arm/arm_control/scripts/teach_pose.py basket               # 바구니 놓는 자세 (그다음 jog_pose.py basket 으로 다듬기)
-python3 arm/arm_control/scripts/test_center_basket.py              # 바구니 가운데 맞추기 확인 (보정 후)
+python3 arm/arm_control/scripts/jog_pose.py basket --with-ball red # 빨간 공을 먼저 집고, 쥔 채로 놓는 자세를 다듬기 (저장하면 그 자리에서 놓아 봄)
+python3 arm/arm_control/scripts/jog_pose.py basket_red --with-ball red    # 색마다 놓는 자세 따로 (있으면 실전에서 우선 사용)
+python3 arm/arm_control/scripts/jog_pose.py basket_blue --with-ball bluepython3 arm/arm_control/scripts/test_center_basket.py              # 바구니 가운데 맞추기 확인 (보정 후)
 python3 arm/arm_control/scripts/teach_basket_view.py               # above_basket: 손으로 옮기며 0.5초마다 '바구니 찾음/못 찾음' 확인 후 저장 (추천)
 python3 arm/arm_control/scripts/check_basket.py                    # 바구니가 화면에서 잘 찾아지는지 사진 확인
 python3 arm/arm_control/scripts/teach_camera.py basket             # 바구니 카메라 보정 (자동차를 움직이지 않은 채로)
@@ -151,4 +153,4 @@ PC에서 팔 없이 시험할 때는 가상 팔을 쓴다 (`ARM_PORT=fake`). Win
 - [x] 1.5 3차 재시도 — 헛잡음(그리퍼 부하)·들어갔는지(넣기 전후 색 비율) 자동 판단, 실기 확인
 - [ ] 1.9 전체 순서 — `run_mission.py` 작성, 가짜 자동차(fake_car)와 통신까지 실기 확인.
       남은 것: 실제 자동차와 통신, 자동차 감지(B 담당)와 합치기
-- [ ] 반복 시험 (빨강·파랑 번갈아, 자동차 위치 바꿔 가며) — 들어감 판단 기준(`LOADED_MIN_*`) 실측 조정
+- [ ] 반복 시험 (빨강·파랑 번갈아, 자동차 위치 바꿔 가며) — 들어감 판단 기준(`LOADED_MIN_GAIN_PX`)·집기 카메라 기준(`GRIP_SEEN_*`) 실측 조정
