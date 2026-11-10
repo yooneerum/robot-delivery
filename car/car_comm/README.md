@@ -51,11 +51,23 @@ ros2 launch car_comm car_comm.launch.py cmd_vel_topic:=/test_cmd_vel
 ros2 launch car_comm car_comm.launch.py
 ```
 
+## 상차 통신
+
+- 자동차 쪽 응답(`/car/stopped` 보내기, `/car/load_ack` 되돌려 보내기)은 **C의 `drive_node`에 이미 들어 있다** (`feature/C-drive-node`). 같은 토픽을 D가 또 보내면 서로 부딪히므로 D는 따로 만들지 않는다.
+- D는 테스트 담당으로 **가짜 로봇팔 `fake_arm`**을 만들어, 진짜 로봇팔 없이 자동차 쪽 흐름을 시험한다.
+
+```bash
+# 성공 결과 시험 (C의 drive_node가 출발 상태여야 함)
+ros2 run car_comm fake_arm
+# 3회 실패 결과 시험
+ros2 run car_comm fake_arm --ros-args -p result:=fail
+```
+
 ## 진행 상황
 
 - [x] LED 토픽 확인 (11-09)
 - [ ] 버튼 토픽 확인 (출발 스위치 KEY1, C 담당 — C 코드에 이미 사용)
 - [x] 2.2 속도 감시 LED (녹/적) — 11-09 가짜 토픽으로 초록→빨강→꺼짐 실기 확인
 - [x] `/led_cmd` 처리 (노랑 점멸, 주차 완료 점멸) — 11-09 실기 확인 (TURN LEFT/RIGHT, PARKED, RESET)
-- [ ] 상차 통신 (`/car/stopped`, `/car/load_ack`)
+- [ ] 상차 통신 — 자동차 쪽은 C가 구현. D는 `fake_arm`으로 시험 (실기 시험 전)
 - [ ] 2.11 Host ↔ 컨테이너 LED 통신 (+15)
