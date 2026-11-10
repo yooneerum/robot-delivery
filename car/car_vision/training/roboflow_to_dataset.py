@@ -99,8 +99,15 @@ def main():
         if lab.exists():
             for row in lab.read_text().split('\n'):
                 p = row.split()
-                if len(p) != 5:                         # 빈 줄, 또는 다각형(세그먼트) 라벨은 건너뜀
+                if len(p) < 5:                          # 빈 줄은 건너뜀
                     continue
+                if len(p) > 5:                          # 다각형(Polygon 도구로 그린 것): 번호 x1 y1 x2 y2 ...
+                    xs = [float(v) for v in p[1::2]]    # x 좌표들
+                    ys = [float(v) for v in p[2::2]]    # y 좌표들
+                    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+                    # 다각형을 딱 감싸는 상자로 바꿈 (YOLO 형식: 가운데 x, 가운데 y, 너비, 높이)
+                    p = [p[0], f'{(x0 + x1) / 2:.6f}', f'{(y0 + y1) / 2:.6f}', f'{x1 - x0:.6f}', f'{y1 - y0:.6f}']
+                    n['poly'] += 1
                 name = rf_names[int(p[0])]
                 if name not in CLASSES:
                     unknown[name] += 1                  # 우리 목록에 없는 이름 (예: light_yellow) → 빼고 알려 줌
@@ -129,6 +136,8 @@ def main():
         f'nc: {len(CLASSES)}\nnames: {CLASSES}\n')
     print(f"학습 {n['train']}장 + 어두운 사본 {n['dark']}장 + 반복 사본 {n['rep']}장, 검사 {n['val']}장")
     print('이름표별 상자 수:', {c: boxes[c] for c in CLASSES})
+    if n['poly']:
+        print(f"다각형을 상자로 바꾼 것: {n['poly']}개")
     if unknown:
         print('우리 목록에 없어서 뺀 이름:', dict(unknown))
 
