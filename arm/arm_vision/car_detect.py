@@ -64,6 +64,8 @@ CAR_ROI = (0.0, 0.0, 1.0, 1.0)  # 감지 영역 (왼쪽, 위, 오른쪽, 아래 
 CAR_SAT_MAX = 70           # 진하기(S)가 이보다 작으면 "색 없는 점"(검정·회색·은색) → 자동차 모습으로 셈 (손 S 96~117은 빠짐)  # TODO: 실기 확인 필요
 CAR_SOLID_PX = 25           # 이 크기(픽셀)보다 가는 변화는 지움: 팔이 살짝 옮겨지면 트랙 선 가장자리가 가는 띠로 바뀜 (자동차는 넓적한 덩어리)  # TODO: 실기 확인 필요
 CAR_SHAPE_RATIO = 0.12     # 자동차 모습(색 없는 넓적한 변화)이 감지 영역의 이 비율 이상이면 "자동차 같음" — 멀리 있는 작은 자동차도 잡게 낮춤  # TODO: 실제 거리에서 --debug로 재서 조정
+CAR_KEEP_FACTOR = 0.75     # "자동차 같음"이 한 번 시작되면 기준의 75%(12%→9%)까지 떨어져도 계속 자동차로 봄
+                           # (2026-11-10 실측: 자동차 모습이 12.0~12.9%로 기준 근처를 오가서 확인이 계속 처음부터 → 도착까지 3.6초)
 CHECK_BALL = False         # True면 반쪽 공이 꼭 보여야 도착 (예전 방식). False면 자동차 모습(색 없는 변화)만으로도 도착
 CAR_BALL_MIN_AREA_PX = 1500  # 공 덩어리가 이 넓이(픽셀) 이상이어야 함 (A와 같은 값: 자동차 빨간 LED 거르기)  # TODO: 실기 확인 필요
 CAR_RED_S_MIN = 145        # 빨간 덩어리는 가운데 진하기(S)가 이 이상이어야 공. 2026-11-09 실측: 빨간 공 178, 손 98~117 → 중간값  # TODO: 경기장 조명에서 다시 확인
@@ -214,8 +216,9 @@ class CarDetector:
         area, _ = self.car_mask(frame, mask)
         return cv2.countNonZero(area) / area.size
 
-    def _car_like(self, frame, ratio, mask, use_line=True):
-        """(자동차 같은지, 자동차 모습 비율, 공). use_line=False면 정지선은 안 봄 (떠났는지 볼 때)."""
+    def _car_like(self, frame, ratio, mask, use_line=True, keep=False):
+        """(자동차 같은지, 자동차 모습 비율, 공). use_line=False면 정지선은 안 봄 (떠났는지 볼 때).
+        keep=True면 이미 자동차로 보고 있는 중이라 기준을 CAR_KEEP_FACTOR만큼 낮춰 봐준다 (기준 근처에서 끊기지 않게)."""
         area, x0 = self.car_mask(frame, mask)
         car = cv2.countNonZero(area) / area.size
         self.front_x = front_edge(area, x0)          # 자동차 덩어리의 앞쪽(왼쪽) 끝
@@ -223,7 +226,8 @@ class CarDetector:
         if CHECK_BALL:
             like = ratio >= CAR_AREA_RATIO and ball is not None
         else:
-            like = car >= CAR_SHAPE_RATIO or (ratio >= CAR_AREA_RATIO and ball is not None)
+            need = CAR_SHAPE_RATIO * (CAR_KEEP_FACTOR if keep else 1.0)
+            like = car >= need or (ratio >= CAR_AREA_RATIO and ball is not None)
         if use_line and STOP_LINE_X is not None:
             like = like and self.front_x is not None and self.front_x <= STOP_LINE_X   # 앞쪽 끝이 정지선을 넘었을 때만
         return like, car, ball
@@ -263,7 +267,8 @@ class CarDetector:
             return self.arrived, 0.0
         # 정지선은 여기서 보지 않는다: "자동차 같음" 확인(CONFIRM_SEC)은 정지선 전에 미리 끝내 두고,
         # 앞쪽 끝이 정지선을 넘는 "그 순간" 바로 도착 → 확인하는 동안 자동차가 더 가 버리지 않음 (빠른 차일수록 더 감)
-        car_like, car, self.ball = self._car_like(frame, ratio, mask, use_line=False)   # 자동차 모습(색 없는 변화) 또는 공
+        car_like, car, self.ball = self._car_like(frame, ratio, mask, use_line=False,
+                                                    keep=self.since is not None or self.arrived)   # 자동차 모습(색 없는 변화) 또는 공
         if car_like:
             self.streak += 1
             if self.since is None:
@@ -294,7 +299,7 @@ class CarDetector:
         if self.background is None:
             raise RuntimeError("먼저 learn()으로 빈 도로를 기억해야 해요")
         ratio, mask = self.changed_ratio(frame)
-        return self._car_like(frame, ratio, mask, use_line=False)[0]
+        return self._car_like(frame, ratio, mask, use_line=False, keep=True)[0]   # 이미 와 있는 자동차라 낮춘 기준
 
     def reset(self):
         """자동차가 떠난 뒤 다음 자동차를 기다릴 때 쓴다 (기준 사진은 그대로)."""
