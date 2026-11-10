@@ -57,7 +57,10 @@ LAB_CONFIG_PATH = '/home/ubuntu/software/lab_tool/lab_config.yaml'
 LANE_SETPOINT_X = 65
 # 노란 선이 목표보다 이만큼 넘게 오른쪽이면 강한 우회전. 원본은 목표 130 / 기준 150 (차이 20)
 # 목표를 바꿔도 커브 반응이 그대로이도록 차이로 둔다
-LANE_TURN_RIGHT_MARGIN = 20
+# 2026-11-10 11:06 주행: 20 → 40. 목표를 65 로 옮긴 뒤(차가 길 가운데, 즉 오른쪽 커브 안쪽에 가까워짐) +
+#   카메라를 위로 틀어 커브를 더 일찍 봄 → 강한 우회전이 일찍 걸려 안쪽 선·섬을 밟음 (영상 144~153초). 우회전 시작을 늦춤
+#   아직 밟으면 ↑ (또는 TURN_RIGHT_ANGULAR 절댓값 ↓), 바깥으로 밀리면 ↓. TODO: 실측
+LANE_TURN_RIGHT_MARGIN = 40
 LANE_TURN_RIGHT_X = LANE_SETPOINT_X + LANE_TURN_RIGHT_MARGIN
 LANE_TURN_RIGHT_COUNT = 3  # 이 프레임 수만큼 연속으로 넘어야 강한 우회전 (원본 1프레임, 5는 카메라 15fps 에서 늦어 커브에서 선을 놓침) TODO: 실측
 TURN_RIGHT_ANGULAR = -0.35 # 원본 -0.45 는 0.1m/s 에서 반지름 약 0.22m 라 코너 안쪽(섬)을 밟았음. TODO: 실측
@@ -185,6 +188,7 @@ SB_MIN_BOX_HEIGHT = {
 # 화면 위치 조건 (로그 '[인식]' 줄의 x= 값 = 상자 중심 가로 위치, 0 왼쪽 ~ 1 오른쪽)
 # 신호등은 차 오른쪽에 있을 때만 받음. 2026-11-10 실기: 우회전 표지판에서 도는 동안 화면 가운데·왼쪽에 들어온 신호등에 반응함
 # TODO: 실측 — 멈춰야 할 신호등을 볼 때의 x= 보다 조금 작게
+# 빨간불에만 적용 (초록은 위치 상관없이 받아야 서 있다가 출발 가능. sign_bridge_test.in_zone)
 SB_TRAFFIC_MIN_X = 0.5
 # 주차 표지판은 이 위치·크기 안에 있을 때만 PARKING. 2026-11-10 실기: 멀리 있어도 PARKING 을 보낸 적 있음
 # 주차를 시작하고 싶은 자리에 차를 두고 로그의 park(h= x=) 값을 읽어 범위를 정한다. TODO: 실측

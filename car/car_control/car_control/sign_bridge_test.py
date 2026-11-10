@@ -15,7 +15,7 @@
   ① 클래스별 최소 점수 이상  ② 가까움: 표지판·신호등은 상자 높이 비율, 횡단보도는 상자 아래 끝 위치
   ③ 연속 SB_CONFIRM 번 (메시지가 물체마다 따로 오므로 순서가 아니라 시간으로 연속 판단)
   ④ 같은 것은 SB_COOLDOWN_SEC 동안 다시 안 보냄
-  ⑤ 화면 위치: 신호등은 오른쪽(x ≥ SB_TRAFFIC_MIN_X)만, 주차 표지판은 SB_PARK_X_RANGE·SB_PARK_H_RANGE 안만 (2026-11-10)
+  ⑤ 화면 위치: 빨간불은 오른쪽(x ≥ SB_TRAFFIC_MIN_X)만 (초록은 어디든), 주차 표지판은 SB_PARK_X_RANGE·SB_PARK_H_RANGE 안만 (2026-11-10)
 횡단보도는 교차로 앞 것만 보낸다 (규정 6): 교차로 앞에서는 횡단보도 두 개(앞 + 건너편)가 같이 보이고,
 지나면 하나만 보인다. 최근 SB_PAIR_MEMORY_SEC 안에 둘이 같이 보였을 때만 보내고, 보낸 뒤에는
 횡단보도가 SB_CROSSWALK_CLEAR_SEC 동안 안 보일 때까지(건너편까지 다 지날 때까지) 다시 안 보낸다.
@@ -101,8 +101,10 @@ class SignBridgeTest(Node):
     @staticmethod
     def in_zone(name, xr):
         """화면 가로 위치 조건. 신호등은 오른쪽만, 주차 표지판은 SB_PARK_X_RANGE 안만 (2026-11-10)."""
-        if name in TRAFFIC_MAP:
+        if name == 'red':
             return xr >= C.SB_TRAFFIC_MIN_X
+        # 초록은 위치 상관없이 받음: 서 있는 동안 신호등이 화면 왼쪽으로 가 있으면 영영 출발 못 함
+        # (2026-11-10 11:06 영상 81~86초: green 0.87 이 x≈0.45 에 보였지만 무시돼 계속 TRAFFIC_STOP)
         if name == 'park':
             return C.SB_PARK_X_RANGE[0] <= xr <= C.SB_PARK_X_RANGE[1]
         return True
