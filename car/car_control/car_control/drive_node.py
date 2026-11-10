@@ -96,6 +96,8 @@ class DriveNode(Node):
         self.battery_time = 0.0
         self.detections = []              # [(받은 시각, class_name, score, box)] 결과 영상 표시용
         self.last_park = None             # (받은 시각, 가로 위치 비율, 높이 비율) 주차 표지판 다가가기용
+        self.last_light_seen = 0.0        # red/green 상자를 마지막으로 받은 시각 (신호 대기 중 신호등이 화면에 있는지)
+        self.traffic_backed = 0.0         # 이번 신호 대기에서 뒤로 간 시간 합
         self.viewed_image = None          # 서 있을 때 결과 영상으로 마지막에 보낸 프레임
         if ObjectsInfo is not None:
             self.create_subscription(ObjectsInfo, C.SB_DETECT_TOPIC, self.on_detections, 10)
@@ -149,6 +151,8 @@ class DriveNode(Node):
             if self.state == DRIVE:
                 self.clear_curve_led()    # 차선 주행을 벗어나면 커브 깜빡이 끔
             self.get_logger().info(f'{self.state} -> {new_state}')
+            if new_state == TRAFFIC_STOP:
+                self.traffic_backed = 0.0
             self.state = new_state
             self.state_since = time.monotonic()
 
@@ -214,6 +218,8 @@ class DriveNode(Node):
         self.detections = [d for d in self.detections if now - d[0] <= C.OVERLAY_KEEP_SEC]
         for obj in msg.objects:
             self.detections.append((now, obj.class_name, obj.score, list(obj.box)))
+            if obj.class_name in ('red', 'green') and obj.score >= C.TRAFFIC_LIGHT_MIN_SCORE:
+                self.last_light_seen = now
             if obj.class_name == 'park' and obj.score >= C.PARK_MIN_SCORE:
                 w = getattr(obj, 'width', 0) or C.SB_IMAGE_WIDTH
                 h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
@@ -316,7 +322,9 @@ class DriveNode(Node):
 
     def on_traffic(self, msg):
         self.last_traffic = msg.data.strip().upper()
-        if self.last_traffic == 'RED' and self.state in (DRIVE, CROSSWALK_STOP):
+        # 횡단보도에 다가가는 중(CROSSWALK_APPROACH)에도 RED 면 그 자리에서 바로 선다.
+        # 2026-11-10 실기: 다가간 뒤 서니 신호등이 화면 밖으로 나가 초록을 영영 못 봤음
+        if self.last_traffic == 'RED' and self.state in (DRIVE, CROSSWALK_APPROACH, CROSSWALK_STOP):
             self.set_state(TRAFFIC_STOP)
         elif self.last_traffic == 'GREEN' and self.state == TRAFFIC_STOP:
             self.set_state(DRIVE)
@@ -453,7 +461,15 @@ class DriveNode(Node):
                 self.set_state(TRAFFIC_STOP if self.last_traffic == 'RED' else DRIVE)
 
         elif self.state == TRAFFIC_STOP:
-            pass  # GREEN 을 받으면 on_traffic 에서 DRIVE 로. TODO: GREEN 을 영영 못 받을 때 대책
+            # GREEN 을 받으면 on_traffic 에서 DRIVE 로.
+            # 신호등이 화면에 안 보이면(너무 다가가 화면 밖) 천천히 뒤로 가서 다시 보이게 한다 (상한 TRAFFIC_BACKUP_MAX_SEC)
+            lost = now - self.last_light_seen
+            if (ObjectsInfo is not None and self.elapsed() > C.TRAFFIC_LOST_SEC and lost > C.TRAFFIC_LOST_SEC
+                    and self.traffic_backed < C.TRAFFIC_BACKUP_MAX_SEC):
+                self.get_logger().warn(f'신호 대기 중 신호등이 {min(lost, 99):.1f}초 안 보임 → 뒤로',
+                                       throttle_duration_sec=1.0)
+                twist.linear.x = -C.TRAFFIC_BACKUP_SPEED
+                self.traffic_backed += 1.0 / C.CONTROL_HZ
 
         elif self.state == SIGN_STOP:
             if self.elapsed() >= C.STOP_SIGN_SEC:
@@ -574,7 +590,7 @@ class DriveNode(Node):
         return twist
 
     def publish_cmd(self, twist):
-        twist.linear.x = clamp(twist.linear.x, -C.MAX_LINEAR, C.MAX_LINEAR)
+        twist.linear.x = clamp(twist.linear.x, -C.MAX_LINEAR, C.MAX_LINEAR)  # 음수 = 뒤로 (신호등 다시 보기)
         twist.linear.y = clamp(twist.linear.y, -C.MAX_LINEAR, C.MAX_LINEAR)
         twist.angular.z = clamp(twist.angular.z, -C.MAX_ANGULAR, C.MAX_ANGULAR)
         self.cmd_pub.publish(twist)
