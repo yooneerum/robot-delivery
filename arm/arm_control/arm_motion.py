@@ -474,9 +474,9 @@ class Arm:
             save_camera_setting(cfg.BASKET_TARGET, setting)
 
     # ── 1.4 공 집기·넣기 ─────────────────────────────────────────────
-    def grip(self, percent):
+    def grip(self, percent, speed=cfg.GRIPPER_SPEED):
         """그리퍼를 percent(0 닫힘 ~ 100 열림)로 움직이고 멈출 때까지 기다린다"""
-        self.bot.gripper(percent, speed=cfg.GRIPPER_SPEED)
+        self.bot.gripper(percent, speed=speed)
         self.bot.wait_until_settled(timeout=6)
         time.sleep(cfg.GRIP_WAIT_SEC)
 
@@ -608,7 +608,7 @@ class Arm:
         print(f"[arm] 이동: {place} (몸통 {basket_shift[0]:+.0f}, 뻗기 {basket_shift[1] * 100:+.1f}cm, "
               f"{cfg.PLACE_LOWER_M * 100:.1f}cm 더 낮게)")
         self._go_targets(self.place_targets(place, basket_shift), slow, place, precise=True)
-        self.grip(cfg.GRIPPER_OPEN)
+        self.grip(cfg.GRIPPER_OPEN, speed=cfg.GRIPPER_RELEASE_SPEED)        # 공 놓기: 그리퍼만 따로 정한 속도
         if straight:
             self.go_drop_above(basket_shift, fast, place)                    # 빈 그리퍼로 똑바로 올라온다
         # 확인할 자리(바구니 위)로 올라온다: 카메라로 볼 자리라 1° 안까지 기다림
