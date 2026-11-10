@@ -6,9 +6,13 @@
 #   2) 그다음 사진마다 기준 사진과 비교해서, 감지 영역(CAR_ROI) 중 많이 달라진 부분의 비율을 잰다.
 #   3) 그 비율이 CAR_AREA_RATIO 이상인 상태가 CONFIRM_SEC초 동안 계속되면 "자동차 도착"으로 판단한다.
 #      (장 수가 아니라 시간으로 센다: 카메라는 1초에 30장쯤 찍어서, 5장이면 0.17초라 손만 넣어도 넘어감)
-#   4) 추가 확인: 달라진 곳 안에 "반쪽 공(빨강/파랑)"이 보여야 자동차로 인정한다 (CHECK_BALL).
-#      (2026-11-09 팀 결정: 바구니는 찾지 않고 바구니 안 반쪽 공으로 판단 — A의 임시 감지와 같은 기준)
-#      손·팔·검은 옷·그림자에는 빨강/파랑 동그란 덩어리가 없어서 걸러진다.
+#   4) "자동차 모습"으로 판단 (2026-11-10 변경): 자동차는 검은 차체·회색 바구니·은색 카메라처럼 전부 색이 없다(무채색).
+#      그래서 달라진 점 중 "색이 없는 점"만 세서 그 비율로 판단한다 → 살색 손은 빼고 센다.
+#      (실제 대회에서는 대기 자세와 자동차 사이가 멀어서 바구니 안 반쪽 공이 안 보일 수 있음 → 공을 꼭 보지 않음)
+#      공이 보이면 그것도 자동차 증거로 같이 쓴다 (공 + 크게 바뀜).
+#   5) 팔이 움직이면 화면 전체가 흔들리므로(앞 사진과의 차이가 큼) 그동안은 판단하지 않고,
+#      팔이 멈추면 1초 뒤 다시 판단한다. 팔 자리가 조금 옮겨졌으면 트랙 선 가장자리만 가는 띠로 바뀌는데,
+#      가는 띠는 자동차 모습으로 세지 않고, 3초 멈춰 있으면 빈 도로로 다시 기억한다.
 #   - 자동차 모양·색을 몰라도 되고, 그리퍼 날처럼 늘 보이는 것은 기준 사진에 들어가서 무시된다.
 #   - 자동차가 없을 때는 기준 사진을 아주 천천히 갱신해서, 조명이 조금씩 바뀌어도 따라간다.
 #
@@ -45,7 +49,7 @@ from color_detect import BLUE, RED, color_mask, open_camera, save_snapshot, skip
 # ===== 자동차 감지 설정 (실측해서 바꿀 값) =====
 LEARN_FRAMES = 20          # 빈 도로 기준 사진을 만들 때 모을 장수
 DIFF_THRESHOLD = 35        # 기준 사진과 밝기 차이가 이보다 크면 "달라진 점"  # TODO: 실기 확인 필요
-CAR_AREA_RATIO = 0.25      # 감지 영역의 이 비율(25%) 이상이 달라지면 "자동차 같음"
+CAR_AREA_RATIO = 0.25      # 전체 변화(색 상관없이)가 이 비율 이상 + 반쪽 공이 보이면 "자동차 같음" (공이 보일 때의 경로)
                            # 2026-11-10 실측: 자동차 도착 때 37~41% (차체+회색 바구니), 손+빨간 볼펜 12~16% → 25%로 거름
 CONFIRM_SEC = 0.5          # "자동차 같음"이 이 시간(초) 동안 계속돼야 도착 (1.5→0.5: 손·LED·볼펜은 색·크기·모양 기준이 이미 거름)
                            # 너무 길면 자동차가 그만큼 더 지나가서 멈춤 → C의 APPROACH 속도와 맞춰 조정  # TODO: 실기 확인 필요
@@ -54,7 +58,10 @@ BG_UPDATE_MAX_RATIO = 0.03 # 달라진 비율이 이보다 작을 때만 섞음 
 CAR_ROI = (0.0, 0.0, 1.0, 1.0)  # 감지 영역 (왼쪽, 위, 오른쪽, 아래 비율). 자동차가 들어오는 도로 부분  # TODO: 실기 확인 필요
 
 # ===== 반쪽 공 확인 설정 (자동차가 들어오면 바구니 안 반쪽 공이 카메라에 보임) =====
-CHECK_BALL = True          # True면 반쪽 공(빨강/파랑)이 보여야 도착. 문제 생기면 False로 끄면 화면 변화만 봄
+CAR_SAT_MAX = 70           # 진하기(S)가 이보다 작으면 "색 없는 점"(검정·회색·은색) → 자동차 모습으로 셈 (손 S 96~117은 빠짐)  # TODO: 실기 확인 필요
+CAR_SOLID_PX = 25           # 이 크기(픽셀)보다 가는 변화는 지움: 팔이 살짝 옮겨지면 트랙 선 가장자리가 가는 띠로 바뀜 (자동차는 넓적한 덩어리)  # TODO: 실기 확인 필요
+CAR_SHAPE_RATIO = 0.12     # 자동차 모습(색 없는 넓적한 변화)이 감지 영역의 이 비율 이상이면 "자동차 같음" — 멀리 있는 작은 자동차도 잡게 낮춤  # TODO: 실제 거리에서 --debug로 재서 조정
+CHECK_BALL = False         # True면 반쪽 공이 꼭 보여야 도착 (예전 방식). False면 자동차 모습(색 없는 변화)만으로도 도착
 CAR_BALL_MIN_AREA_PX = 1500  # 공 덩어리가 이 넓이(픽셀) 이상이어야 함 (A와 같은 값: 자동차 빨간 LED 거르기)  # TODO: 실기 확인 필요
 CAR_RED_S_MIN = 145        # 빨간 덩어리는 가운데 진하기(S)가 이 이상이어야 공. 2026-11-09 실측: 빨간 공 178, 손 98~117 → 중간값  # TODO: 경기장 조명에서 다시 확인
 CAR_BALL_MAX_AREA_PX = 30000  # 이보다 크면 공이 아님 (카메라 바로 앞의 손 등)  # TODO: 실기 확인 필요
@@ -70,6 +77,8 @@ CAR_EDGE_MAX_ASPECT = 5.0
 # → "크게 바뀌었는데 공은 없고, 화면이 가만히 있는" 상태가 RELEARN_SEC 동안 계속되면 지금 화면을 빈 도로로 다시 기억
 RELEARN_SEC = 3.0          # 이만큼(초) 가만히 있으면 다시 기억  # TODO: 실기 확인 필요
 STILL_MOTION = 2.0         # 앞 사진과의 평균 밝기 차이가 이보다 작으면 "가만히 있음" (움직이는 자동차·손은 큼)
+CAMERA_MOVE_MOTION = 12.0  # 앞 사진과의 평균 밝기 차이가 이보다 크면 "팔(카메라)이 움직이는 중"  # TODO: --debug로 실측 (자동차 들어올 때 / 팔 움직일 때)
+CAMERA_SETTLE_SEC = 1.0    # 팔이 멈추고 이만큼 가만히 있으면 다시 판단 시작
 PRINT_INTERVAL_SEC = 0.5   # 카메라 시험 때 상태를 몇 초마다 보여 줄지
 
 
@@ -150,6 +159,10 @@ class CarDetector:
         self.prev_gray = None       # 바로 앞 사진 (가만히 있는지 보려고)
         self.still_since = None     # "바뀌었는데 공 없음 + 가만히"가 시작된 시각
         self.relearned = 0          # 빈 도로를 다시 기억한 횟수 (화면 표시용)
+        self.camera_moving = False  # 팔(카메라)이 움직이는 중이라 판단을 멈췄는지
+        self.settle_since = None    # 팔이 멈춘 뒤 가만히 있기 시작한 시각
+        self.motion = 0.0           # 앞 사진과의 평균 밝기 차이 (--debug 표시용)
+        self.all_ratio = 0.0        # 색 상관없이 달라진 비율 (--debug 표시용)
 
     def learn(self, frames):
         """빈 도로 사진 여러 장의 평균을 기준 사진으로 기억한다."""
@@ -166,6 +179,23 @@ class CarDetector:
         area = mask[ys, xs]
         return cv2.countNonZero(area) / area.size, mask
 
+    def car_ratio(self, frame, mask):
+        """달라진 점 중 "색 없는 점"(검정·회색·은색 = 자동차 모습)의 비율. 살색 손·빨간 물건은 빠진다."""
+        sat = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)[..., 1]
+        plain = cv2.bitwise_and(mask, ((sat < CAR_SAT_MAX).astype(np.uint8) * 255))
+        plain = cv2.morphologyEx(plain, cv2.MORPH_OPEN, np.ones((CAR_SOLID_PX, CAR_SOLID_PX), np.uint8))   # 가는 띠는 지우고 넓적한 덩어리만
+        ys, xs = roi_slice(mask.shape)
+        area = plain[ys, xs]
+        return cv2.countNonZero(area) / area.size
+
+    def _car_like(self, frame, ratio, mask):
+        """(자동차 같은지, 자동차 모습 비율, 공)"""
+        car = self.car_ratio(frame, mask)
+        ball = find_ball(frame, mask) if ratio >= CAR_AREA_RATIO else None
+        if CHECK_BALL:
+            return ratio >= CAR_AREA_RATIO and ball is not None, car, ball
+        return car >= CAR_SHAPE_RATIO or (ratio >= CAR_AREA_RATIO and ball is not None), car, ball
+
     def held_sec(self, now=None):
         """"자동차 같음"이 지금까지 몇 초째 계속되는지."""
         if self.since is None:
@@ -178,18 +208,34 @@ class CarDetector:
         if self.background is None:
             raise RuntimeError("먼저 learn()으로 빈 도로를 기억해야 해요")
         ratio, mask = self.changed_ratio(frame)
+        self.all_ratio = ratio
         big_change = ratio >= CAR_AREA_RATIO
-        self.ball = find_ball(frame, mask) if (big_change and CHECK_BALL) else None
-        car_like = big_change and (self.ball is not None or not CHECK_BALL)   # 크게 바뀜 + 반쪽 공
+        gray = to_gray(frame).astype(np.float32)
+        motion = float(np.mean(cv2.absdiff(gray, self.prev_gray))) if self.prev_gray is not None else 0.0
+        self.prev_gray = gray
+        self.motion = motion
+        # 팔(카메라)이 움직이는 중이면 판단만 멈춘다 (화면 전체가 흔들려서 엉뚱하게 "자동차"로 볼 수 있음).
+        # 멈춘 뒤 다시 기억하지는 않는다: 빨리 들어온 자동차까지 빈 도로로 기억해 버릴 수 있어서.
+        # 팔 자리가 옮겨진 경우는 아래 "공도 자동차 모습도 없이 RELEARN_SEC 멈춰 있음" 규칙이 다시 기억한다.
+        if not self.arrived and motion > CAMERA_MOVE_MOTION:
+            self.camera_moving, self.settle_since = True, None
+        if self.camera_moving and not self.arrived:
+            self.streak, self.since, self.ball = 0, None, None
+            if motion < STILL_MOTION:
+                if self.settle_since is None:
+                    self.settle_since = now
+                elif now - self.settle_since >= CAMERA_SETTLE_SEC:
+                    self.camera_moving, self.settle_since = False, None   # 다시 판단 시작
+            else:
+                self.settle_since = None
+            return self.arrived, 0.0
+        car_like, car, self.ball = self._car_like(frame, ratio, mask)   # 자동차 모습(색 없는 변화) 또는 공
         if car_like:
             self.streak += 1
             if self.since is None:
                 self.since = now         # "자동차 같음"이 시작된 시각 기억
         else:
             self.streak, self.since = 0, None   # 한 장이라도 끊기면 처음부터 다시 셈
-        gray = to_gray(frame).astype(np.float32)
-        motion = float(np.mean(cv2.absdiff(gray, self.prev_gray))) if self.prev_gray is not None else 99.0
-        self.prev_gray = gray
         if ratio < BG_UPDATE_MAX_RATIO:
             # 거의 안 바뀌었을 때만 기준 사진을 아주 조금씩 새 사진에 맞춤 (조명이 서서히 바뀌는 것 따라가기)
             cv2.accumulateWeighted(gray, self.background, BG_UPDATE_RATE)
@@ -205,7 +251,7 @@ class CarDetector:
             self.still_since = None
         if self.since is not None and now - self.since >= CONFIRM_SEC:
             self.arrived = True
-        return self.arrived, ratio
+        return self.arrived, car
 
     def present(self, frame):
         """지금 이 사진에 자동차가 있어 보이는지만 본다 (시간 확인 없음, 기준 사진도 안 바꿈).
@@ -213,13 +259,12 @@ class CarDetector:
         if self.background is None:
             raise RuntimeError("먼저 learn()으로 빈 도로를 기억해야 해요")
         ratio, mask = self.changed_ratio(frame)
-        if ratio < CAR_AREA_RATIO:
-            return False                                   # 거의 안 바뀜 → 자동차 없음
-        return (not CHECK_BALL) or find_ball(frame, mask) is not None
+        return self._car_like(frame, ratio, mask)[0]
 
     def reset(self):
         """자동차가 떠난 뒤 다음 자동차를 기다릴 때 쓴다 (기준 사진은 그대로)."""
         self.streak, self.since, self.arrived = 0, None, False
+        self.camera_moving, self.settle_since = False, None
 
 
 def draw_changes(frame, mask, ball=None):
@@ -247,7 +292,8 @@ def draw_status(frame, det, ratio, arrived, now):
         line, color = "waiting for car", (255, 255, 255)
     cv2.rectangle(out, (0, 0), (out.shape[1], 62), (0, 0, 0), -1)          # 글자 뒤 검은 띠
     cv2.putText(out, line, (10, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
-    cv2.putText(out, f"changed {ratio:.0%} (need {CAR_AREA_RATIO:.0%})  ball: {ball}", (10, 52),
+    cv2.putText(out, f"car-like {ratio:.0%} (need {CAR_SHAPE_RATIO:.0%})  all {det.all_ratio:.0%}  ball: {ball}"
+                + ("  ARM MOVING" if det.camera_moving else ""), (10, 52),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
     return out
 
@@ -296,13 +342,15 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None):
                 print(f"공 없이 화면이 {RELEARN_SEC}초 동안 바뀐 채 멈춰 있어서 빈 도로를 다시 기억했어요 ({relearn_seen}번째)")
             now = time.time()
             if now >= next_print:
-                print(f"달라진 비율 {ratio:.1%} (기준 {CAR_AREA_RATIO:.0%}, {det.held_sec(now):.1f}초째 / {CONFIRM_SEC}초 필요, "
-                      f"반쪽 공 {det.ball[0] if det.ball is not None else '안 보임'})")
+                moving = ", 팔 움직이는 중(판단 멈춤)" if det.camera_moving else ""
+                print(f"자동차 모습 {ratio:.1%} (기준 {CAR_SHAPE_RATIO:.0%}, 전체 변화 {det.all_ratio:.0%}, "
+                      f"{det.held_sec(now):.1f}초째 / {CONFIRM_SEC}초 필요, 반쪽 공 {det.ball[0] if det.ball is not None else '안 보임'}, "
+                      f"움직임 {det.motion:.1f}{moving})")
                 next_print = now + PRINT_INTERVAL_SEC
-            entering = ratio >= CAR_AREA_RATIO and det.since is None and not arrived   # 바뀌었는데 공은 아직 인정 안 함
+            entering = det.all_ratio >= CAR_AREA_RATIO and det.since is None and not arrived   # 바뀌었는데 공은 아직 인정 안 함
             if entering and change_start is None:
                 change_start = now                      # 화면이 크게 바뀌기 시작한 시각 (느린 원인 찾기용)
-            if ratio < CAR_AREA_RATIO:
+            if det.all_ratio < CAR_AREA_RATIO:
                 change_start = None
             if debug and now - last_debug >= (0.3 if entering else 3.0):
                 # --debug: 들어오는 중(바뀌었는데 공 미인정)에는 0.3초마다, 그 밖에는 3초마다 판정 이유
