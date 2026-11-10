@@ -13,6 +13,7 @@
   ros2 launch car_control car_control.launch.py signs:=true video:=true
   → yolov5 노드(원본과 같은 설정) + sign_bridge_test(인식 결과 → /car/sign 등) 를 같이 켠다.
   D 의 인식 노드를 켤 때는 signs:=false (기본값) 로 둔다.
+  D 가 학습한 모델로 바꾸기: ... signs:=true model:=traffic_signs_d_v4 (기본은 원본 traffic_signs_640s_7_0)
 
 조종 기록 (사람이 조종기로 운전하며 인식 값을 남김, 기준값 정하기용)
   ros2 launch car_control car_control.launch.py record:=true signs:=true video:=true
@@ -49,7 +50,9 @@ def _sign_nodes(context):
         Node(package='yolov5_ros2', executable='yolo_detect', output='screen',
              parameters=[{'classes': SIGN_CLASSES},
                          {'device': 'cpu',
-                          'model': 'traffic_signs_640s_7_0',
+                          # model:=traffic_signs_d_v4 (D 성완님 모델, PR #44) 처럼 바꿔 시험. 기본은 원본 모델
+                          # 파일은 yolov5_ros2 의 config/ 에 <이름>.pt 로 있어야 함 (car/car_vision/models/README.md)
+                          'model': LaunchConfiguration('model').perform(context),
                           'image_topic': '/ascamera/camera_publisher/rgb0/image',
                           'camera_info_topic': '/camera/camera_info',
                           'camera_info_file': f'{yolo_share}/config/camera_info.yaml',
@@ -67,6 +70,8 @@ def generate_launch_description():
                               description='true 면 web_video_server 를 켜서 브라우저로 카메라 화면을 본다'),
         DeclareLaunchArgument('signs', default_value='false',
                               description='[시험용] true 면 원본 yolov5 + sign_bridge_test 를 켠다'),
+        DeclareLaunchArgument('model', default_value='traffic_signs_640s_7_0',
+                              description='signs:=true 일 때 yolov5 모델 이름 (예: traffic_signs_d_v4)'),
         DeclareLaunchArgument('record', default_value='false',
                               description='true 면 drive_node 대신 drive_recorder (조종 기록, 모터 명령 안 보냄)'),
         DeclareLaunchArgument('bringup', default_value='true',

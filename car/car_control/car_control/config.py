@@ -101,7 +101,16 @@ PIVOT_RIGHT_ANGULAR = -0.5
 #   ① RIGHT_CURVE_LEAD_M 직진 ② 제자리에서 RIGHT_CURVE_SPIN_ANGLE 만큼 오른쪽으로 회전 ③ RIGHT_CURVE_AFTER_M 직진 → 차선 주행
 # True 면 위 RIGHT_TURN_PIVOT 은 DRIVE 중에는 안 쓰임 (횡단보도에 다가가는 중에만 남음). False 면 예전 축 회전
 RIGHT_CURVE_SPIN = True
-RIGHT_CURVE_LEAD_M = 0.15            # 꺾기 시작하던 자리보다 이만큼 더 간 뒤 회전. 아직 섬을 밟으면 ↑, 바깥 선을 넘으면 ↓. TODO: 실주행 확인
+# 2026-11-10 저녁 주행(영상4 160~166초, 폰 영상 25~31초): 회전 전 조금 꺾다가 돌아서 90° 넘게 틀어지고, 일찍 돌아 섬을 밟음
+#   원인: 선이 오른쪽으로 휘면서 lane_x 가 기준(365)에 닿기 전부터 PID 가 오른쪽(최대 0.3 rad/s)으로 꺾음 → 그 뒤 직진·90° 회전이 더해짐
+#   → lane_x 가 목표 + RIGHT_CURVE_HOLD_MARGIN 을 넘으면 꺾지 않고 직진. 그 상태에서 선을 놓쳐도(선이 차선 영역 아래로 감) 커브로 봄
+#   직선에서 찍은 lane_x 는 133~204 → 목표 175 + 50 = 225 는 직선에서는 거의 안 걸림
+#   (PID 는 오차 50px 에서 이미 0.3 rad/s 한계라 이보다 크게 두면 미리 꺾기가 그대로 남음)
+#   직선인데 오른쪽으로 붙은 채 직진만 하면 ↑, 아직 회전 전에 꺾으면 ↓. TODO: 실주행 확인
+RIGHT_CURVE_HOLD_MARGIN = 50
+# 꺾기 시작하던 자리보다 이만큼 더 간 뒤 회전. 아직 섬을 밟으면 ↑, 바깥 선을 넘으면 ↓. TODO: 실주행 확인
+# 2026-11-10 저녁 주행: 0.15 → 0.25 (아직 일찍 돌아 섬 밟음, 사용자 관찰)
+RIGHT_CURVE_LEAD_M = 0.25
 RIGHT_CURVE_SPIN_ANGLE = 1.571       # rad (90°). 명령대로 돈다고 가정 — 덜 돌면 ↑, 더 돌면 ↓. TODO: 실측
 RIGHT_CURVE_SPIN_ANGULAR = -0.6      # 제자리 회전 속도 (rad/s, 음수 = 오른쪽). 90° ≈ 2.6초
 RIGHT_CURVE_AFTER_M = 0.0            # 회전 뒤 차선을 보지 않고 직진할 거리. 0 이면 바로 차선 주행(직선이면 그대로 직진)

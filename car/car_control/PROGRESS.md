@@ -135,6 +135,10 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
   - 찍은 값: 길 가운데 lane_x 중간 ≈ 177 → `LANE_SETPOINT_X` 140 → 175 (`465ff3c`). **주행에서 직선 좋아짐 (사용자 확인)**. 주차 시작 park x 0.85·h 0.073 → 지금 값과 같아 그대로. 커브 자리 사진은 선이 차선 ROI(y 248~360) 아래에 있어 lane_x 못 구함. 빨간불·초록불은 안 찍음
   - 주행: 오른쪽 커브 여전히 섬 밟음 → `RIGHT_CURVE_SPIN`: 강한 우회전 기준에 닿으면 `RIGHT_CURVE_LEAD_M` 0.15 직진 → 제자리 `RIGHT_CURVE_SPIN_ANGLE` 90° (-0.6 rad/s) → 차선 주행. 오른쪽 노랑 점멸. 표지판 우회전 직후(왼쪽 금지 구간)에는 안 함 (실기 미시험)
   - 주행: 횡단보도 첫 번째는 잘 섰고 두 번째는 교차로 건너편 횡단보도 앞에서 섬 → 바로 앞(b ≥ 0.80)·건너편 상자가 함께 보여야(차이 ≥ `CROSSWALK_PAIR_MIN_GAP` 0.08) 건너편 기준(b ≥ 0.70)을 쓰고, 함께 안 보인 채 거리 상한(0.40m)이면 **서지 않고 주행**. `CROSSWALK_STOP_EXTRA_M` 0.25 → 0.10 (사용자 요청) (실기 미시험)
+- **2026-11-10 17:30 주행 (영상4 + 폰 영상) 반영**
+  - 오른쪽 커브: 회전 전에 조금 꺾다가 제자리 회전 → 90° 넘게 틀어지고 아직 일찍 돌아 섬 밟음. 원인: lane_x 가 기준(365)에 닿기 전부터 PID 가 오른쪽으로 꺾음(오차 50px 이면 이미 한계 0.3 rad/s)
+    → lane_x > 목표 + `RIGHT_CURVE_HOLD_MARGIN` 50 (= 225) 이면 꺾지 않고 직진, 그 상태에서 선이 차선 영역 아래로 빠져 안 보여도 커브 도착으로 봄 (영상4 130~138초 벽 앞에서 선 일). `RIGHT_CURVE_LEAD_M` 0.15 → 0.25 (실기 미시험)
+  - 횡단보도: 대체로 잘 멈춤 (사용자 관찰). 인식이 아쉬움 → D 모델 `traffic_signs_d_v4` (PR #44) 시험: launch 에 `model:=` 인자 추가 (기본 원본 모델)
 - **[시험용] 표지판 브리지** `sign_bridge_test.py` (`signs:=true` 로 실행)
   - 원본 yolov5(`/yolov5_ros2/object_detect`) → `/car/sign`(RIGHT·STRAIGHT·PARKING), `/car/crosswalk`, `/car/traffic`
   - 표지판은 상자가 충분히 클 때(가까울 때)·연속 N번일 때만 보냄, 주차 표지판은 5초만 기억
@@ -207,6 +211,8 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 - [ ] 14:47 조정값 실주행 확인: `SIGN_LEAD_M` 0.15, `AFTER_RIGHT_MAX_RIGHT` 0.15, `CROSSWALK_STOP_EXTRA_M` 0.15, `TURN_RIGHT_ANGULAR` -0.30
 - [ ] 바퀴 거리 재서 `PIVOT_OFFSET_M` 맞추기 (앞뒤 + 좌우 바퀴 중심 거리 ÷ 2), 축 회전 실주행 확인
 - [ ] 오른쪽 커브 제자리 90° 회전 실주행 확인: 덜/더 돌면 `RIGHT_CURVE_SPIN_ANGLE`, 섬을 밟으면 `RIGHT_CURVE_LEAD_M` ↑
+- [ ] 커브 앞 직진 구간(225) 실주행 확인: 직선에서 왼쪽 선에 붙은 채 직진만 하면 `RIGHT_CURVE_HOLD_MARGIN` ↑
+- [ ] D 모델 `traffic_signs_d_v4` 로 표지판·신호등·횡단보도 인식 비교 (`signs:=true model:=traffic_signs_d_v4`)
 - [ ] 횡단보도 '두 개 함께 보일 때만' 실주행 확인: 정지할 횡단보도에서 안 서고 지나가면 `CROSSWALK_PAIR_MIN_GAP` ↓ 또는 로그 '두 개가 함께 안 보임' 확인
 - [ ] 빨간불(4)·초록불(5) 자리 snap_key 로 찍어 `CROSSWALK_RED_STOP_B` 다시 맞추기
 - [ ] 신호등 인식: 정상 경로에서 빨간불이 yolov5 에 잡히는지 확인 → 안 잡히면 성완님 모델 쪽으로 부탁
@@ -252,4 +258,5 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 | (`feature/C-drive-tune`) | 횡단보도 5cm 더 (0.20m), 로봇팔 통신 성공 기록 (`173dcec`) |
 | (`feature/C-drive-tune`) | 강한 우회전을 오른쪽 바퀴 축 회전으로 (`RIGHT_TURN_PIVOT`) |
 | (`feature/C-drive-tune`) | 다시 찍은 길 가운데 목표 175, 횡단보도 25cm (`465ff3c`) |
-| (`feature/C-drive-tune`) | 오른쪽 커브 15cm 더 간 뒤 제자리 90° 회전, 횡단보도 두 개 함께 보일 때만 정지 + 10cm |
+| (`feature/C-drive-tune`) | 오른쪽 커브 15cm 더 간 뒤 제자리 90° 회전, 횡단보도 두 개 함께 보일 때만 정지 + 10cm (`e8890c9`) |
+| (`feature/C-drive-tune`) | 커브 앞 미리 꺾지 않고 직진 + 선 놓치면 커브로 봄, 회전 전 25cm, launch `model:=` 인자 |

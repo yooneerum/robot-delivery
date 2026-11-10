@@ -119,6 +119,8 @@ class DriveNode(Node):
                                  max_jump=C.LANE_MAX_JUMP_PX, reset_frames=C.LANE_TRACK_RESET_FRAMES,
                                  roi_x_max=C.LANE_ROI_X_MAX)
         self.turn_right_count = 0         # lane_x > LANE_TURN_RIGHT_X 연속 프레임 수
+        self.curve_hold_count = 0         # lane_x > 목표 + RIGHT_CURVE_HOLD_MARGIN 연속 프레임 수 (커브 앞 직진 구간)
+        self.lane_lost = False            # 마지막으로 처리한 프레임에서 차선을 못 찾았는지
         self.pid = PID(C.PID_KP, C.PID_KI, C.PID_KD, setpoint=C.LANE_SETPOINT_X)
         self.latest_image = None
         self.latest_image_time = 0.0
@@ -539,8 +541,10 @@ class DriveNode(Node):
 
         elif self.state == DRIVE:
             twist = self.lane_follow(now)
-            if (C.RIGHT_CURVE_SPIN and self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT
-                    and now >= self.no_left_until):
+            curve_now = (self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT
+                         # 커브 앞 직진 구간에서 선이 차선 영역 아래로 빠져 안 보이게 됨 = 커브에 왔음 (영상4 130~138초처럼 벽 앞에서 서지 않게)
+                         or (self.lane_lost and self.curve_hold_count >= C.LANE_TURN_RIGHT_COUNT))
+            if C.RIGHT_CURVE_SPIN and curve_now and now >= self.no_left_until:
                 # 오른쪽 커브: 조금 더 간 뒤 제자리 90도 회전 (축 회전·큰 원으로 돌면 안쪽 섬을 밟음, 2026-11-10 저녁)
                 # 표지판 우회전 직후(no_left)에는 예전처럼 약하게만 꺾음 (거의 유턴했던 일 방지)
                 self.start_right_curve_spin()
@@ -673,6 +677,8 @@ class DriveNode(Node):
         # 회전 뒤에는 선 위치가 크게 바뀌므로 추적을 버리고 바깥 선(가장 왼쪽)부터 다시 잡는다
         self.lane.reset()
         self.turn_right_count = 0
+        self.curve_hold_count = 0
+        self.lane_lost = False
         if self.maneuver_no_left_sec > 0:
             self.no_left_until = now + self.maneuver_no_left_sec
             self.get_logger().info(f'우회전 끝 → {self.maneuver_no_left_sec:.1f}초 동안 왼쪽으로 안 꺾음')
@@ -705,6 +711,7 @@ class DriveNode(Node):
             self.result_pub.publish(self.bridge.cv2_to_imgmsg(result, 'rgb8'))
 
         no_left = now < self.no_left_until
+        self.lane_lost = lane_x < 0
         if lane_x < 0:
             if no_left:
                 # 우회전 뒤 갈림길 앞: 왼쪽 선이 끊겨 있으므로 서지 않고 직진 (AFTER_RIGHT_NO_LEFT_M 안에서만)
@@ -740,6 +747,12 @@ class DriveNode(Node):
                 twist.angular.z = C.TURN_RIGHT_ANGULAR
         else:
             twist.angular.z = clamp(self.pid.update(lane_x), -C.PID_OUTPUT_LIMIT, C.PID_OUTPUT_LIMIT)
+        hold_x = C.LANE_SETPOINT_X + C.RIGHT_CURVE_HOLD_MARGIN
+        self.curve_hold_count = self.curve_hold_count + 1 if lane_x > hold_x else 0
+        if C.RIGHT_CURVE_SPIN and not no_left and lane_x > hold_x:
+            # 오른쪽 커브 앞: 미리 꺾지 않고 직진 → 기준에 닿으면 DRIVE 에서 '더 직진 → 제자리 90°' (2026-11-10 저녁 주행)
+            twist.angular.z = 0.0
+            twist.linear.x = C.NORMAL_SPEED
         if no_left:
             # 우회전 뒤: 왼쪽 선이 갈림길로 휘어 들어가도 따라 꺾지 않음.
             # 오른쪽도 약하게만: 표지판 회전 뒤 강한 우회전이 이어져 거의 유턴했음 (2026-11-10 14:47 주행)
