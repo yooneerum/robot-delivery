@@ -89,7 +89,8 @@ PRINT_INTERVAL_SEC = 0.5   # 카메라 시험 때 상태를 몇 초마다 보여
 # 재는 법: 대기 자세에서 자동차를 "여기서 멈추면 좋겠다"는 자리보다 조금 앞에 두고(멈추는 데 밀리는 거리만큼),
 #          --camera 화면/터미널의 "앞쪽 끝 x" 값을 여기에 넣는다.
 STOP_LINE_X = None         # 정지선 x 픽셀. None이면 끔 (예전처럼 자동차 모습 넓이만 봄)  # TODO: 대기 자세에서 실측
-FRONT_PERCENTILE = 2       # 앞쪽 끝 = 자동차 점들 중 왼쪽에서 2% 되는 위치 (튀는 점 하나에 흔들리지 않게)
+FRONT_BLOB_KEEP = 0.3      # 앞쪽 끝은 "자동차 덩어리"에서만 잰다: 가장 큰 덩어리의 30% 이상 되는 덩어리만 자동차로 봄
+                           # (2026-11-10 실측: 화면 왼쪽 끝의 작은 변화 때문에 앞쪽 끝이 6~16px로 튀었음 — 실제 자동차는 336px)
 
 
 def to_gray(frame):
@@ -157,6 +158,16 @@ def find_ball(frame, changed_mask=None, report=None):
     return best
 
 
+def front_edge(area, x0=0):
+    """자동차 모습 그림에서 앞쪽(왼쪽) 끝 x. 떨어져 있는 작은 덩어리(그림자·잡티)는 빼고 큰 덩어리들만 본다."""
+    n, _, stats, _ = cv2.connectedComponentsWithStats(area)     # 이어진 덩어리마다 넓이·위치
+    if n <= 1:
+        return None                                             # 덩어리 없음 (0번은 배경)
+    sizes = stats[1:, cv2.CC_STAT_AREA]
+    big = sizes >= sizes.max() * FRONT_BLOB_KEEP                # 가장 큰 덩어리와 비슷하게 큰 것만 = 자동차
+    return int(stats[1:, cv2.CC_STAT_LEFT][big].min()) + x0     # 그중 가장 왼쪽
+
+
 class CarDetector:
     """빈 도로 사진과 비교해서 자동차 도착을 판단한다."""
 
@@ -207,8 +218,7 @@ class CarDetector:
         """(자동차 같은지, 자동차 모습 비율, 공). use_line=False면 정지선은 안 봄 (떠났는지 볼 때)."""
         area, x0 = self.car_mask(frame, mask)
         car = cv2.countNonZero(area) / area.size
-        cols = np.nonzero(area)[1]                   # 자동차 점들의 가로 위치
-        self.front_x = int(np.percentile(cols, FRONT_PERCENTILE)) + x0 if cols.size else None   # 앞쪽(왼쪽) 끝
+        self.front_x = front_edge(area, x0)          # 자동차 덩어리의 앞쪽(왼쪽) 끝
         ball = find_ball(frame, mask) if ratio >= CAR_AREA_RATIO else None
         if CHECK_BALL:
             like = ratio >= CAR_AREA_RATIO and ball is not None
