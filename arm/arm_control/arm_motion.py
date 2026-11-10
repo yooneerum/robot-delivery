@@ -356,6 +356,12 @@ class Arm:
                     #    (예전에는 0.3 으로 줄어든 채 한 번에 8px 씩만 다가가다 6번이 끝났다 — 2026-11-10)
                     gain = min(cfg.CENTER_GAIN, gain * cfg.CENTER_GAIN_UP)
 
+            # 첫 화면에서 이미 충분히 가까우면(CENTER_ACCEPT_PX 안) 더 맞추지 않고 바로 넘어간다
+            # (B 제안 #46. 화면 끝에 걸친 경우는 위치가 틀릴 수 있어 넘어가지 않는다)
+            if step == 1 and not at_edge and np.abs(err).max() <= cfg.CENTER_ACCEPT_PX:
+                print(f"[arm] 첫 화면에서 이미 가깝습니다 (오차 {np.abs(err).max():.0f}px ≤ {cfg.CENTER_ACCEPT_PX}px) → 바로 씁니다")
+                return float(shift[0]), float(shift[1])
+
             if abs(err[0]) <= cfg.CENTER_TOLERANCE_PX and abs(err[1]) <= cfg.CENTER_TOLERANCE_PX:
                 # 맞춘 비율을 저장해 두면 다음번에는 처음부터 정확하다
                 if not np.allclose(J, J_saved):
