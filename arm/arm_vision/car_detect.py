@@ -16,6 +16,9 @@
 #   6) 정지선 (2026-11-10 추가, STOP_LINE_X): 자동차는 화면 오른쪽에서 들어와 왼쪽으로 간다.
 #      자동차 앞쪽 끝(왼쪽 끝)이 정지선을 넘어야 "자동차 같음"으로 센다 → 속도·모양이 달라도 늘 같은 자리에서 정지 요청.
 #      그래야 자동차가 비슷한 곳에 서서, A의 바구니 맞추기(locate_basket)가 첫 자리에서 바로 바구니를 찾는다.
+#   7) 오른쪽 진입 확인 (2026-11-10 추가, ENTRY_CHECK): 그림자도 "색 없는 넓적한 덩어리"라 자동차 모습으로 세진다
+#      (실제 트랙 실측: 사람 그림자만으로 자동차 모습 +33%). 자동차는 늘 화면 오른쪽 끝부터 조금씩 들어오고,
+#      그림자는 화면 가운데·왼쪽에 한꺼번에 생긴다 → "오른쪽 띠에 먼저 나타난 덩어리"만 자동차로 센다.
 #   - 자동차 모양·색을 몰라도 되고, 그리퍼 날처럼 늘 보이는 것은 기준 사진에 들어가서 무시된다.
 #   - 자동차가 없을 때는 기준 사진을 아주 천천히 갱신해서, 조명이 조금씩 바뀌어도 따라간다.
 #
@@ -91,6 +94,12 @@ PRINT_INTERVAL_SEC = 0.5   # 카메라 시험 때 상태를 몇 초마다 보여
 # 재는 법: 대기 자세에서 자동차를 "여기서 멈추면 좋겠다"는 자리보다 조금 앞에 두고(멈추는 데 밀리는 거리만큼),
 #          --camera 화면/터미널의 "앞쪽 끝 x" 값을 여기에 넣는다.
 STOP_LINE_X = None         # 정지선 x 픽셀. None이면 끔 (예전처럼 자동차 모습 넓이만 봄)  # TODO: 대기 자세에서 실측
+# ===== 오른쪽 진입 확인 (2026-11-10 추가): 그림자 거르기 =====
+ENTRY_CHECK = True         # True면 화면 오른쪽에서 들어온 덩어리만 자동차로 봄. 문제 생기면 False로 끄면 예전과 같음
+ENTRY_RIGHT_FRAC = 0.8     # 감지 영역의 오른쪽 20% 띠 = 자동차가 들어오는 입구  # TODO: 팔 실제 자리에서 확인
+ENTRY_MIN_RIGHT = 0.03     # 비어 있던 띠의 이 비율 이상에 자동차 모습이 보이면 "들어오기 시작"
+ENTRY_MAX_RIGHT = 0.5      # 비어 있던 띠가 한 장 만에 이보다 많이 차면 자동차가 아님 (화면 전체가 한꺼번에 어두워짐 등)
+ENTRY_CLEAR_RATIO = 0.005  # 자동차 모습이 화면에서 거의 다 사라지면(0.5% 미만) "들어옴" 기록을 지움
 FRONT_BLOB_KEEP = 0.3      # 앞쪽 끝은 "자동차 덩어리"에서만 잰다: 가장 큰 덩어리의 30% 이상 되는 덩어리만 자동차로 봄
                            # (2026-11-10 실측: 화면 왼쪽 끝의 작은 변화 때문에 앞쪽 끝이 6~16px로 튀었음 — 실제 자동차는 336px)
 
@@ -187,6 +196,9 @@ class CarDetector:
         self.motion = 0.0           # 앞 사진과의 평균 밝기 차이 (--debug 표시용)
         self.all_ratio = 0.0        # 색 상관없이 달라진 비율 (--debug 표시용)
         self.front_x = None         # 자동차 앞쪽 끝(왼쪽 끝) x 픽셀 (정지선 판단·화면 표시용)
+        self.right_ratio = 0.0      # 오른쪽 입구 띠에서 자동차 모습 비율
+        self.entered = False        # 오른쪽에서 들어온 덩어리가 있는지 (그림자 거르기)
+        self.right_empty = True     # 바로 앞 사진에서 오른쪽 입구 띠가 비어 있었는지
 
     def learn(self, frames):
         """빈 도로 사진 여러 장의 평균을 기준 사진으로 기억한다."""
@@ -222,6 +234,8 @@ class CarDetector:
         area, x0 = self.car_mask(frame, mask)
         car = cv2.countNonZero(area) / area.size
         self.front_x = front_edge(area, x0)          # 자동차 덩어리의 앞쪽(왼쪽) 끝
+        strip = area[:, int(area.shape[1] * ENTRY_RIGHT_FRAC):]   # 오른쪽 입구 띠
+        self.right_ratio = cv2.countNonZero(strip) / strip.size
         ball = find_ball(frame, mask) if ratio >= CAR_AREA_RATIO else None
         if CHECK_BALL:
             like = ratio >= CAR_AREA_RATIO and ball is not None
@@ -269,6 +283,15 @@ class CarDetector:
         # 앞쪽 끝이 정지선을 넘는 "그 순간" 바로 도착 → 확인하는 동안 자동차가 더 가 버리지 않음 (빠른 차일수록 더 감)
         car_like, car, self.ball = self._car_like(frame, ratio, mask, use_line=False,
                                                     keep=self.since is not None or self.arrived)   # 자동차 모습(색 없는 변화) 또는 공
+        # 오른쪽 진입 확인: 비어 있던 오른쪽 입구 띠에 덩어리가 "조금" 나타나면 "들어옴" (자동차는 끝부터 조금씩 들어옴).
+        # 그림자처럼 가운데·왼쪽에 생기거나, 띠가 한 장 만에 확 차는 것(화면 전체가 어두워짐)은 "들어옴"이 아니다.
+        if car < ENTRY_CLEAR_RATIO:
+            self.entered = False
+        elif not self.entered and self.right_empty and ENTRY_MIN_RIGHT <= self.right_ratio <= ENTRY_MAX_RIGHT:
+            self.entered = True
+        self.right_empty = self.right_ratio < ENTRY_MIN_RIGHT
+        if ENTRY_CHECK and not self.entered and self.since is None and not self.arrived:
+            car_like = False
         if car_like:
             self.streak += 1
             if self.since is None:
@@ -278,7 +301,7 @@ class CarDetector:
         if ratio < BG_UPDATE_MAX_RATIO:
             # 거의 안 바뀌었을 때만 기준 사진을 아주 조금씩 새 사진에 맞춤 (조명이 서서히 바뀌는 것 따라가기)
             cv2.accumulateWeighted(gray, self.background, BG_UPDATE_RATE)
-        if big_change and not car_like and not self.arrived and motion < STILL_MOTION:
+        if big_change and not car_like and not self.arrived and not self.entered and motion < STILL_MOTION:
             # 바뀌었는데 공은 없고 화면이 가만히 있음 → 팔 자리가 조금 달라졌거나 밝기가 바뀐 것
             if self.still_since is None:
                 self.still_since = now
@@ -305,6 +328,7 @@ class CarDetector:
         """자동차가 떠난 뒤 다음 자동차를 기다릴 때 쓴다 (기준 사진은 그대로)."""
         self.streak, self.since, self.arrived = 0, None, False
         self.camera_moving, self.settle_since = False, None
+        self.entered, self.right_empty = False, True
 
 
 def draw_changes(frame, mask, ball=None):
@@ -342,7 +366,8 @@ def draw_status(frame, det, ratio, arrived, now):
                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
     front = "-" if det.front_x is None else f"{det.front_x}px"
     line_txt = "off (STOP_LINE_X = None)" if STOP_LINE_X is None else f"{STOP_LINE_X}px"
-    cv2.putText(out, f"car front x: {front}   stop line: {line_txt}", (10, 78),
+    entry = "" if not ENTRY_CHECK else ("   from right: yes" if det.entered else "   from right: no")
+    cv2.putText(out, f"car front x: {front}   stop line: {line_txt}{entry}", (10, 78),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 1)
     return out
 
@@ -395,6 +420,7 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None):
                 print(f"자동차 모습 {ratio:.1%} (기준 {CAR_SHAPE_RATIO:.0%}, 전체 변화 {det.all_ratio:.0%}, "
                       f"{det.held_sec(now):.1f}초째 / {CONFIRM_SEC}초 필요, 반쪽 공 {det.ball[0] if det.ball is not None else '안 보임'}, "
                       f"움직임 {det.motion:.1f}{moving}, 앞쪽 끝 x {det.front_x if det.front_x is not None else '-'}"
+                      f"{'' if not ENTRY_CHECK else (', 오른쪽 진입 O' if det.entered else ', 오른쪽 진입 X')}"
                       f"{'' if STOP_LINE_X is None else f' / 정지선 {STOP_LINE_X}'})")
                 next_print = now + PRINT_INTERVAL_SEC
             entering = det.all_ratio >= CAR_AREA_RATIO and det.since is None and not arrived   # 바뀌었는데 공은 아직 인정 안 함
