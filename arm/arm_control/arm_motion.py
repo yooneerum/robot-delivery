@@ -487,7 +487,8 @@ class Arm:
         """
         if color not in cfg.BALL_COLORS:
             raise ValueError(f"공 색은 {cfg.BALL_COLORS} 중 하나여야 합니다: {color}")
-        fast, slow = cfg.SPEED_NORMAL, cfg.SPEED_SLOW
+        # fast: 빈손 이동 / carry: 공을 든 이동 (너무 빠르면 공이 흔들려 떨어짐) / slow: 집고·놓는 정밀 동작
+        fast, carry, slow = cfg.SPEED_NORMAL, cfg.SPEED_CARRY, cfg.SPEED_SLOW
         basket = cfg.BASKET_TARGET
 
         # 1) 바구니 찾기: 공을 쥐기 전에 본다 (쥔 공이 카메라를 가리지 않게)
@@ -514,7 +515,7 @@ class Arm:
             ball_shift = NO_SHIFT
         self.go_shifted(color, ball_shift, color, slow, precise=True)       # 집는 자리: 정밀
         self.grip(cfg.GRIPPER_CLOSE)
-        self.go_shifted(f"above_{color}", ball_shift, color, fast, precise=False)
+        self.go_shifted(f"above_{color}", ball_shift, color, carry, precise=False)   # 공을 들고 들어 올리기
 
         # 들어 올린 뒤 공이 있는지 확인: 헛잡았으면 바구니에 가지 않는다 (시간 절약)
         if not self.holding_ball(color, seen_before):
@@ -525,9 +526,9 @@ class Arm:
         #    (예전에는 보는 자세(above_basket)에서 놓는 자세로 비스듬히 내려가, 쥔 공이 바구니 벽에 걸렸다 — 2026-11-10)
         #    놓는 자세는 색마다 따로 있으면 그것을 쓴다 (basket_red / basket_blue, 없으면 basket)
         place = self.place_pose(color)
-        straight = self.go_drop_above(basket_shift, fast, place)
+        straight = self.go_drop_above(basket_shift, carry, place)            # 공을 들고 운반
         if not straight:                                                     # 팔이 안 닿으면 예전 길로
-            self.go_shifted(f"above_{basket}", basket_shift, basket, fast, precise=False)
+            self.go_shifted(f"above_{basket}", basket_shift, basket, carry, precise=False)
         # 놓는 자리: 정밀. 멀면 기울기를 풀어서라도 끝까지 뻗고, PLACE_LOWER_M 만큼 더 내려서 놓는다
         print(f"[arm] 이동: {place} (몸통 {basket_shift[0]:+.0f}, 뻗기 {basket_shift[1] * 100:+.1f}cm, "
               f"{cfg.PLACE_LOWER_M * 100:.1f}cm 더 낮게)")
