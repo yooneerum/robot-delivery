@@ -78,7 +78,7 @@ class Arm:
         # 맞추기(center_on)에서 가장 가까웠던 자리. 못 맞췄을 때 거기서 다시 시작한다
         self.center_best = None
         # 연결할 때 모터 6개가 모두 응답하는지 확인한다 (안 되면 RobotError)
-        self.bot = Robot(port, speed=cfg.SPEED_NORMAL)
+        self.bot = Robot(port, speed=cfg.SPEED_NORMAL, accel=cfg.ACCEL)
         # 토크 켜기: SDK가 '목표 = 지금 위치'를 먼저 써서 팔이 튀지 않는다
         self.bot.torque(True)
         print(f"[arm] 연결됨: {port}, 토크 켜짐")
