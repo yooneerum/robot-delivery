@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>car_control</name>
+  <version>0.1.0</version>
+  <description>자동차 주행·제어 (C 담당): 차선 추종, 출발 스위치, 상차 정지, 정지·주차, 전체 순서 상태 관리</description>
+  <maintainer email="yooneerum@gmail.com">Yoon Eerum</maintainer>
+  <license>Proprietary</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>cv_bridge</exec_depend>
+  <exec_depend>ros_robot_controller_msgs</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
+  <!-- 시험용 sign_bridge_test: Hiwonder 원본 패키지 (interfaces = ObjectsInfo 메시지) -->
+  <exec_depend>interfaces</exec_depend>
+  <exec_depend>yolov5_ros2</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

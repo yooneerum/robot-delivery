@@ -1,0 +1,55 @@
+# 로봇팔 컨테이너 (A 관리) — 로봇팔 Pi(applepi)의 저장소 폴더에서 실행한다
+#
+#   빌드:          docker compose -f docker/docker-compose.arm.yml build
+#   컨테이너 bash: docker compose -f docker/docker-compose.arm.yml run --rm arm
+#   모터 점검:     docker compose -f docker/docker-compose.arm.yml run --rm arm python3 arm/arm_control/scripts/check_motors.py /dev/ttyACM0
+#
+#   대회용 자동 실행 (전원 켜면 저절로 시작):
+#     켜기:   docker compose -f docker/docker-compose.arm.yml up -d arm-auto
+#     끄기:   docker compose -f docker/docker-compose.arm.yml stop arm-auto     (끈 뒤에는 재부팅해도 다시 안 켜짐)
+#     기록:   docker logs -f arm-auto
+#     화면:   PC 브라우저에서 http://192.168.0.114:8080 (자동차 감지·지금 단계 표시)
+#   주의: arm-auto 가 켜져 있으면 로봇팔·카메라를 쓰고 있어서 다른 스크립트(run_load, teach_* 등)를 실행할 수 없다.
+#         시험·티칭할 때는 먼저 arm-auto 를 끈다.
+
+# 두 서비스가 같이 쓰는 설정 (YAML '&' 로 이름 붙이고 '<<: *' 로 가져다 쓴다)
+x-arm-common: &arm-common
+  build:
+    context: ..                      # 저장소 맨 위 폴더
+    dockerfile: docker/Dockerfile.arm
+  image: team/arm:v1.0               # latest 대신 버전 번호 (문제 생기면 이전 버전으로)
+  network_mode: host                 # 자동차 Pi의 ROS 2 노드와 통신하려면 필요
+  ipc: host
+  environment:
+    - ROS_DOMAIN_ID=4                # 팀 고유 번호. 자동차와 같아야 한다
+    - PYTHONUNBUFFERED=1             # 기록(docker logs)이 바로바로 보이게
+  # --privileged 대신 필요한 장치만 연결한다 (팀 규칙)
+  # 왼쪽 = Pi의 고정 이름(USB를 다시 꽂아도 안 바뀜), 오른쪽 = 컨테이너 안에서 쓰는 이름
+  # 2026-11-09 로봇팔 Pi에서 ls /dev/serial/by-id, ls /dev/v4l/by-id 로 확인한 이름
+  # 주의: 팔이나 카메라가 안 꽂혀 있으면 컨테이너가 뜨지 않는다
+  devices:
+    - /dev/serial/by-id/usb-1a86_USB_Single_Serial_5AAF218605-if00:/dev/ttyACM0   # 로봇팔 (A)
+    - /dev/v4l/by-id/usb-icSpring_icspring_camera-video-index0:/dev/video0       # 카메라 (B)
+  volumes:
+    # Pi의 저장소 폴더를 그대로 연결 → git pull 만 하면 코드가 바뀌고,
+    # 티칭한 자세(arm/arm_control/data/poses.json)가 Pi 쪽 폴더에 남는다
+    - ..:/root/robot-delivery
+  stop_signal: SIGINT                # docker stop 도 Ctrl+C 처럼 → 안전 종료 코드(대기 → 접힌 자세 → 토크 끄기)가 실행된다
+
+services:
+  # 시험·티칭용: 사람이 직접 실행 (docker compose run --rm arm ...)
+  arm:
+    <<: *arm-common
+    stdin_open: true
+    tty: true
+
+  # 대회용: 전원을 켜면 Docker 가 저절로 시작한다 (Pi 의 Docker 는 부팅 때 켜지게 되어 있음)
+  #   → 1.2 대기 자세로 가서 자동차를 기다리고, 상차·결과 전송까지 사람 손 없이 한다 (로봇 2 규정: 원격 조종 금지)
+  arm-auto:
+    <<: *arm-common
+    container_name: arm-auto
+    # --view: PC 브라우저에서 http://192.168.0.114:8080 으로 카메라 화면을 본다 (자동차 감지 확인용, 보기만 함)
+    # TODO: 팀 확인 필요 — 경기 중 노트북 연결이 '외부 통신'으로 보일 수 있으면 대회 때는 --view 를 뺀다
+    command: python3 -u arm/arm_control/scripts/run_mission.py --view
+    restart: unless-stopped          # 프로그램이 죽어도 다시 켜짐. 사람이 stop 으로 끄면 재부팅해도 꺼진 채로
+    stop_grace_period: 30s           # 안전 종료(대기 → 접힌 자세 → 토크 끄기)가 끝날 때까지 기다린다
