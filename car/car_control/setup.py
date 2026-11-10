@@ -25,6 +25,7 @@ setup(
             'drive_node = car_control.drive_node:main',
             'sign_bridge_test = car_control.sign_bridge_test:main',
             'drive_recorder = car_control.drive_recorder:main',
+            'snap_key = car_control.snap_key:main',
         ],
     },
 )

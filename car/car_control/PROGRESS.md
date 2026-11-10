@@ -103,6 +103,7 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
   - `LANE_TURN_RIGHT_MARGIN` 20 → 40 (강한 우회전 기준 85 → 105): 목표 65 로 차가 커브 안쪽에 가까워지고 카메라도 위로 틀어 커브를 일찍 봐서, 우회전 때 안쪽 선·섬을 밟음 (144~153초)
   - 카메라 각도가 바뀌어 차선 찾는 영역(`lane_detector.ROIS_ASCAMERA`, y 248~360)이 전보다 먼 곳을 봄 → `LANE_SETPOINT_X` 등 차선 값은 다시 맞춰야 할 수 있음
 - **조종 기록 노드 `drive_recorder`** (`record:=true`, 실기 미시험): 조종기로 운전하는 동안 카메라 사진(초당 3장) + 차선 위치 + 조종 명령 + yolov5 상자(x·h·b) + 버튼·/car/* 이벤트를 `/shared/team_ws/recordings/<날짜_시각>/` 에 저장. 모터 명령은 안 보냄. 사람이 원하는 정지·회전·주차 위치에서의 인식 값으로 기준값을 정하려는 용도 (README "조종 기록")
+  - 2026-11-10 첫 조이스틱 기록(`20261110_024725`)은 속도 최대 0.5·회전 -2.0으로 거칠고 버튼 표시가 없어 기준값으로 쓰기 어려웠음 → **손으로 내려놓고 찍기** 추가: `ros2 run car_control snap_key` 스페이스바 → `snaps/` + `snap_detections.csv` (실기 미시험)
 - **[시험용] 표지판 브리지** `sign_bridge_test.py` (`signs:=true` 로 실행)
   - 원본 yolov5(`/yolov5_ros2/object_detect`) → `/car/sign`(RIGHT·STRAIGHT·PARKING), `/car/crosswalk`, `/car/traffic`
   - 표지판은 상자가 충분히 클 때(가까울 때)·연속 N번일 때만 보냄, 주차 표지판은 5초만 기억
