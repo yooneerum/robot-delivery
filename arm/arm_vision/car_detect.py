@@ -29,7 +29,12 @@
 # 사용 예 (로봇팔 Docker 컨테이너 안):
 #   python3 car_detect.py --camera           ← 빈 도로를 기억한 뒤, 자동차가 오면 "자동차 도착!" 출력
 #   python3 car_detect.py --camera --save    ← 도착 순간 사진 저장 (달라진 곳을 빨갛게 표시)
-#   python3 car_detect.py --camera --stop    ← 도착하면 정지 요청(/arm/stop_request)도 실제로 보냄 (ROS 2 필요)
+#   python3 car_detect.py --camera --stop    ← 카메라가 자동차를 봤을 때(도착)만 정지 요청을 보내고, "멈췄음"이 올 때까지
+#                                               1초마다 다시 보내며 기다림 (ROS 2 필요, 실제 자동차와 시험할 때)
+#   python3 car_detect.py --camera --stop --result success
+#                                            ← 위 + 자동차가 멈추면 LOAD_SIM_SEC초 뒤 결과를 보내서 자동차를 다시 출발시킴
+#                                               (팔 없이 "감지 → 정지 → 출발"을 한 번에 시험. 자동차는 상차를 한 번만 받으므로
+#                                                다시 하려면 자동차 프로그램을 껐다 켜야 함)
 #   python3 car_detect.py --camera --debug   ← 공을 못 잡을 때: 3초마다 "왜 탈락했는지" 출력 + 사진 저장
 #   (--camera로 켜면 기본으로 내 컴퓨터에 카메라 창이 뜬다: 바뀐 곳 빨강, 공 초록 동그라미, 상태 글자.
 #    도착해도 안 끝나고 자동차가 떠나면 다시 기다림. Ctrl+C로 끄면 화면 창도 스스로 닫힘)
@@ -90,6 +95,7 @@ STILL_MOTION = 2.0         # 앞 사진과의 평균 밝기 차이가 이보다 
 CAMERA_MOVE_MOTION = 12.0  # 앞 사진과의 평균 밝기 차이가 이보다 크면 "팔(카메라)이 움직이는 중"  # TODO: --debug로 실측 (자동차 들어올 때 / 팔 움직일 때)
 CAMERA_SETTLE_SEC = 1.0    # 팔이 멈추고 이만큼 가만히 있으면 다시 판단 시작
 PRINT_INTERVAL_SEC = 0.5   # 카메라 시험 때 상태를 몇 초마다 보여 줄지
+LOAD_SIM_SEC = 3.0         # --result 시험: 자동차가 멈춘 뒤 결과를 보내기까지 기다리는 시간 (상차하는 척)
 
 # ===== 정지선 (2026-11-10 추가): 자동차가 매번 같은 자리에서 감지되게 =====
 # 자동차는 화면 오른쪽 → 왼쪽으로 들어온다. 앞쪽 끝(왼쪽 끝)이 STOP_LINE_X보다 왼쪽에 와야 도착 자리로 본다.
@@ -200,6 +206,7 @@ class CarDetector:
         self.front_x = None         # 자동차 앞쪽 끝(왼쪽 끝) x 픽셀 (정지선 판단·화면 표시용)
         self.right_ratio = 0.0      # 오른쪽 입구 띠에서 자동차 모습 비율
         self.entered = False        # 오른쪽에서 들어온 덩어리가 있는지 (그림자 거르기)
+        self.comm_note = ""         # --stop 시험: 통신 상태 글자 (화면 표시용)
         self.right_empty = True     # 바로 앞 사진에서 오른쪽 입구 띠가 비어 있었는지
 
     def learn(self, frames):
@@ -351,7 +358,7 @@ def draw_status(frame, det, ratio, arrived, now):
     out = draw_changes(frame, det.changed_ratio(frame)[1], det.ball)
     ball = det.ball[0] if det.ball is not None else "none"
     if arrived:
-        line, color = "CAR ARRIVED", (0, 255, 0)
+        line, color = "CAR ARRIVED" + (f" - {det.comm_note}" if det.comm_note else ""), (0, 255, 0)
     elif det.since is not None:
         line, color = f"car? {det.held_sec(now):.1f}/{CONFIRM_SEC}s", (0, 255, 255)
     else:
@@ -374,12 +381,43 @@ def draw_status(frame, det, ratio, arrived, now):
     return out
 
 
-def run_on_camera(save=False, send_stop=False, debug=False, view=None):
+def wait_spin(comm, sec):
+    """sec초 동안 통신 메시지를 처리하면서 기다린다 (그냥 sleep하면 메시지를 못 받음)."""
+    import rclpy
+    end = time.time() + sec
+    while time.time() < end:
+        rclpy.spin_once(comm, timeout_sec=0.05)
+
+
+def stop_car(comm, det, result=None):
+    """[--stop] 카메라가 자동차를 봤을 때만 부른다: 정지 요청 → "멈췄음" 기다림(1초마다 재전송)
+    → result가 있으면 LOAD_SIM_SEC 뒤 결과 전송(ACK까지 재전송) → 자동차 출발."""
+    det.comm_note = "STOP SENT"
+    comm.request_stop()
+    if not comm.wait_car_stopped():                 # 10초 안에 "멈췄음"이 안 오면
+        det.comm_note = "NO STOP REPLY"
+        print("자동차가 멈췄다는 답이 없어요 → 실제였다면 팔을 움직이면 안 돼요")
+        return
+    det.comm_note = "CAR STOPPED"
+    print("자동차가 완전히 멈췄어요 (실제였다면 여기서 팔이 공을 실음)")
+    if result is None:
+        return
+    print(f"(시험) {LOAD_SIM_SEC}초 뒤 '{result}'를 보내서 자동차를 출발시킵니다")
+    wait_spin(comm, LOAD_SIM_SEC)
+    ok = comm.send_result(result)
+    det.comm_note = f"{result.upper()} ACK" if ok else "NO ACK"
+    print("자동차가 결과를 받았어요 → 출발" if ok else "ACK를 못 받았어요 (자동차는 자체 대기 시간 뒤 출발)")
+
+
+def run_on_camera(save=False, send_stop=False, debug=False, view=None, result=None):
     """빈 도로를 기억한 뒤 자동차를 기다린다. Ctrl+C로 안전하게 끝난다.
     view(camera_stream.LiveView)를 주면 내 컴퓨터로 화면을 보내고, 도착해도 끝내지 않고
-    자동차가 떠나면 다시 기다린다 (여러 번 시험하기 좋게)."""
+    자동차가 떠나면 다시 기다린다 (여러 번 시험하기 좋게).
+    send_stop=True면 도착했을 때만 정지 요청을 보낸다. result("success"/"fail")를 주면 멈춘 뒤 결과도 보낸다."""
     comm = None
     if send_stop:                                   # --stop: 실제로 정지 요청을 보낼 때만 ROS 2를 켬
+        # 통신 노드는 카메라보다 먼저 만든다: 빈 도로를 기억하는 몇 초 동안 자동차와 서로 찾아 둬야
+        # 첫 정지 요청이 사라지지 않음 (2026-11-10 실측: 켜자마자 보낸 첫 메시지는 매번 사라졌음)
         import rclpy
         from arm_comm import ArmComm
         rclpy.init()
@@ -412,6 +450,9 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None):
             ok, frame = cap.read()
             if not ok:
                 continue
+            if comm is not None:
+                import rclpy
+                rclpy.spin_once(comm, timeout_sec=0.0)   # 기다리는 동안에도 통신 메시지 처리 (자동차와 계속 서로 보이게)
             arrived, ratio = det.update(frame)
             if det.relearned != relearn_seen:
                 relearn_seen = det.relearned
@@ -451,7 +492,9 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None):
                 if save:
                     save_snapshot(draw_changes(frame, det.changed_ratio(frame)[1], det.ball), "car_arrived")
                 if comm is not None:
-                    comm.request_stop()             # 1.8 통신: 정지 요청
+                    if view is not None:            # 정지 요청 전에 "도착" 화면을 먼저 보여 줌
+                        view.update(draw_status(frame, det, ratio, arrived, now))
+                    stop_car(comm, det, result)     # 1.8 통신: 카메라가 자동차를 봤을 때만 정지 요청
                 if view is None:
                     break                           # 화면 보기가 아니면 여기서 끝
             if arrived and view is not None:        # --view: 자동차가 떠나면 다시 기다림
@@ -459,6 +502,7 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None):
                 if gone >= 15:
                     print("자동차가 떠났어요. 다시 기다립니다")
                     det.reset()
+                    det.comm_note = ""
                     announced, gone = False, 0
     except KeyboardInterrupt:
         print("\nCtrl+C: 종료합니다")
@@ -480,6 +524,11 @@ if __name__ == "__main__":
         if "--no-view" not in args:                 # 기본으로 내 컴퓨터에 카메라 화면 (--no-view면 안 띄움)
             from camera_stream import LiveView
             live = LiveView(lan="--lan" in args)
-        run_on_camera(save="--save" in args, send_stop="--stop" in args, debug="--debug" in args, view=live)
+        result = args[args.index("--result") + 1] if "--result" in args else None
+        if result is not None and (result not in ("success", "fail") or "--stop" not in args):
+            print("--result는 --stop과 같이, success 또는 fail로 써요 (예: --stop --result success)")
+            sys.exit(1)
+        run_on_camera(save="--save" in args, send_stop="--stop" in args, debug="--debug" in args,
+                      view=live, result=result)
     else:
-        print("사용법: python3 car_detect.py --camera [--save] [--stop] [--debug] [--no-view] [--lan]")
+        print("사용법: python3 car_detect.py --camera [--save] [--stop [--result success|fail]] [--debug] [--no-view] [--lan]")
