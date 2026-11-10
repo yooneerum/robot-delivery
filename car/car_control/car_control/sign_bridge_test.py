@@ -15,6 +15,7 @@
   ① 클래스별 최소 점수 이상  ② 가까움: 표지판·신호등은 상자 높이 비율, 횡단보도는 상자 아래 끝 위치
   ③ 연속 SB_CONFIRM 번 (메시지가 물체마다 따로 오므로 순서가 아니라 시간으로 연속 판단)
   ④ 같은 것은 SB_COOLDOWN_SEC 동안 다시 안 보냄
+  ⑤ 화면 위치: 신호등은 오른쪽(x ≥ SB_TRAFFIC_MIN_X)만, 주차 표지판은 SB_PARK_X_RANGE·SB_PARK_H_RANGE 안만 (2026-11-10)
 횡단보도는 교차로 앞 것만 보낸다 (규정 6): 교차로 앞에서는 횡단보도 두 개(앞 + 건너편)가 같이 보이고,
 지나면 하나만 보인다. 최근 SB_PAIR_MEMORY_SEC 안에 둘이 같이 보였을 때만 보내고, 보낸 뒤에는
 횡단보도가 SB_CROSSWALK_CLEAR_SEC 동안 안 보일 때까지(건너편까지 다 지날 때까지) 다시 안 보낸다.
@@ -86,12 +87,25 @@ class SignBridgeTest(Node):
                                    throttle_duration_sec=5.0)
 
     def is_near(self, obj):
-        """가까운지: 표지판·신호등은 상자 높이 비율, 횡단보도는 상자 아래 끝 위치 (성완님 기준)."""
+        """가까운지: 표지판·신호등은 상자 높이 비율, 횡단보도는 상자 아래 끝 위치 (성완님 기준).
+        주차 표지판은 높이 범위 SB_PARK_H_RANGE 안일 때."""
         x1, y1, x2, y2 = obj.box
         h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
         if obj.class_name == 'crosswalk':
             return y2 / h > C.SB_CROSSWALK_NEAR_Y
-        return (y2 - y1) / h >= C.SB_MIN_BOX_HEIGHT.get(obj.class_name, 1.1)
+        hr = (y2 - y1) / h
+        if obj.class_name == 'park':
+            return C.SB_PARK_H_RANGE[0] <= hr <= C.SB_PARK_H_RANGE[1]
+        return hr >= C.SB_MIN_BOX_HEIGHT.get(obj.class_name, 1.1)
+
+    @staticmethod
+    def in_zone(name, xr):
+        """화면 가로 위치 조건. 신호등은 오른쪽만, 주차 표지판은 SB_PARK_X_RANGE 안만 (2026-11-10)."""
+        if name in TRAFFIC_MAP:
+            return xr >= C.SB_TRAFFIC_MIN_X
+        if name == 'park':
+            return C.SB_PARK_X_RANGE[0] <= xr <= C.SB_PARK_X_RANGE[1]
+        return True
 
     def hit(self, name, now):
         """연속 횟수 +1. 같은 클래스가 SB_STREAK_GAP_SEC 넘게 안 잡혔으면 처음부터."""
@@ -113,13 +127,14 @@ class SignBridgeTest(Node):
         for obj in msg.objects:
             name = obj.class_name
             cx, cy = box_center(obj.box)
-            ok = obj.score >= C.SB_MIN_SCORE_BY_CLASS.get(name, C.SB_MIN_SCORE)
-            near = ok and self.is_near(obj)
-            mark = '가까움' if near else ('' if ok else '낮음')
             # 기준값 정하는 데 쓰는 숫자: h=상자 높이 비율, x=중심 가로 위치 비율, b=아래 끝 세로 위치 비율 (모두 0~1)
             img_h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
             img_w = getattr(obj, 'width', 0) or C.SB_IMAGE_WIDTH
             hr, xr, br = (obj.box[3] - obj.box[1]) / img_h, cx / img_w, obj.box[3] / img_h
+            ok = obj.score >= C.SB_MIN_SCORE_BY_CLASS.get(name, C.SB_MIN_SCORE)
+            zone = self.in_zone(name, xr)
+            near = ok and zone and self.is_near(obj)
+            mark = '가까움' if near else ('낮음' if not ok else ('' if zone else '위치밖'))
             seen.append(f'{name}(s={obj.score:.2f} h={hr:.3f} x={xr:.2f} b={br:.2f} {mark})')
             if not ok:
                 continue

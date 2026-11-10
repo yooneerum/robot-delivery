@@ -12,7 +12,8 @@
   DRIVE --(/car/traffic RED)--> TRAFFIC_STOP --(GREEN)--> DRIVE
   DRIVE --(/car/sign, /car/arrow)--> MANEUVER --(시간 끝)--> DRIVE
         (우회전 표지판으로 돈 뒤 AFTER_RIGHT_NO_LEFT_SEC 동안은 왼쪽으로 꺾지 않음)
-  DRIVE --(/car/sign PARKING)--> MANEUVER(주차) --> PARKED (/led_cmd PARKED)
+  DRIVE --(/car/sign PARKING)--> PARK_APPROACH --(표지판이 충분히 커지거나 화면 밖)--> MANEUVER(주차) --> PARKED (/led_cmd PARKED)
+        (PARK_APPROACH 는 차선·다른 표지판·횡단보도·신호등을 무시하고 yolov5 park 상자 쪽으로 조향)
 
 안전 규칙
 - 제어 타이머가 매 주기 반드시 속도를 publish 한다 (원본은 차선을 놓치면 publish 를 안 해서 계속 달렸음)
@@ -56,9 +57,11 @@ CROSSWALK_STOP = 'CROSSWALK_STOP'
 TRAFFIC_STOP = 'TRAFFIC_STOP'
 SIGN_STOP = 'SIGN_STOP'
 MANEUVER = 'MANEUVER'
+PARK_APPROACH = 'PARK_APPROACH'
 PARKED = 'PARKED'
 
 SIGN_COOLDOWN_SEC = 3.0  # 같은 표지판을 연속으로 받아도 한 번만 반응. TODO: 실측
+OVERLAY_PARK_LINE = (0, 255, 255)  # 결과 영상: 주차 표지판 목표 위치 세로선 (RGB)
 
 
 def clamp(v, lo, hi):
@@ -92,6 +95,8 @@ class DriveNode(Node):
         self.battery_mv = None
         self.battery_time = 0.0
         self.detections = []              # [(받은 시각, class_name, score, box)] 결과 영상 표시용
+        self.last_park = None             # (받은 시각, 가로 위치 비율, 높이 비율) 주차 표지판 다가가기용
+        self.viewed_image = None          # 서 있을 때 결과 영상으로 마지막에 보낸 프레임
         if ObjectsInfo is not None:
             self.create_subscription(ObjectsInfo, C.SB_DETECT_TOPIC, self.on_detections, 10)
 
@@ -209,6 +214,14 @@ class DriveNode(Node):
         self.detections = [d for d in self.detections if now - d[0] <= C.OVERLAY_KEEP_SEC]
         for obj in msg.objects:
             self.detections.append((now, obj.class_name, obj.score, list(obj.box)))
+            if obj.class_name == 'park' and obj.score >= C.PARK_MIN_SCORE:
+                w = getattr(obj, 'width', 0) or C.SB_IMAGE_WIDTH
+                h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
+                x1, y1, x2, y2 = obj.box
+                hr = (y2 - y1) / h
+                # 같은 프레임에 park 가 여럿이면 큰 것(가까운 것)
+                if self.last_park is None or now - self.last_park[0] > 0.05 or hr > self.last_park[2]:
+                    self.last_park = (now, (x1 + x2) / 2.0 / w, hr)
 
     def draw_overlay(self, img, now):
         """결과 영상에 yolov5 인식 상자 + 라벨, 왼쪽 위에 주행 상태 (img 는 RGB)."""
@@ -230,6 +243,10 @@ class DriveNode(Node):
             state = 'MANEUVER(PARK)'
         elif self.state == DRIVE and now < self.no_left_until:
             state = 'DRIVE(NO LEFT)'
+        if self.state == PARK_APPROACH:
+            # 표지판을 둘 목표 가로 위치
+            tx = int(C.PARK_TARGET_X * img.shape[1])
+            cv2.line(img, (tx, 0), (tx, img.shape[0]), OVERLAY_PARK_LINE, 1)
         (tw, th), base = cv2.getTextSize(state, font, 0.7, 2)
         cv2.rectangle(img, (5, 5), (15 + tw, 15 + th + base), (0, 0, 0), -1)
         cv2.putText(img, state, (10, 10 + th), font, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
@@ -313,6 +330,10 @@ class DriveNode(Node):
 
     def on_sign(self, msg):
         sign = msg.data.strip().upper()
+        if sign == 'PARKING' and self.state in (DRIVE, CROSSWALK_APPROACH) and self._sign_ready('sign:' + sign):
+            # 주차가 최종 목적지: 횡단보도에 다가가는 중이어도 주차 표지판 쪽으로 (신호 대기·상차·회전 중에는 안 끊음)
+            self.start_park_approach()
+            return
         if self.state != DRIVE or not self._sign_ready('sign:' + sign):
             return
         # TODO: 표지판을 본 즉시가 아니라 교차로에 도착했을 때 동작해야 함 (트랙 보고 결정)
@@ -326,16 +347,51 @@ class DriveNode(Node):
             steps.append((C.TURN_LINEAR, 0.0, -C.TURN_ANGULAR, C.TURN_SEC))
             # 돈 뒤 왼쪽 선이 왼쪽 갈림길로 휘어도 따라 들어가지 않게 (2026-11-10 실기)
             self.start_maneuver(steps, led='TURN RIGHT', no_left_after=C.AFTER_RIGHT_NO_LEFT_SEC)
-        elif sign == 'PARKING':
-            steps = []
-            if C.PARK_FORWARD_SEC > 0:
-                steps.append((C.SLOW_SPEED, 0.0, 0.0, C.PARK_FORWARD_SEC))
-            steps.append((0.0, C.PARK_STRAFE_Y, 0.0, C.PARK_STRAFE_SEC))
-            self.start_maneuver(steps, after=PARKED)
         elif sign == 'STOP':
             self.set_state(SIGN_STOP)
         else:
             self.get_logger().warn(f'알 수 없는 sign: {msg.data!r}')
+
+    def start_park_approach(self):
+        if ObjectsInfo is None:
+            # 인식 상자를 못 받는 환경이면 다가가기 없이 바로 주차 동작
+            self.get_logger().warn('yolov5 메시지 형식이 없어 다가가기 없이 바로 주차')
+            self.start_park_maneuver()
+            return
+        self.no_left_until = 0.0
+        self.set_state(PARK_APPROACH)
+
+    def start_park_maneuver(self):
+        steps = []
+        if C.PARK_FORWARD_SEC > 0:
+            steps.append((C.SLOW_SPEED, 0.0, 0.0, C.PARK_FORWARD_SEC))
+        steps.append((0.0, C.PARK_STRAFE_Y, 0.0, C.PARK_STRAFE_SEC))
+        self.start_maneuver(steps, after=PARKED)
+
+    def park_approach(self, now):
+        """주차 표지판 쪽으로: park 상자를 PARK_TARGET_X 에 두도록 조향. 차선·다른 인식은 무시."""
+        park = self.last_park
+        seen_ago = now - park[0] if park is not None else 1e9
+        if park is not None and seen_ago <= C.PARK_LOST_SEC and park[2] >= C.PARK_ARRIVE_H:
+            self.get_logger().warn(f'주차 표지판 도착 (h={park[2]:.2f}) → 주차 동작')
+            self.start_park_maneuver()
+            return Twist()
+        if self.elapsed() >= C.PARK_APPROACH_MAX_SEC:
+            self.get_logger().warn('주차 표지판 다가가기 시간 초과 → 이 자리에서 주차 동작')
+            self.start_park_maneuver()
+            return Twist()
+        t = Twist()
+        t.linear.x = C.PARK_APPROACH_SPEED
+        if seen_ago <= C.PARK_LOST_SEC:
+            # 표지판이 목표보다 오른쪽(x 큼)이면 오른쪽(음수)으로
+            t.angular.z = clamp(-C.PARK_STEER_K * (park[1] - C.PARK_TARGET_X), -C.PARK_STEER_LIMIT, C.PARK_STEER_LIMIT)
+        elif self.elapsed() > C.PARK_LOST_SEC:
+            # 따라가던 표지판이 안 보임: 너무 가까워 화면 밖으로 나간 것으로 보고 주차
+            self.get_logger().warn(f'주차 표지판이 {min(seen_ago, 99):.1f}초 안 보임 → 도착으로 보고 주차 동작')
+            self.start_park_maneuver()
+            return Twist()
+        # 다가가기 시작 직후 아직 상자가 안 왔으면 직진
+        return t
 
     def on_arrow(self, msg):
         arrow = msg.data.strip().upper()
@@ -406,10 +462,30 @@ class DriveNode(Node):
         elif self.state == MANEUVER:
             twist = self.run_maneuver(now)
 
+        elif self.state == PARK_APPROACH:
+            twist = self.park_approach(now)
+
         elif self.state == PARKED:
             pass
 
+        if self.state not in (DRIVE, CROSSWALK_APPROACH):
+            # 차선 추종이 안 도는 상태에서도 결과 영상(상태 글)을 계속 보냄
+            # 2026-11-10: 서 있거나 회전 중이면 영상이 마지막 DRIVE 장면에서 멈춰 상태가 항상 DRIVE 로 보였음
+            self.publish_view(now)
         self.publish_cmd(twist)
+
+    def publish_view(self, now):
+        """차선 계산 없이 카메라 영상에 상태·인식 상자·배터리만 그려 보냄 (구독자 있을 때, 새 프레임만)."""
+        if self.result_pub.get_subscription_count() == 0:
+            return
+        img_msg = self.latest_image
+        if img_msg is None or img_msg is self.viewed_image:
+            return
+        self.viewed_image = img_msg
+        img = np.array(self.bridge.imgmsg_to_cv2(img_msg, 'rgb8'), dtype=np.uint8)  # 복사본에 그림
+        self.draw_battery(img, now)
+        self.draw_overlay(img, now)
+        self.result_pub.publish(self.bridge.cv2_to_imgmsg(img, 'rgb8'))
 
     def run_maneuver(self, now):
         while self.maneuver_steps:
