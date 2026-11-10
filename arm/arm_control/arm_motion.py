@@ -201,24 +201,26 @@ class Arm:
         targets = self._pose_targets(name)
         if reach:
             forward, _left, _up = kin.directions(self._pose_targets(f"above_{target}"))
-            # 1) 기울기를 지킨 채로 끝까지  2) (relax_tilt) 기울기를 풀고 끝까지
-            # 3) 그래도 안 되면 3/4 → 1/2 → 1/4 만큼이라도 뻗는다
-            # (예전에는 못 뻗으면 아예 안 뻗어서, 자동차가 멀리 서면 바구니보다 6cm 앞에 공을 놓았다 — 2026-11-10 계산으로 확인)
-            if relax_tilt and kin.nudge(targets, forward * reach) is None:
-                moved = kin.nudge(targets, forward * reach, keep_tilt=False)
-                if moved is not None:
-                    print(f"[arm] '{name}' 을 {reach * 100:+.1f}cm 뻗으려고 그리퍼 기울기를 조금 풉니다 (팔이 닿는 한계)")
-                    targets.update(moved)
-                    targets[1] += round(base_shift)
-                    return targets
-            for part in (1.0, 0.75, 0.5, 0.25):
-                moved = kin.nudge(targets, forward * reach * part)
-                if moved is not None:
-                    targets.update(moved)
-                    if part < 1.0:
-                        print(f"[arm] 경고: '{name}' 을 {reach * 100:+.1f}cm 다 뻗을 수 없어 "
-                              f"{reach * part * 100:+.1f}cm 만 뻗습니다 (팔이 닿는 한계)")
-                    break
+            # 끝까지부터 조금씩 줄여 가며, '닿는 데까지 가장 멀리' 뻗는다.
+            #   같은 거리에서는 기울기를 지키는 쪽을 먼저, 안 되면 (relax_tilt) 기울기를 풀어 손목(4번)까지 쓴다.
+            # (예전에는 끝까지 못 가면 기울기를 지킨 채 3/4 → 1/2 로 뚝 줄여서, +15cm 바구니에 +7.5cm 만 뻗어
+            #  공이 바구니 앞에 떨어졌다. 손목을 쓰면 +14cm 까지 닿는다 — 2026-11-10 반복 시험·계산)
+            ways = (True, False) if relax_tilt else (True,)
+            for part in cfg.REACH_PARTS:
+                moved = None
+                for keep_tilt in ways:
+                    moved = kin.nudge(targets, forward * reach * part, keep_tilt=keep_tilt)
+                    if moved is not None:
+                        break
+                if moved is None:
+                    continue
+                targets.update(moved)
+                if not keep_tilt:
+                    print(f"[arm] '{name}' 을 {reach * part * 100:+.1f}cm 뻗으려고 그리퍼 기울기를 풉니다 (팔이 닿는 한계)")
+                if part < 1.0:
+                    print(f"[arm] 경고: '{name}' 을 {reach * 100:+.1f}cm 다 뻗을 수 없어 "
+                          f"닿는 데까지 {reach * part * 100:+.1f}cm 만 뻗습니다 (팔이 닿는 한계)")
+                break
             else:
                 print(f"[arm] 경고: '{name}' 을 {reach * 100:+.1f}cm 뻗을 수 없어 뻗기 없이 갑니다")
         targets[1] += round(base_shift)
