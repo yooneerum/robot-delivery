@@ -21,8 +21,9 @@
 #   python3 car_detect.py --camera --save    ← 도착 순간 사진 저장 (달라진 곳을 빨갛게 표시)
 #   python3 car_detect.py --camera --stop    ← 도착하면 정지 요청(/arm/stop_request)도 실제로 보냄 (ROS 2 필요)
 #   python3 car_detect.py --camera --debug   ← 공을 못 잡을 때: 3초마다 "왜 탈락했는지" 출력 + 사진 저장
-#   python3 car_detect.py --camera --view    ← 내 컴퓨터에 카메라 창 (바뀐 곳 빨강, 공 초록 동그라미, 상태 글자)
-#                                              도착해도 안 끝나고, 자동차가 떠나면 다시 기다림 (Ctrl+C로 종료)
+#   (--camera로 켜면 기본으로 내 컴퓨터에 카메라 창이 뜬다: 바뀐 곳 빨강, 공 초록 동그라미, 상태 글자.
+#    도착해도 안 끝나고 자동차가 떠나면 다시 기다림. Ctrl+C로 끄면 화면 창도 스스로 닫힘)
+#   python3 car_detect.py --camera --no-view ← 화면 없이 (도착하면 바로 끝남)
 # 끝낼 때는 Ctrl+C
 #
 # A(연주)의 run_mission.py에서 쓰는 법 (카메라는 A의 BallEye가 이미 열어 둔 것을 같이 쓴다):
@@ -324,9 +325,9 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     if args and args[0] == "--camera":
         live = None
-        if "--view" in args:                        # --view: 내 컴퓨터로 카메라 화면 보내기 (시험용)
+        if "--no-view" not in args:                 # 기본으로 내 컴퓨터에 카메라 화면 (--no-view면 안 띄움)
             from camera_stream import LiveView
             live = LiveView(lan="--lan" in args)
         run_on_camera(save="--save" in args, send_stop="--stop" in args, debug="--debug" in args, view=live)
     else:
-        print("사용법: python3 car_detect.py --camera [--save] [--stop] [--debug] [--view [--lan]]")
+        print("사용법: python3 car_detect.py --camera [--save] [--stop] [--debug] [--no-view] [--lan]")
