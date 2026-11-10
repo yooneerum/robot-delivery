@@ -268,14 +268,15 @@ class Arm:
                 return targets
         return None
 
-    def go_drop_above(self, shift, speed=cfg.SPEED_NORMAL, place=None):
-        """바구니 바로 위(놓는 자세 place 의 수직 위)로 간다. 팔이 안 닿아 못 가면 False"""
+    def go_drop_above(self, shift, speed=cfg.SPEED_NORMAL, place=None, tolerance=None):
+        """바구니 바로 위(놓는 자세 place 의 수직 위)로 간다. 팔이 안 닿아 못 가면 False
+        tolerance: 목표 몇 ° 안에 오면 다음 동작으로 넘어갈지 (기본 PASS_TOLERANCE_DEG)"""
         targets = self.drop_above_targets(shift, place)
         if targets is None:
             print(f"[arm] 경고: 바구니 {cfg.DROP_LIFT_M * 100:.0f}cm 위는 팔이 닿지 않아 바로 위를 거치지 않습니다")
             return False
         print(f"[arm] 이동: 바구니 바로 위 {cfg.DROP_LIFT_M * 100:.0f}cm (몸통 {shift[0]:+.0f}, 뻗기 {shift[1] * 100:+.1f}cm)")
-        self._go_targets(targets, speed, "바구니 바로 위", precise=False)
+        self._go_targets(targets, speed, "바구니 바로 위", precise=False, tolerance=tolerance)
         return True
 
     def go_shifted(self, name, shift, target, speed=cfg.SPEED_NORMAL, precise=True, tolerance=None,
@@ -610,10 +611,11 @@ class Arm:
         self._go_targets(self.place_targets(place, basket_shift), slow, place, precise=True)
         self.grip(cfg.GRIPPER_OPEN, speed=cfg.GRIPPER_RELEASE_SPEED)        # 공 놓기: 그리퍼만 따로 정한 속도
         if straight:
-            self.go_drop_above(basket_shift, fast, place)                    # 빈 그리퍼로 똑바로 올라온다
-        # 확인할 자리(바구니 위)로 올라온다: 카메라로 볼 자리라 1° 안까지 기다림
+            # 빈 그리퍼로 똑바로 올라온다. 8cm 위에서 멈추지 않고, 거의 다 올라오면 바로 다음 이동으로 이어 간다
+            self.go_drop_above(basket_shift, fast, place, tolerance=cfg.RELEASE_LIFT_TOLERANCE_DEG)
+        # 확인할 자리(바구니 위)로 올라온다. 들어감 확인은 넓은 네모로 보므로 LOOK 보다 덜 기다린다
         self.go_shifted(f"above_{basket}", basket_shift, basket, fast, precise=False,
-                        tolerance=cfg.LOOK_TOLERANCE_DEG)
+                        tolerance=cfg.CHECK_LOOK_TOLERANCE_DEG)
 
         # 바구니 위에 머문다: 들어갔는지 바로 이 자리에서 확인한다 (check_loaded 가 확인 뒤 대기 자세로 간다)
         # (예전에는 대기 자세로 갔다가 확인하러 다시 바구니 위로 와서 5~10초가 더 걸렸다 — 2026-11-09)

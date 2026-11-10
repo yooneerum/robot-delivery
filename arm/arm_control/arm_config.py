@@ -39,6 +39,13 @@ SYNC_MIN_SPEED = 20            # 조금만 움직이는 관절의 최소 속도 
 PRECISE_TOLERANCE_DEG = 0.5
 PASS_TOLERANCE_DEG = 3.0
 LOOK_TOLERANCE_DEG = 1.0       # 카메라로 볼 자리 (바구니 위): 흔들린 화면을 보지 않게 1° 안까지는 기다림
+# 공을 놓은 뒤 출발 신호를 빨리 보내려고 (2026-11-10 밤, 연주 요청) — TODO: 실기 확인 필요
+#   RELEASE_LIFT: 놓은 뒤 8cm 위로 올라올 때, 목표 이 각도 안이면 멈추지 않고 확인 자리로 이어 간다
+#                 (너무 크면 빈 그리퍼가 바구니 벽을 스칠 수 있다. 스치면 3.0 으로)
+#   CHECK_LOOK : 들어감 확인 자리에서 이만큼만 기다리고 본다 (고정 네모가 320px 로 넓어 조금 덜 멈춰도 됨.
+#                넣기 전·후 넓이가 들쭉날쭉하면 1.0 으로)
+RELEASE_LIFT_TOLERANCE_DEG = 5.0
+CHECK_LOOK_TOLERANCE_DEG = 2.0
 
 # 저장한 자세 이름 (scripts/teach_pose.py 로 티칭)
 READY_POSE = "ready"   # 1.2 대기 자세: 그리퍼 카메라가 도로를 내려다보는 자세
