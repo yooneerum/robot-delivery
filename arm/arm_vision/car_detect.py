@@ -248,7 +248,8 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None):
         det.learn(frames)
         print("기억 완료. 자동차를 기다립니다 (Ctrl+C로 종료)")
         next_print = 0.0
-        next_debug = 0.0
+        last_debug = -99.0   # --debug: 마지막으로 판정 이유를 출력한 시각
+        change_start = None   # --debug: 화면이 크게 바뀌기 시작한 시각
         next_view = 0.0
         announced = False   # "자동차 도착!"을 이미 알렸는지 (--view에서 계속 돌 때)
         gone = 0            # --view: 자동차가 안 보인 장 수 (떠났는지 판단)
@@ -262,23 +263,28 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None):
                 print(f"달라진 비율 {ratio:.1%} (기준 {CAR_AREA_RATIO:.0%}, {det.held_sec(now):.1f}초째 / {CONFIRM_SEC}초 필요, "
                       f"반쪽 공 {det.ball[0] if det.ball is not None else '안 보임'})")
                 next_print = now + PRINT_INTERVAL_SEC
-            if debug and now >= next_debug:             # --debug: 3초마다 공 판정 이유 + 사진 저장
+            entering = ratio >= CAR_AREA_RATIO and det.since is None and not arrived   # 바뀌었는데 공은 아직 인정 안 함
+            if entering and change_start is None:
+                change_start = now                      # 화면이 크게 바뀌기 시작한 시각 (느린 원인 찾기용)
+            if ratio < CAR_AREA_RATIO:
+                change_start = None
+            if debug and now - last_debug >= (0.3 if entering else 3.0):
+                # --debug: 들어오는 중(바뀌었는데 공 미인정)에는 0.3초마다, 그 밖에는 3초마다 판정 이유
                 report = []
                 mask = det.changed_ratio(frame)[1]
                 ball = find_ball(frame, mask, report)
-                hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-                print("  [debug] " + ("\n  [debug] ".join(report) if report else
+                since_change = f" (변화 시작 {now - change_start:.1f}초 뒤)" if change_start is not None else ""
+                print(f"  [debug]{since_change} " + ("\n  [debug] ".join(report) if report else
                       "빨강/파랑 덩어리 없음 → 색 기준(color_config의 RED/BLUE_RANGES) 밖일 수 있음"))
-                cy, cx = frame.shape[0] // 2, frame.shape[1] // 2
-                h_, s_, v_ = (int(v) for v in hsv[cy, cx])
-                print(f"  [debug] 화면 가운데 점 색: H {h_}, S {s_}, V {v_}  (공을 화면 가운데에 두면 공 색이 나옴)")
-                save_snapshot(draw_changes(frame, mask, ball), "car_debug")
-                next_debug = now + 3.0
+                if not entering:                        # 사진은 3초마다만 (너무 많이 쌓이지 않게)
+                    save_snapshot(draw_changes(frame, mask, ball), "car_debug")
+                last_debug = now
             if view is not None and now >= next_view:   # 1초에 15장까지만 그려서 보냄
                 view.update(draw_status(frame, det, ratio, arrived, now))
                 next_view = now + 1 / 15
             if arrived and not announced:
-                print("자동차 도착!")
+                waited = f" (화면 변화 시작부터 {now - change_start:.1f}초)" if change_start is not None else ""
+                print(f"자동차 도착!{waited}")
                 announced = True
                 if save:
                     save_snapshot(draw_changes(frame, det.changed_ratio(frame)[1], det.ball), "car_arrived")
