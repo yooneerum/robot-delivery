@@ -26,8 +26,7 @@ setup(
             'capture = car_vision.capture_node:main',
             # 노면 화살표 인식 → /car/arrow (규정 주행 7)
             'arrow = car_vision.arrow_node:main',
-            # 기존 AI 결과 → /car/sign, /car/traffic, /car/crosswalk (규정 주행 6·8·9)
-            'yolo_bridge = car_vision.yolo_bridge_node:main',
+            # AI 결과 → /car/sign 등 전달은 C의 car_control sign_bridge_test가 맡음 (11-10 PR #42 리뷰로 통일)
         ],
     },
 )

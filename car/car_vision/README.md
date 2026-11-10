@@ -59,13 +59,13 @@ ros2 run car_vision capture --ros-args -p name:=arrow -p count:=60 -p interval:=
 - 노트북 시험: `python car/car_vision/tools/test_arrow_video.py <영상> [결과.mp4] [--flip]` (영상은 저장소에 넣지 않음)
 - 실행: `ros2 run car_vision arrow`
 
-## 표지판·신호등·횡단보도 (`yolo_bridge`, 2.4·2.6·2.7)
+## 표지판·신호등·횡단보도 (2.4·2.6·2.7)
 
-- 기존 AI(`ros2 launch yolov5_ros2 yolov5_ros2.launch.py`) 결과 `/yolov5_ros2/object_detect`(ObjectsInfo: class_name, box[x1,y1,x2,y2], score, width, height)를 팀 토픽으로 전달
-- 11-09 실기 기록(2분 30초): `go` 최고 0.92, `right` 최고 0.83, `park` 최고 0.92 → 학습 없이 사용 가능해 보임. AI 결과는 1초에 3~4번
-- 주의: 표지판을 볼 때 `red`(신호등)가 0.25~0.41 점수로 잘못 나옴 → 점수 0.6 미만 무시. `park`가 다른 표지판과 함께 0.3~0.8로 섞여 나옴 → 0.7 미만 무시 (어느 표지판을 보여 줬는지 맞춰 보고 다시 조정)
+- **역할 (11-10 정리)**: D는 AI 모델을 학습해 넘기고(`training/`), AI 결과 → `/car/sign`·`/car/traffic`·`/car/crosswalk` 전달은 **C의 `car_control` `sign_bridge_test`**가 맡는다
+  - D의 `yolo_bridge`는 PR #42 리뷰로 지움: AI 결과가 물체마다 따로 와서 연속 횟수가 계속 0으로 돌아가는 문제, 신호등을 색이 바뀔 때만 보내 회전 중 RED를 놓치는 문제. 두 노드를 같이 켜면 토픽이 두 번 나가는 문제도 있음
+- 새 모델 시험: Pi에 새 이름으로 올리고 `yolov5_ros2`의 `model` 값만 바꾼다 (`-p model:=<새 이름>`)
+- 11-09 실기 기록(원래 모델, 2분 30초): `go` 최고 0.92, `right` 최고 0.83, `park` 최고 0.92. 표지판을 볼 때 `red`가 0.25~0.41로 잘못 나옴
 - STOP 표지판은 AI 이름표에 없음 (트랙에 있는지 확인 필요)
-- 실행: `ros2 run car_vision yolo_bridge`
 
 ## 팀 합의 필요
 

@@ -22,6 +22,7 @@
 | `server_setup_lecture.sh` | 서버 | 강의 코드 + venv 설치 (처음 한 번) |
 | `hyp_track.yaml` | 서버 | 학습 설정 (좌우 뒤집기 끔, 밝기 변형 크게) |
 | `train.sh` | 서버 | GPU 1번으로 학습 → `traffic_signs_<이름>.pt` |
+| `roboflow_to_dataset.py` | 노트북 | Roboflow에서 받은 데이터 → 우리 이름표 번호·학습용 dataset (11-10~, 안내: `ROBOFLOW.md`) |
 
 ## 데이터 보관 규칙 (보안)
 
@@ -80,7 +81,7 @@ bash ~/training/train.sh d_v1                # 학습 → ~/training/traffic_sig
 - 새 이름으로 컨테이너 `~/ros2_ws/src/yolov5_ros2/config/traffic_signs_d_v1.pt`에 복사 (기존 파일 덮어쓰지 않음, 강의 p42)
 - launch의 `"model"` 값만 `traffic_signs_d_v1`로 바꿔 시험
 - 서버는 torch 2.8, Pi는 torch 2.3.1 → Pi에서 불러와지는지 먼저 확인 (`# TODO: 실기 확인 필요`)
-- 시험 후 `yolo_bridge_node.py`의 `MIN_SCORE` 기준값을 다시 맞춘다
+- 시험 후 C의 `sign_bridge_test` 기준값(`config.py`의 `SB_MIN_SCORE_BY_CLASS`)을 C와 함께 다시 맞춘다
 
 ## 겪은 문제
 
