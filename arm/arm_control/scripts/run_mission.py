@@ -150,6 +150,7 @@ try:
     arm.go_ready()                                   # 1.2 대기 자세
     if not NO_DETECT:
         learn_empty_road(eye, detector)              # 켤 때 카메라 아래에 자동차·손이 없어야 한다
+    arm.check_temps("시작")                          # A+4 모터 온도 기록 (경고만)
     say("준비 완료: 대기 자세에서 자동차를 기다립니다")
     while True:
         # ①② 자동차 감지 → 정지 요청
@@ -178,6 +179,7 @@ try:
         eye.status = f"SEND RESULT {result}"
         acked = comm.send_result(result)
         say(f"결과 '{result}' 전송 → {'자동차가 받음 (출발)' if acked else 'ACK 없음 (자동차는 자체 대기 시간 뒤 출발)'}")
+        arm.check_temps("상차 후")                    # 결과를 보낸 뒤 잰다 (자동차 출발을 늦추지 않게)
 
         if ONCE:
             break

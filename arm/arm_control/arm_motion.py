@@ -75,6 +75,8 @@ class Arm:
         self.eye = eye
         # 마지막으로 잰 확인 값 (쥠 부하·카메라 넓이, 들어감 넓이). 반복 시험(repeat_test.py)이 기록한다
         self.last = {}
+        # 맞추기(center_on)에서 가장 가까웠던 자리. 못 맞췄을 때 거기서 다시 시작한다
+        self.center_best = None
         # 연결할 때 모터 6개가 모두 응답하는지 확인한다 (안 되면 RobotError)
         self.bot = Robot(port, speed=cfg.SPEED_NORMAL)
         # 토크 켜기: SDK가 '목표 = 지금 위치'를 먼저 써서 팔이 튀지 않는다
@@ -307,9 +309,11 @@ class Arm:
         gain = cfg.CENTER_GAIN
         prev_seen = prev_err = None
         prev_move = None
+        prev_edge = False
         stuck = 0                                   # 한계에 걸린 채 오차가 줄지 않은 횟수
         best = None                                 # 가장 가까웠던 (오차 크기, 옮김)
-        for step in range(1, cfg.CENTER_MAX_STEPS + 1):
+        self.center_best = None                     # 못 맞췄을 때 다시 시작할 '가장 가까웠던 자리' (locate_basket 이 씀)
+        for step in range(1, cfg.CENTER_MAX_STEPS_IMPROVING + 1):
             seen = self.eye.find(target)
             if seen is None:
                 print(f"[arm] 카메라에 {target} 이(가) 안 보입니다")
@@ -318,25 +322,39 @@ class Arm:
             err = seen - np.array([tx, ty])            # 목표에서 벗어난 픽셀
             if best is None or np.abs(err).max() < best[0]:
                 best = (float(np.abs(err).max()), shift.copy())
+                self.center_best = (float(shift[0]), float(shift[1]))
+            # ① 화면 끝에 걸쳐 보이는지 (그러면 보이는 부분의 가운데만 재져서 위치가 틀리다)
+            w, h = cfg.FRAME_SIZE
+            m = cfg.CENTER_EDGE_PX
+            at_edge = seen[0] < m or seen[0] > w - m or seen[1] < m or seen[1] > h - m
             how = {"box": " [상자 가운데]", "ball": " [공 가운데]"}.get(getattr(self.eye, "last_found_by", None), "")
             print(f"[arm] 맞추기 {step}: {target} 화면 위치 ({seen[0]:.0f}, {seen[1]:.0f}){how}, "
-                  f"벗어남 ({err[0]:+.0f}, {err[1]:+.0f})")
+                  f"벗어남 ({err[0]:+.0f}, {err[1]:+.0f}){'  [화면 끝]' if at_edge else ''}")
 
-            # 방금 옮긴 만큼 화면이 실제로 얼마나 움직였는지 보고 비율(J)을 고친다 (Broyden 방법)
-            # → 보정값이 틀려도 왔다 갔다 하지 않고 금방 맞는다 (2026-11-09: 몸통 비율이 2배 틀려 189초 걸림)
+            improving = False
             if prev_move is not None:
+                # 방금 옮긴 만큼 화면이 실제로 얼마나 움직였는지 보고 비율(J)을 고친다 (Broyden 방법)
+                # → 보정값이 틀려도 왔다 갔다 하지 않고 금방 맞는다 (2026-11-09: 몸통 비율이 2배 틀려 189초 걸림)
+                # 화면 끝에서 잰 위치는 틀리므로, 그 위치가 낀 이동으로는 비율을 고치지 않는다
                 moved_px = seen - prev_seen
                 dq = prev_move / scale                     # 비슷한 크기로 맞춘 이동량
-                if np.linalg.norm(dq) > 0.2:               # 너무 작게 움직였으면 잡음이 커서 쓰지 않는다
+                if np.linalg.norm(dq) > 0.2 and not at_edge and not prev_edge:   # 너무 작게 움직였으면 잡음이 커서 쓰지 않는다
                     Js = J * scale                         # 같은 단위로 맞춘 비율
                     Js_new = Js + np.outer(moved_px - Js @ dq, dq) / (dq @ dq)
                     J_new = Js_new / scale
                     # 방향이 뒤집히거나 거의 0 이 되는 이상한 값이면 버린다
                     if abs(np.linalg.det(J_new)) > 1e-9 and np.sign(np.linalg.det(J_new)) == det_sign:
                         J = J_new
-                # 오차가 충분히 줄지 않았으면 (넘쳐서 반대로 갔으면) 다음에는 덜 옮긴다
-                if np.linalg.norm(err) > 0.7 * np.linalg.norm(prev_err):
-                    gain = max(0.3, gain * 0.5)
+                now, before = np.linalg.norm(err), np.linalg.norm(prev_err)
+                improving = now < cfg.CENTER_IMPROVING_RATIO * before
+                passed = float(np.dot(err, prev_err)) < 0    # 목표를 지나쳐 반대쪽으로 넘어갔는지
+                if passed or now > before:
+                    # 지나쳤거나 오차가 커졌으면 다음에는 덜 옮긴다
+                    gain = max(cfg.CENTER_GAIN_MIN, gain * 0.5)
+                elif not at_edge and not prev_edge:
+                    # ② 같은 쪽에서 다가가는 중이면 줄였던 이동량을 다시 늘린다
+                    #    (예전에는 0.3 으로 줄어든 채 한 번에 8px 씩만 다가가다 6번이 끝났다 — 2026-11-10)
+                    gain = min(cfg.CENTER_GAIN, gain * cfg.CENTER_GAIN_UP)
 
             if abs(err[0]) <= cfg.CENTER_TOLERANCE_PX and abs(err[1]) <= cfg.CENTER_TOLERANCE_PX:
                 # 맞춘 비율을 저장해 두면 다음번에는 처음부터 정확하다
@@ -346,8 +364,17 @@ class Arm:
                     print(f"[arm] 보정 비율을 실제 움직임에 맞춰 고쳐 저장했습니다: {np.round(J, 2).tolist()}")
                 return float(shift[0]), float(shift[1])
 
+            # ③ 기본 횟수(CENTER_MAX_STEPS)를 다 썼으면, 오차가 줄어드는 중일 때만 더 맞춘다
+            #    (예전에는 거의 다 와 가는데도 6번에서 버리고 처음부터 다시 둘러봐 13초쯤 더 걸렸다 — 2026-11-10)
+            if step >= cfg.CENTER_MAX_STEPS:
+                if not improving or step >= cfg.CENTER_MAX_STEPS_IMPROVING:
+                    break
+                print(f"[arm] 오차가 줄어드는 중이라 계속 맞춥니다 ({step + 1}/{cfg.CENTER_MAX_STEPS_IMPROVING})")
+
             # 화면 오차를 없애는 (몸통, 뻗기) 변화량: J · 변화량 = -오차 를 푼다
-            move = np.linalg.solve(J, -err) * gain
+            # ① 화면 끝에 걸쳐 있으면 절반만 옮겨 일단 화면 안쪽으로 데려온다
+            step_gain = min(gain, cfg.CENTER_EDGE_GAIN) if at_edge else gain
+            move = np.linalg.solve(J, -err) * step_gain
             new_shift = shift + move
             # 너무 멀리 가지 않게 제한 (잘못 인식해도 엉뚱한 곳으로 안 가게)
             wanted = new_shift.copy()
@@ -362,7 +389,7 @@ class Arm:
                     return None
             else:
                 stuck = 0
-            prev_move, prev_seen, prev_err = new_shift - shift, seen, err
+            prev_move, prev_seen, prev_err, prev_edge = new_shift - shift, seen, err, at_edge
             shift = new_shift
             # 카메라로 볼 자리라 0.5° 안까지 기다린다 (처짐 보정은 하지 않음 — 카메라가 직접 맞추므로)
             self.go_shifted(f"above_{target}", (shift[0], shift[1]), target, cfg.CENTER_SPEED,
@@ -375,7 +402,7 @@ class Arm:
             self.go_shifted(f"above_{target}", (best[1][0], best[1][1]), target, cfg.CENTER_SPEED,
                             precise=False, tolerance=cfg.PRECISE_TOLERANCE_DEG)
             return float(best[1][0]), float(best[1][1])
-        print(f"[arm] {cfg.CENTER_MAX_STEPS}번 맞춰도 목표에 못 들어왔습니다")
+        print(f"[arm] 맞추기를 끝냈지만 목표에 못 들어왔습니다 (가장 가까웠던 오차 {best[0]:.0f}px)")
         return None
 
     def locate_basket(self):
@@ -412,6 +439,13 @@ class Arm:
                     continue
                 # 보이는 자리에서부터 가운데 맞추기
                 shift = self.center_on(target, start=offset)
+                if shift is None and self.center_best is not None:
+                    # ③ 못 맞췄어도 바구니는 보였다 → 처음부터 둘러보지 말고 가장 가까웠던 자리에서 한 번 더 맞춘다
+                    retry = self.center_best
+                    print(f"[arm] 가장 가까웠던 자리(몸통 {retry[0]:+.0f}, 뻗기 {retry[1] * 100:+.1f}cm)에서 다시 맞춥니다")
+                    self.go_shifted(f"above_{target}", retry, target, cfg.CENTER_SPEED, precise=False,
+                                    tolerance=cfg.LOOK_TOLERANCE_DEG)
+                    shift = self.center_on(target, start=retry)
                 if shift is not None:
                     self._remember_basket(shift)
                     return shift
@@ -439,6 +473,31 @@ class Arm:
         self.bot.gripper(percent, speed=cfg.GRIPPER_SPEED)
         self.bot.wait_until_settled(timeout=6)
         time.sleep(cfg.GRIP_WAIT_SEC)
+
+    # ── A+4 모터 온도 감시 (기록·경고만) ─────────────────────────────
+    def check_temps(self, when=""):
+        """모터 6개 온도(℃)를 읽어 한 줄로 기록하고, TEMP_WARN_C 이상이면 경고한다.
+        상차를 멈추지는 않는다. 돌려주는 값: 가장 높은 온도 (못 읽으면 None)"""
+        if not cfg.TEMP_CHECK:
+            return None
+        temps = {}
+        for sid in range(1, 7):
+            try:
+                temps[sid] = self.bot.driver.get_temperature(sid)
+            except Exception:
+                temps[sid] = None          # 한 모터를 못 읽어도 상차는 계속한다
+        known = {sid: t for sid, t in temps.items() if t is not None}
+        if not known:
+            print(f"[온도] {when}: 읽지 못했습니다")
+            return None
+        hottest = max(known, key=known.get)
+        text = " ".join(f"{sid}:{'?' if t is None else t}" for sid, t in temps.items())
+        print(f"[온도] {when}: {text}℃  (가장 높음 {hottest}번 {known[hottest]}℃)")
+        if known[hottest] >= cfg.TEMP_WARN_C:
+            print(f"[온도] 경고: {hottest}번 모터가 {known[hottest]}℃ 입니다 (기준 {cfg.TEMP_WARN_C}℃). "
+                  f"시험 중이면 잠시 쉬게 해 주세요")
+        self.last["temp_max"] = known[hottest]
+        return known[hottest]
 
     def gripper_load(self):
         """그리퍼 모터 부하 (0~1023, 여러 번 읽은 평균). 못 읽으면 None"""
