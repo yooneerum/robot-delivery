@@ -11,6 +11,25 @@
 - `latest`만 쓰지 않고 버전 번호를 붙인다.
 - `network_mode: host`, `ROS_DOMAIN_ID=4`, `--privileged` 대신 필요한 장치만 연결
 
+## 로봇팔 이미지 버전 기록
+
+| 버전 | 만든 날 | 들어간 코드 |
+|---|---|---|
+| `team/arm:v1.0` | 11-09 | 첫 이미지 (1.1~1.5 + 1.9) |
+| `team/arm:v1.1` | 11-10 17:15 | `dev` fe8406a: PR #36 상차 안정화, #37 자동차 감지 7%, #38 통신 개선, #41 같은 차 두 번 안 싣기·빈 받침대 판단·오른쪽부터 찾기 |
+
+- 이미지는 **`dev`에 합쳐진 코드로만** 만든다. Pi 폴더에서 시험 중인 코드가 섞이지 않게, 깨끗한 임시 폴더에서 빌드한다.
+
+```bash
+# 로봇팔 Pi, 저장소 폴더에서 (dev 를 받아 둔 뒤)
+git worktree add --detach /tmp/arm-build origin/dev
+cd /tmp/arm-build && docker build -f docker/Dockerfile.arm -t team/arm:v1.2 .
+cd - && git worktree remove --force /tmp/arm-build
+# 그다음 docker-compose.arm.yml 의 image 번호를 새 버전으로 바꾼다
+```
+
+- 문제가 생기면 compose 의 `image:` 를 이전 번호로 바꾸면 된다 (이미지는 지우지 않는다).
+
 ## 파일
 
 | 파일 | 내용 |

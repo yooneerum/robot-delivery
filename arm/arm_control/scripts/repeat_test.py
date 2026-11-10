@@ -29,7 +29,7 @@ COLOR_KEYS = {"r": "red", "b": "blue"}
 LOG_DIR = Path(__file__).resolve().parent.parent / "logs"
 COLUMNS = ["번호", "실제색", "읽은색", "색맞음", "시도횟수", "자동판단", "사람답", "자동맞음", "시간초",
            "몸통옮김", "뻗기cm", "그리퍼부하", "집기전넓이", "들어올린뒤넓이",
-           "넣기전넓이", "넣은뒤넓이", "넓이증가"]
+           "넣기전넓이", "넣은뒤넓이", "넓이증가", "최고온도"]
 
 
 def stop_signal(_signum, _frame):
@@ -124,6 +124,7 @@ try:
             t0 = time.time()
             read, result, tries, shift = one_trial(arm, eye)
             seconds = round(time.time() - t0, 1)
+            arm.check_temps(f"{n}번째 뒤")    # A+4 모터 온도 (시간 잰 뒤에 읽는다)
             if tries == 0:
                 human = "n"     # 공을 집지도 않았으면 물을 필요가 없다
             else:
@@ -145,6 +146,7 @@ try:
                 "넣기전넓이": last.get("loaded_before", ""),
                 "넣은뒤넓이": last.get("loaded_after", ""),
                 "넓이증가": last.get("loaded_gain", ""),
+                "최고온도": last.get("temp_max", ""),
             }
             rows.append(row)
             writer.writerow(row)

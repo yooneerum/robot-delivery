@@ -126,7 +126,8 @@ def load_once(arm, eye):
     say(f"바구니 공 색: {color} → {color} 공을 싣습니다")
 
     def is_loaded():
-        return arm.check_loaded(color, before, spot)
+        # SEND_RESULT_BEFORE_READY 이면 '들어감'일 때 바구니 위에 머문다 → 결과를 먼저 보내고 대기 자세로 간다
+        return arm.check_loaded(color, before, spot, ready_if_loaded=not cfg.SEND_RESULT_BEFORE_READY)
 
     ok, tries = arm.load_with_retry(color, is_loaded, basket_shift)
     say(f"상차 {'성공' if ok else '실패'} ({tries}번 시도)")
@@ -150,6 +151,7 @@ try:
     arm.go_ready()                                   # 1.2 대기 자세
     if not NO_DETECT:
         learn_empty_road(eye, detector)              # 켤 때 카메라 아래에 자동차·손이 없어야 한다
+    arm.check_temps("시작")                          # A+4 모터 온도 기록 (경고만)
     say("준비 완료: 대기 자세에서 자동차를 기다립니다")
     while True:
         # ①② 자동차 감지 → 정지 요청
@@ -171,13 +173,19 @@ try:
         # ④ 상차: 자동차 쪽(바구니 찾기 자세)으로 가서 바구니 안 공을 찾아 맞추고 → 색 → 같은 색 공 싣기
         eye.status, eye.car_ball = "LOADING", None
         result = load_once(arm, eye)
-        eye.status = f"LOAD {result.upper()} -> GO READY"
-        arm.go_ready()
+        if not cfg.SEND_RESULT_BEFORE_READY:
+            eye.status = f"LOAD {result.upper()} -> GO READY"
+            arm.go_ready()
 
         # ⑤ 결과 전송 (ACK 올 때까지 다시 보냄)
+        #    SEND_RESULT_BEFORE_READY: 들어감을 확인한 그 자리에서 바로 보내 자동차를 먼저 출발시킨다 (2026-11-10)
         eye.status = f"SEND RESULT {result}"
         acked = comm.send_result(result)
         say(f"결과 '{result}' 전송 → {'자동차가 받음 (출발)' if acked else 'ACK 없음 (자동차는 자체 대기 시간 뒤 출발)'}")
+        if cfg.SEND_RESULT_BEFORE_READY:
+            eye.status = "GO READY"
+            arm.go_ready()                           # 자동차가 출발하는 동안 대기 자세로 돌아온다
+        arm.check_temps("상차 후")                    # 결과를 보낸 뒤 잰다 (자동차 출발을 늦추지 않게)
 
         if ONCE:
             break
