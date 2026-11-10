@@ -108,15 +108,20 @@ class Arm:
         precise=False: '지나가는' 이동. 목표 근처(PASS_TOLERANCE_DEG)에 오면 바로 다음 동작 (시간 절약)
         tolerance    : 기다릴 각도를 직접 정할 때 (카메라로 볼 자리는 1° 정도)
         """
+        t0 = time.time()
         self._send_together(targets, speed)
         if tolerance is None:
             tolerance = cfg.PRECISE_TOLERANCE_DEG if precise else cfg.PASS_TOLERANCE_DEG
-        if not self.bot.wait_until_settled(tolerance_deg=tolerance, timeout=cfg.MOVE_TIMEOUT_SEC):
+        if not self.bot.wait_until_settled(tolerance_deg=tolerance, timeout=cfg.MOVE_TIMEOUT_SEC,
+                                           still_sec=cfg.SETTLE_STILL_SEC):
             # 아직 움직이는 중이면 처짐 보정을 하지 않는다 (움직이는 관절을 더 밀면 지나침)
             print(f"[arm] 경고: '{label}' 에 {cfg.MOVE_TIMEOUT_SEC}초 안에 도착하지 못했습니다")
             return
         if precise and cfg.SAG_CORRECTION:
-            self._fix_sag(targets)
+            t1 = time.time()
+            rounds = self._fix_sag(targets)
+            # 정밀 동작 시간 기록 (어디서 오래 걸리는지 보려고 — 2026-11-10 공 집기·놓기가 각각 약 4초)
+            print(f"[arm]   ⏱ '{label}' 도착 {t1 - t0:.1f}초 + 처짐 보정 {rounds}번 {time.time() - t1:.1f}초")
 
     def _send_together(self, targets, speed):
         """모든 관절이 '같이 출발해서 같이 도착' 하도록 관절마다 속도를 나눠 보낸다.
@@ -149,8 +154,10 @@ class Arm:
         """처짐 보정: 목표보다 덜 간 관절은 모자란 만큼 목표를 더 넘겨 보낸다.
 
         예) 목표 2191, 실제 2217 (26 덜 감) → 2191 - 26 = 2165 를 보내면 실제가 2191 근처에 선다.
+        돌려주는 값: 실제로 보정한 횟수 (0 이면 이미 충분히 가까웠음)
         """
         goals = dict(targets)
+        rounds = 0
         for _ in range(cfg.SAG_ROUNDS):
             now = self.bot.positions()
             changed = False
@@ -167,9 +174,11 @@ class Arm:
                     goals[joint] = new_goal
                     changed = True
             if not changed:
-                return
+                return rounds
             self.bot._move_positions(goals, cfg.SPEED_SLOW)
-            self.bot.wait_until_settled(timeout=3)
+            self.bot.wait_until_settled(timeout=3, still_sec=cfg.SETTLE_STILL_SEC)
+            rounds += 1
+        return rounds
 
     def _pose_targets(self, name, edge_margin=0.0):
         """저장한 자세 → 관절 1~5 의 목표 위치(원시값). 끝값은 edge_margin 만큼 안쪽으로"""
@@ -324,11 +333,28 @@ class Arm:
         stuck = 0                                   # 한계에 걸린 채 오차가 줄지 않은 횟수
         best = None                                 # 가장 가까웠던 (오차 크기, 옮김)
         self.center_best = None                     # 못 맞췄을 때 다시 시작할 '가장 가까웠던 자리' (locate_basket 이 씀)
+        # 바구니를 한 번 '상자'로 찾으면 이 맞추기가 끝날 때까지 상자 기준만 쓴다
+        # (2026-11-10 실기: 중간에 '공 가운데'로 바뀌면 목표가 50~100px 달라져 왔다 갔다 하거나 22~29px 에서 멈췄다)
+        box_locked = False
+        prev_how = None
         for step in range(1, cfg.CENTER_MAX_STEPS_IMPROVING + 1):
-            seen = self.eye.find(target, settle=cfg.CENTER_SETTLE_SEC)   # 흔들림이 가라앉은 화면으로 잰다
+            seen = self.eye.find(target, settle=cfg.CENTER_SETTLE_SEC, only_box=box_locked)   # 흔들림이 가라앉은 화면으로 잰다
+            if seen is None and box_locked:
+                for _ in range(cfg.CENTER_BOX_RETRIES):           # 상자가 안 보인 사진은 버리고 다시 찍는다
+                    seen = self.eye.find(target, settle=0.0, only_box=True)
+                    if seen is not None:
+                        break
+                if seen is None:
+                    print("[arm] 상자가 잠깐 안 보여 이번만 바구니 안 공 기준으로 봅니다")
+                    seen = self.eye.find(target, settle=0.0)
             if seen is None:
                 print(f"[arm] 카메라에 {target} 이(가) 안 보입니다")
                 return None
+            how_now = getattr(self.eye, "last_found_by", None)
+            if target == cfg.BASKET_TARGET and how_now == "box":
+                box_locked = True
+            same_basis = prev_how is None or how_now == prev_how   # 지난번과 같은 기준(상자/공)으로 쟀는지
+            prev_how = how_now
             seen = np.array(seen, dtype=float)
             err = seen - np.array([tx, ty])            # 목표에서 벗어난 픽셀
             if best is None or np.abs(err).max() < best[0]:
@@ -343,7 +369,8 @@ class Arm:
                   f"벗어남 ({err[0]:+.0f}, {err[1]:+.0f}){'  [화면 끝]' if at_edge else ''}")
 
             improving = False
-            if prev_move is not None:
+            # 기준(상자/공)이 바뀐 사진은 지난번과 비교할 수 없으므로 비율 고치기·이동량 조절을 건너뛴다
+            if prev_move is not None and same_basis:
                 # 방금 옮긴 만큼 화면이 실제로 얼마나 움직였는지 보고 비율(J)을 고친다 (Broyden 방법)
                 # → 보정값이 틀려도 왔다 갔다 하지 않고 금방 맞는다 (2026-11-09: 몸통 비율이 2배 틀려 189초 걸림)
                 # 화면 끝에서 잰 위치는 틀리므로, 그 위치가 낀 이동으로는 비율을 고치지 않는다
@@ -494,7 +521,7 @@ class Arm:
     def grip(self, percent, speed=cfg.GRIPPER_SPEED):
         """그리퍼를 percent(0 닫힘 ~ 100 열림)로 움직이고 멈출 때까지 기다린다"""
         self.bot.gripper(percent, speed=speed)
-        self.bot.wait_until_settled(timeout=6)
+        self.bot.wait_until_settled(timeout=6, still_sec=cfg.SETTLE_STILL_SEC)   # 공을 쥐면 끝까지 못 가므로 멈추면 끝
         time.sleep(cfg.GRIP_WAIT_SEC)
 
     # ── A+4 모터 온도 감시 (기록·경고만) ─────────────────────────────
