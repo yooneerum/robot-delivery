@@ -1,7 +1,8 @@
 """C 주행 노드 + 기존 bringup(카메라, 모터 컨트롤러) 실행.
 
 원본 self_driving.launch.py 에서 self_driving 노드와 yolov5 노드를 뺀 형태.
-- yolov5 / 인식 / LED 노드는 D 의 launch 에서 켠다.
+- yolov5 / 인식 노드는 D 의 launch 에서 켠다.
+- LED 노드는 D 의 car_comm.launch.py 를 led:=true 일 때 여기서 불러 같이 켠다 (아래 설명).
 - 실행 전 ~/.stop_ros.sh 로 자동 실행 앱을 끈다 (cmd_vel 충돌 방지).
 
 카메라 화면을 노트북 브라우저로 보기 (시험용, 경기 때는 끈다)
@@ -20,6 +21,13 @@
   → drive_node 대신 drive_recorder 를 켠다 (모터 명령 안 보냄). 화면: topic=/drive_recorder/image_result
   카메라·보드 노드가 이미 다른 곳(자동 실행 앱 등)에서 켜져 있으면 bringup:=false 로 중복 실행을 막는다.
   TODO: 실기 확인 필요 — 조종기 노드가 무엇으로 켜지고 /controller/cmd_vel 로 보내는지
+
+LED 노드(D 성완님 car_comm)도 같이 켜기 — 명령 하나로 주행 + LED
+  ros2 launch car_control car_control.launch.py signs:=true video:=true led:=true
+  → car/car_comm/launch/car_comm.launch.py 를 그대로 불러온다 (led_node 코드는 D 폴더, 여기선 켜기만 함).
+  확장보드 노드(ros_robot_controller)는 위 controller.launch.py 쪽에서 켜지므로 따로 켜지 않는다 (두 번 켜면 시리얼 충돌).
+  car_comm 을 빌드해야 한다: colcon build --symlink-install --packages-select car_control car_comm
+  기본값 led:=false 면 car_comm 이 없어도 지금처럼 동작한다.
 """
 import os
 
@@ -61,6 +69,15 @@ def _sign_nodes(context):
     ]
 
 
+def _led_nodes(context):
+    if LaunchConfiguration('led').perform(context).lower() != 'true':
+        return []
+    # led:=true 일 때만 찾는다 → car_comm 을 빌드하지 않은 환경에서도 기본 실행은 그대로
+    comm_share = get_package_share_directory('car_comm')
+    return [IncludeLaunchDescription(PythonLaunchDescriptionSource(
+        os.path.join(comm_share, 'launch/car_comm.launch.py')))]
+
+
 def generate_launch_description():
     peripherals = _share('peripherals', '/home/ubuntu/ros2_ws/src/peripherals')
     controller = _share('controller', '/home/ubuntu/ros2_ws/src/driver/controller')
@@ -74,6 +91,8 @@ def generate_launch_description():
                               description='signs:=true 일 때 yolov5 모델 이름 (예: traffic_signs_d_v4)'),
         DeclareLaunchArgument('record', default_value='false',
                               description='true 면 drive_node 대신 drive_recorder (조종 기록, 모터 명령 안 보냄)'),
+        DeclareLaunchArgument('led', default_value='false',
+                              description='true 면 D 의 car_comm.launch.py(led_node) 를 같이 켠다'),
         DeclareLaunchArgument('bringup', default_value='true',
                               description='false 면 카메라·보드 노드를 켜지 않음 (이미 켜져 있을 때)'),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(
@@ -89,4 +108,5 @@ def generate_launch_description():
         Node(package='web_video_server', executable='web_video_server', output='screen',
              condition=IfCondition(LaunchConfiguration('video'))),
         OpaqueFunction(function=_sign_nodes),
+        OpaqueFunction(function=_led_nodes),
     ])

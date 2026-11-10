@@ -29,11 +29,12 @@ PR #31(표지판 브리지)은 `dev`·`main`(PR #32)에 합쳐졌다. 2026-11-10
 cd ~/docker/shared/team_ws/src/robot-delivery && git pull
 ./exec_ros.sh
 # 🐳 컨테이너
-cd /shared/team_ws && colcon build --symlink-install --packages-select car_control
+cd /shared/team_ws && colcon build --symlink-install --packages-select car_control car_comm
 source /shared/team_ws/install/setup.zsh
 ~/.stop_ros.sh
-ros2 launch car_control car_control.launch.py video:=true
+ros2 launch car_control car_control.launch.py signs:=true video:=true led:=true 2>&1 | tee /shared/drive_$(date +%m%d_%H%M).log
 ```
+- `led:=true`: D 의 LED 노드(`car_comm.launch.py`)를 같은 launch 에서 켠다 (2026-11-10 추가, 실기 미시험). 확장보드 노드는 따로 켜지 않는다
 - 출발: KEY1 버튼 (또는 `ros2 topic pub --once /start_switch std_msgs/msg/Empty`)
 - 노트북으로 화면 보기: `http://192.168.0.137:8080/stream?topic=/car_drive/image_result`
   (카메라 원본: `topic=/ascamera/camera_publisher/rgb0/image`)

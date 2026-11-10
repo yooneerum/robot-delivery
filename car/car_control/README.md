@@ -48,11 +48,13 @@ git clone https://github.com/yooneerum/robot-delivery.git
 cd ~/docker/shared/team_ws/src/robot-delivery && git pull
 
 # 컨테이너 안
-cd /shared/team_ws && colcon build --symlink-install --packages-select car_control
+cd /shared/team_ws && colcon build --symlink-install --packages-select car_control car_comm
 source install/setup.zsh
 ~/.stop_ros.sh
-ros2 launch car_control car_control.launch.py
+ros2 launch car_control car_control.launch.py signs:=true video:=true led:=true
 ```
+
+- `led:=true` → D 의 `car_comm.launch.py`(`led_node`)를 같이 켠다. 코드는 D 폴더 그대로이고 여기서는 켜기만 한다. 기본값 `false`면 `car_comm` 없이도 동작한다.
 
 ## 조종 기록 (기준값 정하기용)
 
