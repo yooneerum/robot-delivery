@@ -107,6 +107,9 @@ class DriveNode(Node):
         self.park_frame_t = -1e9          # track_park: 지금 고르는 프레임의 시작 시각
         self.park_ref = None              # track_park: 이 프레임의 기준 가로 위치
         self.park_best = None             # track_park: 이 프레임에서 고른 상자의 기준과의 거리
+        self.park_seek = False            # 우회전 표지판으로 돈 뒤: 화면 어디서든 주차 표지판을 찾아 그쪽으로 (PARK_SEEK_AFTER_RIGHT)
+        self.park_seek_hits = 0           # 연속으로 본 인식 프레임 수
+        self.park_seek_t = -1e9           # 마지막으로 센 인식 프레임 시각
         self.last_light_seen = 0.0       # red/green 상자를 마지막으로 받은 시각 (신호 대기 중 신호등이 화면에 있는지)
         self.traffic_backed = 0.0         # 이번 신호 대기에서 뒤로 간 시간 합
         self.viewed_image = None          # 서 있을 때 결과 영상으로 마지막에 보낸 프레임
@@ -242,6 +245,8 @@ class DriveNode(Node):
                 self.last_light_seen = now
             if obj.class_name == 'park' and obj.score >= C.PARK_MIN_SCORE and self.state == PARK_APPROACH:
                 self.track_park(obj, now)
+            elif obj.class_name == 'park' and self.park_seek and self.state == DRIVE:
+                self.seek_park(obj, now)
             if obj.class_name == 'crosswalk' and obj.score >= C.CROSSWALK_B_MIN_SCORE:
                 img_h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
                 b = float(obj.box[3]) / img_h
@@ -295,6 +300,26 @@ class DriveNode(Node):
             return                          # 배경 오인식이거나 같은 프레임에 더 가까운 상자가 있음
         self.park_best = d
         self.last_park = (now, xr, hr)
+
+    def seek_park(self, obj, now):
+        """우회전 표지판 뒤: 화면 어디에 있든 주차 표지판이 PARK_SEEK_CONFIRM 번 연속 보이면 그 상자부터 따라가며 다가감.
+        2026-11-10 17:53 주행: 돈 뒤 표지판이 화면 왼쪽 끝(x≈0.1)에 잡혔는데 브리지는 오른쪽(0.72~0.90)만 받아 그냥 지나침."""
+        w = getattr(obj, 'width', 0) or C.SB_IMAGE_WIDTH
+        h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
+        x1, y1, x2, y2 = obj.box
+        xr, hr = (x1 + x2) / 2.0 / w, (y2 - y1) / h
+        if obj.score < C.PARK_SEEK_MIN_SCORE or hr < C.PARK_SEEK_MIN_H:
+            return
+        if now - self.park_seek_t <= 0.05:
+            return                        # 같은 인식 프레임의 두 번째 상자 (yolov5 는 물체마다 따로 보냄)
+        self.park_seek_hits = self.park_seek_hits + 1 if now - self.park_seek_t <= 1.0 else 1
+        self.park_seek_t = now
+        if self.park_seek_hits < C.PARK_SEEK_CONFIRM:
+            return
+        self.get_logger().warn(f'우회전 뒤 주차 표지판 발견 (x={xr:.2f}, h={hr:.2f}, 점수 {obj.score:.2f}) → 그쪽으로')
+        self.park_seek = False
+        self.start_park_approach()
+        self.last_park = (now, xr, hr)    # 목표 위치 근처가 아니어도 이 상자부터 따라감 (track_park 기준)
 
     def draw_overlay(self, img, now):
         """결과 영상에 yolov5 인식 상자 + 라벨, 왼쪽 위에 주행 상태 (img 는 RGB)."""
@@ -441,6 +466,9 @@ class DriveNode(Node):
             steps.append((C.TURN_LINEAR, 0.0, -C.TURN_ANGULAR, sec_for(C.TURN_ANGLE, C.TURN_ANGULAR)))
             # 돈 뒤 왼쪽 선이 왼쪽 갈림길로 휘어도 따라 들어가지 않게 (2026-11-10 실기)
             self.start_maneuver(steps, led='TURN RIGHT', no_left_after=sec_for(C.AFTER_RIGHT_NO_LEFT_M, C.NORMAL_SPEED))
+            # 돈 뒤(DRIVE 로 돌아온 뒤)부터 화면 어디서든 주차 표지판을 찾음 (seek_park)
+            self.park_seek = C.PARK_SEEK_AFTER_RIGHT
+            self.park_seek_hits = 0
         elif sign == 'STOP':
             self.set_state(SIGN_STOP)
         else:
@@ -481,7 +509,8 @@ class DriveNode(Node):
         """주차 표지판 쪽으로: park 상자를 PARK_TARGET_X 에 두도록 조향. 차선·다른 인식은 무시."""
         park = self.last_park
         seen_ago = now - park[0] if park is not None else 1e9
-        if park is not None and seen_ago <= C.PARK_LOST_SEC and park[2] >= C.PARK_ARRIVE_H:
+        if (park is not None and seen_ago <= C.PARK_LOST_SEC and park[2] >= C.PARK_ARRIVE_H
+                and abs(park[1] - C.PARK_TARGET_X) <= C.PARK_ARRIVE_X_TOL):
             self.get_logger().warn(f'주차 표지판 도착 (h={park[2]:.2f}) → 주차 동작')
             self.start_park_maneuver()
             return Twist()
