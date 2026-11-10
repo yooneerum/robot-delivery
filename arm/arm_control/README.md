@@ -67,11 +67,15 @@ arm/arm_control/
 1. **빈 손으로** `above_basket` → 그리퍼 열기 → **카메라로 바구니 찾아 맞추기** → 맞춘 '옮김'을 기억
    (바구니를 못 찾으면 공을 집지 않고 이번 시도는 실패)
 2. `above_<색>` → 그리퍼 열기 → `<색>` (천천히) → 그리퍼 닫기 → `above_<색>` (공 자리는 고정, 티칭 위치 그대로)
-3. 기억한 만큼 옮긴 `above_basket` → `basket` (천천히) → 그리퍼 열기 → `above_basket`
-4. `ready` 로 돌아와 들어갔는지 확인 (**B의 카메라**, 시험할 때는 사람이 y/n)
-5. 안 들어갔으면 1부터 다시, 최대 3번. 성공이면 `"success"`, 3번 모두 실패면 `"fail"` 을 자동차에 보낸다 (1.9에서 연결)
+   들어 올린 뒤 **부하 + 카메라 공 크기**로 쥐었는지 본다. 헛잡았으면 바구니에 가지 않는다.
+3. 기억한 만큼 옮긴 놓는 자세의 **바로 위 8cm**(`DROP_LIFT_M`)로 운반 → **똑바로 내려가** `PLACE_LOWER_M`(1.5cm) 더 낮게 놓기
+   → 그리퍼 열기 → 똑바로 올라와 `above_basket`. 자동차가 멀면 그리퍼 기울기를 풀어서라도 끝까지 뻗는다 (+12cm 까지 계산 확인).
+   색마다 놓는 자세(`basket_red` / `basket_blue`)가 있으면 그것을 쓴다.
+4. 그 자리에서 들어갔는지 확인: 넣기 전에 찾은 공 자리에 **고정한 네모** 안의 그 색 넓이가 `LOADED_MIN_GAIN_PX` 이상 늘었으면 들어감
+5. 안 들어갔으면 다시, 최대 3번. 성공이면 `"success"`, 3번 모두 실패면 `"fail"` 을 자동차에 보낸다 (`run_mission.py`)
 
-- 아직 정하지 않은 것 (B와 협의): 카메라 확인 결과를 A 코드에 어떻게 넘겨줄지. 지금은 `load_with_retry(color, is_loaded)` 의 `is_loaded` 함수 자리만 비워 두었다.
+- 속도: 빈손 이동 `SPEED_NORMAL` 1300 / 공 들고 운반 `SPEED_CARRY` 900 / 집고·놓는 정밀 `SPEED_SLOW` 400 (2026-11-10 실기 확인).
+  모든 관절이 같이 출발해 같이 도착한다 (`SYNC_JOINTS`).
 - 실패한 공이 원래 자리에 남아 있다고 가정하고 같은 자리를 다시 집는다. (TODO: 실기 확인 필요)
 
 ### 카메라로 바구니 가운데 맞추기
@@ -79,17 +83,21 @@ arm/arm_control/
 공 자리는 고정(2026-11-09 확정)이지만, 자동차는 설 때마다 앞뒤·좌우로 달라진다.
 그래서 `above_basket` 에서 그리퍼 카메라로 바구니를 보고 팔을 옮겨 맞춘 뒤 넣는다.
 
-- 바구니 찾기 (`arm_eye.find_basket_in`): 바구니는 테이블과 색·밝기가 비슷해서 **경계선**으로 찾는다.
-  경계선 중 바구니 크기·모양인 네모를 골라 그 가운데를 쓴다. 바구니 안의 표시 공은 굴러다니므로 기준으로 쓰지 않는다.
+- 바구니 찾기 (`arm_eye.basket_center_in`): 바구니 안 반쪽 공(빨강/파랑)으로 바구니를 찾고, 그 공과 이어진
+  '밝은 회색 + 매끈한' 상자(`find_basket_in`)의 **가운데**를 기준으로 쓴다 (`BASKET_CENTER_BY_BOX`).
+  상자를 못 찾으면 반쪽 공 가운데로 대신한다. 반쪽 공은 굴러다녀서 공만 기준으로 하면 놓는 자리가 흔들린다.
   집게 날이 보이는 화면 아래쪽(`BASKET_IGNORE_BOX`)은 뺀다.
 - 팔을 옮기는 방법은 두 가지뿐이다: **몸통 돌리기**(1번 관절, 좌우)와 **앞뒤로 뻗기**(그리퍼 끝을 수평으로 몇 cm,
   `arm_kinematics.py` 가 관절 값을 계산 — 높이·기울기 유지). 예전의 `far_basket` 자세는 필요 없다.
 - `teach_camera.py basket` 이 미리 잰다: 정확히 넣을 수 있을 때 바구니가 보이는 **목표 화면 위치**, 그리고 몸통·뻗기를 조금 움직이면 바구니가 화면에서 **얼마나 움직이는지**.
+  먼저 바구니를 스스로 화면 가운데로 옮겨 그 자세를 새 `above_basket` 으로 저장한다 (보는 자세를 손으로 다시 잡지 않아도 됨).
+  **순서가 중요하다**: 자동차를 한 자리에 두고 `jog_pose.py basket --with-ball red` → `teach_camera.py basket` 을 연달아 한다
+  (둘을 다른 자동차 위치에서 하면 기준이 어긋나 바구니를 지나치거나 못 미친다 — 2026-11-10).
 - 실전: 화면 위치와 목표의 차이 → 몸통·뻗기를 얼마나 옮길지 계산 → 옮기고 다시 보기 (최대 6번). 맞춘 만큼 놓는 자세도 똑같이 옮긴다.
-- 바구니를 못 찾으면: 주변 4곳(좌·우 약 5°, 앞·뒤 약 4cm)을 옮겨 가며 보고 → 1.5초 기다렸다 한 번 더 →
+- 바구니를 못 찾으면: 지난번 찾은 자리부터, 몸통 좌우 ±300(약 26°)·앞뒤 ±10cm 를 옮겨 가며 보고 →
   그래도 없으면 **티칭한 바구니 위치에 넣어 본다** (`BASKET_FALLBACK_TAUGHT`, 안 실으면 어차피 실패라서).
   이때 색은 화면 전체로 보고(`COLOR_FALLBACK_FULL_FRAME`), 들어갔는지 확인할 수 없으면 넣은 것으로 본다 (공을 두 번 넣지 않게).
-- 몸통은 최대 약 10°, 뻗기는 앞뒤 약 10cm까지만 옮긴다.
+- 몸통은 최대 약 52°(`MAX_BASE_CORRECTION` 600), 뻗기는 앞뒤 15cm(`MAX_REACH_CORRECTION`)까지만 옮긴다.
 - 확인 도구: `scripts/check_basket.py` (찾은 바구니를 초록 네모로 그린 사진). 대기 자세 사진에서 자동차 몸체를 바구니로 잘못 잡은 적이 있어, `above_basket` 을 다시 티칭한 뒤 크기 범위를 맞춰야 한다. (TODO: 실기 확인 필요)
 - 같은 기능으로 공도 맞출 수 있다 (`USE_CAMERA_FOR_BALLS`, 지금은 꺼 둠). 공 찾기는 B의 `arm_vision/ball_detect.py` 를 그대로 쓴다.
 - 카메라는 한 번에 한 프로그램만 열 수 있어서, 1.9 에서 B의 색 인식과 합칠 때 카메라를 같이 쓰도록 맞춰야 한다. (TODO: B와 협의)
@@ -121,11 +129,13 @@ python3 arm/arm_control/scripts/debug_pick.py red                  # 공 집기 
 python3 arm/arm_control/scripts/teach_pose.py basket               # 바구니 놓는 자세 (그다음 jog_pose.py basket 으로 다듬기)
 python3 arm/arm_control/scripts/jog_pose.py basket --with-ball red # 빨간 공을 먼저 집고, 쥔 채로 놓는 자세를 다듬기 (저장하면 그 자리에서 놓아 봄)
 python3 arm/arm_control/scripts/jog_pose.py basket_red --with-ball red    # 색마다 놓는 자세 따로 (있으면 실전에서 우선 사용)
-python3 arm/arm_control/scripts/jog_pose.py basket_blue --with-ball bluepython3 arm/arm_control/scripts/test_center_basket.py              # 바구니 가운데 맞추기 확인 (보정 후)
+python3 arm/arm_control/scripts/jog_pose.py basket_blue --with-ball blue
+python3 arm/arm_control/scripts/test_center_basket.py              # 바구니 가운데 맞추기 확인 (보정 후)
 python3 arm/arm_control/scripts/teach_basket_view.py               # above_basket: 손으로 옮기며 0.5초마다 '바구니 찾음/못 찾음' 확인 후 저장 (추천)
 python3 arm/arm_control/scripts/check_basket.py                    # 바구니가 화면에서 잘 찾아지는지 사진 확인
-python3 arm/arm_control/scripts/teach_camera.py basket             # 바구니 카메라 보정 (자동차를 움직이지 않은 채로)
-python3 arm/arm_control/scripts/test_load.py red                   # 1.4 + 1.5 시험 (--no-camera: 바구니 보정 없이)
+python3 arm/arm_control/scripts/teach_camera.py basket             # 바구니 카메라 보정 (놓는 자세를 다듬은 직후, 자동차를 움직이지 않은 채로)
+python3 arm/arm_control/scripts/run_load.py --view                 # 상차 전체 자동 시험 (바구니 찾기 → 색 → 싣기 → 확인, 구간별 시간)
+python3 arm/arm_control/scripts/run_mission.py --view              # 대회 순서 (자동차 감지 → 정지 요청 → 상차 → 결과 전송)
 ```
 
 PC에서 팔 없이 시험할 때는 가상 팔을 쓴다 (`ARM_PORT=fake`). Windows에서는 `python -X utf8` 로 실행한다 (캘리브레이션 파일의 한글).
@@ -148,9 +158,14 @@ PC에서 팔 없이 시험할 때는 가상 팔을 쓴다 (`ARM_PORT=fake`). Win
 - [x] 1.1 모터 연결 테스트 — 2026-11-09 실기 확인: 모터 6개 모두 OK, 11.9V(팔로워), 위치가 모두 캘리브레이션 범위 안
 - [x] 1.2 대기 자세 — 2026-11-09 `ready` 티칭, 실기 동작 확인
 - [x] 1.3 안전 종료 — 2026-11-09 실기 확인. 끝값 때문에 종료 시 덜덜거림 → `EDGE_MARGIN` 추가 (실기 재확인 전)
-- [x] 1.4 공 집기·넣기 — 2026-11-09 실기 확인. 공은 고정 자리(teach_pick·jog_pose 로 티칭), 바구니는 그 안 공을 카메라로 찾아 맞춤.
+- [x] 1.4 공 집기·넣기 — 2026-11-09 실기 확인. 공은 고정 자리(teach_pick·jog_pose 로 티칭), 바구니는 카메라로 찾아 맞춤.
       `run_load.py` 완전 자동: 바구니 찾기 8.9초 → 색 1.3초 → 싣기·확인 26.5초 = **36.7초** (파랑, 1차 성공)
-- [x] 1.5 3차 재시도 — 헛잡음(그리퍼 부하)·들어갔는지(넣기 전후 색 비율) 자동 판단, 실기 확인
-- [ ] 1.9 전체 순서 — `run_mission.py` 작성, 가짜 자동차(fake_car)와 통신까지 실기 확인.
-      남은 것: 실제 자동차와 통신, 자동차 감지(B 담당)와 합치기
-- [ ] 반복 시험 (빨강·파랑 번갈아, 자동차 위치 바꿔 가며) — 들어감 판단 기준(`LOADED_MIN_GAIN_PX`)·집기 카메라 기준(`GRIP_SEEN_*`) 실측 조정
+      2026-11-10: 바구니 상자 가운데 기준, 수직으로 넣기, 거리 따라 끝까지 뻗기 → 자동차 위치를 바꿔 가며 모두 성공
+- [x] 1.5 3차 재시도 — 헛잡음(부하 + 카메라 공 크기)·들어갔는지(고정 네모 안 색 넓이) 자동 판단, 실기 확인
+- [x] A+1·A+2 속도 — 빈손 1300 / 공 들고 900 / 정밀 400, 2026-11-10 실기 확인 (더 올리면 무리)
+- [x] A+3 잡았는지 확인 — 그리퍼 부하 + 카메라 공 크기
+- [ ] 1.9 전체 순서 — `run_mission.py`: 자동차 감지(B 의 `car_detect`) 연결, 가짜 자동차(fake_car)와 통신까지 확인.
+      남은 것: 실제 자동차와 통신 (3일차 15:00 로봇팔↔자동차 통신 테스트)
+- [ ] 반복 시험 (빨강·파랑 각 10번, 자동차 위치 바꿔 가며) — `LOADED_MIN_GAIN_PX`·`GRIP_SEEN_*` 실측 조정
+- [ ] A+4 모터 온도 감시
+- [ ] 대회 설정: arm-auto 의 `--view` 를 대회 때 끌지 팀 확인, `v-final` 이미지 고정
