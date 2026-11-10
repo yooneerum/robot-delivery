@@ -130,13 +130,16 @@ class ArmComm(Node):
 
     # ----- 받는 쪽 (자동차 → 로봇팔) -----
     def _on_stopped(self, msg):
-        if msg.data:                # True(완전히 멈춤)일 때만 인정
+        # 자동차는 상차를 기다리는 동안 1초마다 "멈췄음"을 다시 보낸다. 팔이 공을 넣는 동안(통신 확인 안 함) 쌓였다가
+        # 한꺼번에 들어오면 같은 줄이 12번씩 찍혀서(2026-11-10 실기), 정지 요청 뒤 "처음 받았을 때"만 출력한다.
+        if msg.data and not self._car_stopped:   # True(완전히 멈춤)일 때만 인정, 이미 받았으면 조용히
             self._car_stopped = True
             self.get_logger().info("자동차: 완전히 멈췄음")
 
     def _on_ack(self, msg):
+        if msg.data != self._last_ack:            # 같은 ACK가 여러 번 와도 한 번만 출력
+            self.get_logger().info(f"자동차: 결과 받았음(ACK) = {msg.data}")
         self._last_ack = msg.data
-        self.get_logger().info(f"자동차: 결과 받았음(ACK) = {msg.data}")
 
     # ----- 보내는 쪽 (로봇팔 → 자동차) -----
     def request_stop(self):
