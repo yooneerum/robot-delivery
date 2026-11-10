@@ -96,6 +96,15 @@ RIGHT_TURN_PIVOT = True
 PIVOT_OFFSET_M = 0.14
 # 축 회전 속도 (rad/s). 앞 속도는 0.5 × 0.14 = 0.07 m/s. 너무 많이 돌아 선을 지나치면 절댓값 ↓. TODO: 실측
 PIVOT_RIGHT_ANGULAR = -0.5
+# 오른쪽 커브를 '조금 더 간 뒤 제자리 90도 회전 → 다시 직진'으로 (2026-11-10 저녁 주행, 사용자 요청)
+# 축 회전으로도 커브 안쪽 섬을 밟았음 → 강한 우회전 기준(LANE_TURN_RIGHT_X)에 닿으면 차선을 보지 않고
+#   ① RIGHT_CURVE_LEAD_M 직진 ② 제자리에서 RIGHT_CURVE_SPIN_ANGLE 만큼 오른쪽으로 회전 ③ RIGHT_CURVE_AFTER_M 직진 → 차선 주행
+# True 면 위 RIGHT_TURN_PIVOT 은 DRIVE 중에는 안 쓰임 (횡단보도에 다가가는 중에만 남음). False 면 예전 축 회전
+RIGHT_CURVE_SPIN = True
+RIGHT_CURVE_LEAD_M = 0.15            # 꺾기 시작하던 자리보다 이만큼 더 간 뒤 회전. 아직 섬을 밟으면 ↑, 바깥 선을 넘으면 ↓. TODO: 실주행 확인
+RIGHT_CURVE_SPIN_ANGLE = 1.571       # rad (90°). 명령대로 돈다고 가정 — 덜 돌면 ↑, 더 돌면 ↓. TODO: 실측
+RIGHT_CURVE_SPIN_ANGULAR = -0.6      # 제자리 회전 속도 (rad/s, 음수 = 오른쪽). 90° ≈ 2.6초
+RIGHT_CURVE_AFTER_M = 0.0            # 회전 뒤 차선을 보지 않고 직진할 거리. 0 이면 바로 차선 주행(직선이면 그대로 직진)
 # 원본 0.4/0.0/0.05 + 출력 ±0.1 은 오차 1픽셀만 넘어도 한계에 걸려 사실상 ±0.1 켜고 끄기였고,
 # 그래서 왼쪽 커브를 충분히 못 돌았다. 오차에 비례하도록 게인을 낮추고 한계를 넓혔다.
 # 오차 50px → 0.3 rad/s. 흔들리면 KP 를 줄이고, 커브를 못 돌면 늘린다. TODO: 실측
@@ -156,8 +165,15 @@ CROSSWALK_STOP_B = 0.70            # 건너편 횡단보도 기준
 #   시간 = 거리 ÷ CROSSWALK_APPROACH_SPEED (0.15m ÷ 0.06 = 2.5초). 0 이면 b 에서 바로 정지. TODO: 실측
 # 2026-11-10 오후 주행: 0.15 → 0.20 (5cm 더 앞으로, 사용자 관찰)
 # 2026-11-10 저녁: 0.20 → 0.25 (5cm 더, 사용자 요청). 0.25m ÷ 0.06 ≈ 4.2초. TODO: 실주행 확인
-CROSSWALK_STOP_EXTRA_M = 0.25
+# 2026-11-10 저녁 주행: 첫 횡단보도는 잘 섰지만 두 번째는 교차로 건너편 횡단보도 앞에서 섬.
+#   → 가까운·건너편 횡단보도가 '함께' 보일 때만 건너편 기준으로 서고(아래 CROSSWALK_PAIR_MIN_GAP), 0.25 → 0.10 (사용자 요청:
+#   건너편 b 기준 자리에서 10cm 만 더). TODO: 실주행 확인
+CROSSWALK_STOP_EXTRA_M = 0.10
 CROSSWALK_NEAR_SEEN_B = 0.80       # 이 이상이면 '바로 앞 횡단보도'. 이보다 위 상자만 건너편으로 봄 (주행 화면: 바로 앞 0.84, 건너편 0.65)
+# 두 횡단보도가 함께 보인다고 볼 조건: CROSSWALK_B_KEEP_SEC 안에 바로 앞(b ≥ NEAR_SEEN_B, 차 밑 1.0 까지 포함) 상자와
+#   건너편(b < NEAR_SEEN_B) 상자가 둘 다 있고 b 차이가 이 값 이상 (한 횡단보도가 두 상자로 잡힌 것과 구분). TODO: 실측
+# 함께 보이지 않은 채 CROSSWALK_APPROACH_MAX_M 을 다 가면 서지 않고 그대로 주행 (빨간불이면 예전처럼 섬)
+CROSSWALK_PAIR_MIN_GAP = 0.08
 CROSSWALK_RED_STOP_B = 0.64        # 빨간불이면 바로 앞 횡단보도(가장 가까운 상자)가 여기 올 때 섬 (더 다가가면 신호등이 화면 밖으로 나감)
 CROSSWALK_B_MIN_SCORE = 0.45       # = SB_MIN_SCORE_BY_CLASS['crosswalk']
 CROSSWALK_B_MAX = 0.95             # 아래 끝이 이보다 크면 차 밑(지나는 중·지난) 횡단보도라 무시

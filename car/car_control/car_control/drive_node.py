@@ -9,6 +9,8 @@
   DRIVE --(/arm/stop_request)--> LOADING --(/arm/load_result 또는 90초)--> DRIVE
   DRIVE --(/car/crosswalk True)--> CROSSWALK_APPROACH --(횡단보도 상자 아래 끝 b ≥ CROSSWALK_STOP_B 뒤 CROSSWALK_STOP_EXTRA_M 더, 또는 거리 상한)--> CROSSWALK_STOP --(정지 시간 후)--> DRIVE
         (어느 횡단보도에서 설지는 인식 쪽이 정해서 보냄. 정지 후 CROSSWALK_COOLDOWN_SEC 동안은 무시)
+        (바로 앞·건너편 횡단보도가 함께 보인 적 없이 거리 상한에 닿으면 서지 않고 DRIVE 로)
+  DRIVE --(차선이 LANE_TURN_RIGHT_X 넘게 오른쪽, RIGHT_CURVE_SPIN)--> MANEUVER(직진 → 제자리 90° 우회전) --> DRIVE
   DRIVE --(/car/traffic RED)--> CROSSWALK_APPROACH --(b ≥ CROSSWALK_RED_STOP_B)--> TRAFFIC_STOP --(GREEN)--> DRIVE
         (이미 그보다 가까우면 바로 TRAFFIC_STOP)
   DRIVE --(/car/sign, /car/arrow)--> MANEUVER --(시간 끝)--> DRIVE
@@ -132,7 +134,7 @@ class DriveNode(Node):
         self.stopped_sent_at = 0.0
         self.crosswalk_ignore_until = 0.0
         self.crosswalk_boxes = []         # (받은 시각, 아래 끝 b) 횡단보도 정지 위치 판단용
-        self.crosswalk_near_seen = False  # CROSSWALK_APPROACH 중 바로 앞 횡단보도(b ≥ CROSSWALK_NEAR_SEEN_B)를 봤는지
+        self.crosswalk_near_seen = False  # CROSSWALK_APPROACH 중 바로 앞·건너편 횡단보도가 함께 보였는지 (crosswalk_pair_seen)
         self.crosswalk_creep_end = None   # 건너편 기준에 닿은 뒤 CROSSWALK_STOP_EXTRA_M 더 가는 중이면 끝 시각
         self.last_traffic = None
         self.last_red_time = -1e9
@@ -241,15 +243,25 @@ class DriveNode(Node):
             if obj.class_name == 'crosswalk' and obj.score >= C.CROSSWALK_B_MIN_SCORE:
                 img_h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
                 b = float(obj.box[3]) / img_h
-                if b <= C.CROSSWALK_B_MAX:   # 차 밑(지나는 중) 횡단보도는 빼고
-                    self.crosswalk_boxes.append((now, b))
+                # 차 밑(b > CROSSWALK_B_MAX) 상자도 남긴다: '두 횡단보도가 함께 보임' 판단에 씀. 거리 판단(crosswalk_b)에서는 뺀다
+                self.crosswalk_boxes.append((now, b))
         self.crosswalk_boxes = [c for c in self.crosswalk_boxes if now - c[0] <= C.CROSSWALK_B_KEEP_SEC]
 
     def crosswalk_b(self, now, below=None):
-        """최근 받은 횡단보도 상자 중 가장 가까운(아래 끝이 가장 아래) 것의 b. below 를 주면 그보다 위 상자만. 없으면 None."""
+        """최근 받은 횡단보도 상자 중 가장 가까운(아래 끝이 가장 아래) 것의 b. below 를 주면 그보다 위 상자만. 없으면 None.
+        차 밑(지나는 중) 횡단보도(b > CROSSWALK_B_MAX)는 뺀다."""
         bs = [b for t, b in self.crosswalk_boxes
-              if now - t <= C.CROSSWALK_B_KEEP_SEC and (below is None or b < below)]
+              if now - t <= C.CROSSWALK_B_KEEP_SEC and b <= C.CROSSWALK_B_MAX and (below is None or b < below)]
         return max(bs) if bs else None
+
+    def crosswalk_pair_seen(self, now):
+        """바로 앞 횡단보도(b ≥ NEAR_SEEN_B)와 그보다 위 건너편 횡단보도가 지금 함께 보이는지.
+        2026-11-10 저녁 주행: 바로 앞 횡단보도만 보고 '봤음'으로 친 뒤 건너편 횡단보도 앞에서 섬 → 둘이 함께 보여야 건너편 기준을 씀."""
+        recent = [b for t, b in self.crosswalk_boxes if now - t <= C.CROSSWALK_B_KEEP_SEC]
+        nears = [b for b in recent if b >= C.CROSSWALK_NEAR_SEEN_B]
+        if not nears:
+            return False
+        return any(b < C.CROSSWALK_NEAR_SEEN_B and max(nears) - b >= C.CROSSWALK_PAIR_MIN_GAP for b in recent)
 
     def on_red(self, now):
         """빨간불: 횡단보도가 이미 CROSSWALK_RED_STOP_B 보다 가까우면 바로 서고, 아니면 천천히 다가가 그 자리에서 선다."""
@@ -432,6 +444,20 @@ class DriveNode(Node):
         else:
             self.get_logger().warn(f'알 수 없는 sign: {msg.data!r}')
 
+    def start_right_curve_spin(self):
+        """차선 오른쪽 커브: RIGHT_CURVE_LEAD_M 직진 → 제자리 RIGHT_CURVE_SPIN_ANGLE 회전 → RIGHT_CURVE_AFTER_M 직진 → 차선 주행."""
+        self.get_logger().warn(f'오른쪽 커브 → {C.RIGHT_CURVE_LEAD_M:.2f}m 직진 후 제자리 '
+                               f'{C.RIGHT_CURVE_SPIN_ANGLE * 57.3:.0f}° 회전')
+        steps = []
+        if C.RIGHT_CURVE_LEAD_M > 0:
+            steps.append((C.NORMAL_SPEED, 0.0, 0.0, sec_for(C.RIGHT_CURVE_LEAD_M, C.NORMAL_SPEED)))
+        steps.append((0.0, 0.0, -abs(C.RIGHT_CURVE_SPIN_ANGULAR),
+                      sec_for(C.RIGHT_CURVE_SPIN_ANGLE, C.RIGHT_CURVE_SPIN_ANGULAR)))
+        if C.RIGHT_CURVE_AFTER_M > 0:
+            steps.append((C.NORMAL_SPEED, 0.0, 0.0, sec_for(C.RIGHT_CURVE_AFTER_M, C.NORMAL_SPEED)))
+        # 커브 깜빡이처럼 오른쪽 노랑 점멸 (D 의 LED 노드가 TURN RIGHT 처리, 끝나면 TURN OFF)
+        self.start_maneuver(steps, led='TURN RIGHT')
+
     def start_park_approach(self):
         if ObjectsInfo is None:
             # 인식 상자를 못 받는 환경이면 다가가기 없이 바로 주차 동작
@@ -513,6 +539,15 @@ class DriveNode(Node):
 
         elif self.state == DRIVE:
             twist = self.lane_follow(now)
+            if (C.RIGHT_CURVE_SPIN and self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT
+                    and now >= self.no_left_until):
+                # 오른쪽 커브: 조금 더 간 뒤 제자리 90도 회전 (축 회전·큰 원으로 돌면 안쪽 섬을 밟음, 2026-11-10 저녁)
+                # 표지판 우회전 직후(no_left)에는 예전처럼 약하게만 꺾음 (거의 유턴했던 일 방지)
+                self.start_right_curve_spin()
+                twist = Twist()
+                self.publish_view(now)
+                self.publish_cmd(twist)
+                return
             b = self.crosswalk_b(now)
             if b is not None and b >= C.CROSSWALK_SLOW_B and now > self.crosswalk_ignore_until:
                 # 횡단보도가 가까워 보이면 브리지 확정(~1초)을 기다리지 않고 미리 감속 (속도를 올려도 정지 위치를 안 지나치게)
@@ -536,7 +571,9 @@ class DriveNode(Node):
             twist.linear.x = min(follow.linear.x, C.CROSSWALK_APPROACH_SPEED)  # 차선을 놓쳐 정지면 0 그대로
             red = self.red_recent(now)
             near = self.crosswalk_b(now)
-            if near is not None and near >= C.CROSSWALK_NEAR_SEEN_B:
+            if not self.crosswalk_near_seen and self.crosswalk_pair_seen(now):
+                # 바로 앞·건너편 횡단보도가 함께 보였음 → 이제부터 건너편 상자 b 로 정지 자리를 잼
+                self.get_logger().info('횡단보도 두 개 함께 보임 → 건너편 기준으로 정지 준비')
                 self.crosswalk_near_seen = True
             if red:
                 # 빨간불: 바로 앞 횡단보도(가장 가까운 상자)가 CROSSWALK_RED_STOP_B 에 오면 (신호등이 화면에 남는 자리)
@@ -560,10 +597,17 @@ class DriveNode(Node):
                     self.set_state(TRAFFIC_STOP if red else CROSSWALK_STOP)
                     twist = Twist()
             elif self.elapsed() >= sec_for(C.CROSSWALK_APPROACH_MAX_M, C.CROSSWALK_APPROACH_SPEED):
-                # 상자를 놓쳤거나 기준까지 안 옴 → 시간 상한으로 정지
-                self.get_logger().warn(f'횡단보도 다가가기 거리 상한 → 정지 (가까운 b={near}, 앞 횡단보도 봄={self.crosswalk_near_seen})')
-                self.set_state(TRAFFIC_STOP if red else CROSSWALK_STOP)
-                twist = Twist()
+                if red or self.crosswalk_near_seen:
+                    # 상자를 놓쳤거나 기준까지 안 옴 → 거리 상한으로 정지
+                    self.get_logger().warn(f'횡단보도 다가가기 거리 상한 → 정지 (가까운 b={near}, 두 개 봄={self.crosswalk_near_seen})')
+                    self.set_state(TRAFFIC_STOP if red else CROSSWALK_STOP)
+                    twist = Twist()
+                else:
+                    # 두 횡단보도가 함께 보인 적이 없음 → 교차로 앞 횡단보도가 아니라고 보고 서지 않고 계속 주행
+                    # (2026-11-10 저녁: 교차로 건너편 횡단보도 앞에서 선 일. 사용자 요청 '둘 다 보일 때만 정지')
+                    self.get_logger().warn(f'횡단보도 두 개가 함께 안 보임 → 서지 않고 주행 (가까운 b={near})')
+                    self.crosswalk_ignore_until = now + C.CROSSWALK_COOLDOWN_SEC
+                    self.set_state(DRIVE)
 
         elif self.state == CROSSWALK_STOP:
             if self.elapsed() >= C.CROSSWALK_STOP_SEC:
