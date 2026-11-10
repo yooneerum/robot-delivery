@@ -49,8 +49,14 @@ APPROACH_SPEED = 0.06      # 상차 구역 접근 속도. TODO: 상차 구역을
 # ===== 차선 추종 (원본 lane_detect + self_driving 값) =====
 LANE_COLOR = 'yellow'
 LAB_CONFIG_PATH = '/home/ubuntu/software/lab_tool/lab_config.yaml'
-LANE_SETPOINT_X = 130      # 차가 차선 가운데 있을 때 노란 선의 x (ROI 0~320 기준)
-LANE_TURN_RIGHT_X = 150    # 이보다 크면 강한 우회전
+# 차가 차선 가운데 있을 때 노란 선의 x (화면 0~640 기준). 작을수록 선에서 멀리(오른쪽, 길 가운데 쪽으로) 달린다
+# 2026-11-10: 130 → 100. 130 이면 왼쪽 선에 딱 붙어 달려서 오른쪽 신호등이 화면에 안 들어왔음. TODO: 실측
+#   결과 영상의 빨간 점(선 위치)이 이 x 근처에 있으면 맞게 따라가는 것. 아직 붙으면 ↓, 오른쪽 선·섬을 밟으면 ↑
+LANE_SETPOINT_X = 100
+# 노란 선이 목표보다 이만큼 넘게 오른쪽이면 강한 우회전. 원본은 목표 130 / 기준 150 (차이 20)
+# 목표를 바꿔도 커브 반응이 그대로이도록 차이로 둔다
+LANE_TURN_RIGHT_MARGIN = 20
+LANE_TURN_RIGHT_X = LANE_SETPOINT_X + LANE_TURN_RIGHT_MARGIN
 LANE_TURN_RIGHT_COUNT = 3  # 이 프레임 수만큼 연속으로 넘어야 강한 우회전 (원본 1프레임, 5는 카메라 15fps 에서 늦어 커브에서 선을 놓침) TODO: 실측
 TURN_RIGHT_ANGULAR = -0.35 # 원본 -0.45 는 0.1m/s 에서 반지름 약 0.22m 라 코너 안쪽(섬)을 밟았음. TODO: 실측
 # 원본 0.4/0.0/0.05 + 출력 ±0.1 은 오차 1픽셀만 넘어도 한계에 걸려 사실상 ±0.1 켜고 끄기였고,
@@ -87,6 +93,12 @@ CROSSWALK_STOP_SEC = 2.0       # 횡단보도 앞 정지 시간. TODO: 규정상
 # 2026-11-09: drive_node 의 '정지 다음 횡단보도는 통과' 순서 방식은 실기에서 거꾸로 동작해서 되돌림
 #   (교차로 앞·건너편 횡단보도가 끊김 없이 이어서 보여 하나로 묶임 → 건너편에서 정지)
 CROSSWALK_COOLDOWN_SEC = 5.0
+# /car/crosswalk 를 받은 뒤 바로 서지 않고 이 시간 동안 천천히 차선을 따라 더 다가간 뒤 정지
+# 2026-11-10 실기: 인식(아래 끝 55% + 3번 연속 ≈ 1초)된 자리에서 서니 횡단보도에서 너무 멀었음
+# 더 갈 거리(m) ÷ CROSSWALK_APPROACH_SPEED = 시간. 0 이면 예전처럼 바로 정지. TODO: 실측 (선 밟으면 ↓)
+# 인식 기준(SB_CROSSWALK_NEAR_Y)을 올리는 대신 이 방법을 쓴 이유: 화면 아래 끝에서 잘린 횡단보도는 점수가 떨어져 3번 연속을 못 채울 수 있음
+CROSSWALK_APPROACH_SEC = 2.0
+CROSSWALK_APPROACH_SPEED = 0.06   # = SLOW_SPEED. 2.0초면 약 12cm
 STOP_SIGN_SEC = 2.0            # TODO: STOP 표지판 동작 팀 확인 필요
 
 # ===== 방향 전환 (규정 7, 8) — 트랙 모양을 모르므로 시간 기반 임시값 =====
@@ -95,6 +107,12 @@ TURN_LINEAR = 0.08
 TURN_SEC = 1.5
 STRAIGHT_THROUGH_SEC = 1.5     # 교차로 직진 시 차선 무시하고 직진하는 시간
 SIGN_LEAD_SEC = 0.0            # 우회전 표지판: 점멸 켠 뒤 회전 전까지 직진하는 시간. 0 이면 점멸과 동시에 회전. TODO: 실측
+# 우회전 표지판으로 돈 뒤 이 시간 동안은 왼쪽으로 꺾지 않음 (오른쪽 커브는 그대로)
+# 2026-11-10 실기: 우회전 뒤 왼쪽 노란 선이 왼쪽에 뚫린 길로 휘어 들어가서, 선을 따라 좌회전해 버림 (목적지는 직진 쪽 주차 표지판)
+# 이 시간 동안 선을 놓쳐도 서지 않고 직진한다 (뚫린 길 앞은 왼쪽 선이 없음). 0 이면 끔
+# TODO: 실측 — 뚫린 길 입구를 다 지날 때까지의 시간. 지나기 전에 좌회전하면 ↑, 그 뒤 왼쪽 커브를 못 돌면 ↓
+AFTER_RIGHT_NO_LEFT_SEC = 4.0
+AFTER_RIGHT_MAX_LEFT = 0.05    # 그동안 허용하는 왼쪽 조향 최대값 (rad/s). 0 이면 완전 직진
 # 차선 커브 깜빡이: 조향이 이 값 이상으로 CURVE_LED_ON_SEC 동안 이어지면 그 방향 점멸, 펴진 뒤 CURVE_LED_OFF_SEC 지나면 끔
 # 강한 우회전 TURN_RIGHT_ANGULAR(-0.35)는 항상 켜짐, 왼쪽은 PID 출력(최대 ±0.3)이라 0.2 이상일 때. TODO: 실측 (직선에서 깜빡이면 ↑)
 CURVE_LED_ANGULAR = 0.2

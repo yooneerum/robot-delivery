@@ -7,10 +7,11 @@
 상태 흐름
   WAIT_START --(보드 버튼 KEY1 또는 /start_switch)--> DRIVE
   DRIVE --(/arm/stop_request)--> LOADING --(/arm/load_result 또는 90초)--> DRIVE
-  DRIVE --(/car/crosswalk True)--> CROSSWALK_STOP --(정지 시간 후)--> DRIVE
+  DRIVE --(/car/crosswalk True)--> CROSSWALK_APPROACH --(천천히 더 다가간 뒤)--> CROSSWALK_STOP --(정지 시간 후)--> DRIVE
         (어느 횡단보도에서 설지는 인식 쪽이 정해서 보냄. 정지 후 CROSSWALK_COOLDOWN_SEC 동안은 무시)
   DRIVE --(/car/traffic RED)--> TRAFFIC_STOP --(GREEN)--> DRIVE
   DRIVE --(/car/sign, /car/arrow)--> MANEUVER --(시간 끝)--> DRIVE
+        (우회전 표지판으로 돈 뒤 AFTER_RIGHT_NO_LEFT_SEC 동안은 왼쪽으로 꺾지 않음)
   DRIVE --(/car/sign PARKING)--> MANEUVER(주차) --> PARKED (/led_cmd PARKED)
 
 안전 규칙
@@ -50,6 +51,7 @@ except ImportError:
 WAIT_START = 'WAIT_START'
 DRIVE = 'DRIVE'
 LOADING = 'LOADING'
+CROSSWALK_APPROACH = 'CROSSWALK_APPROACH'
 CROSSWALK_STOP = 'CROSSWALK_STOP'
 TRAFFIC_STOP = 'TRAFFIC_STOP'
 SIGN_STOP = 'SIGN_STOP'
@@ -119,6 +121,8 @@ class DriveNode(Node):
         self.maneuver_step_start = 0.0
         self.maneuver_after = DRIVE
         self.maneuver_led_off = False
+        self.maneuver_no_left_sec = 0.0   # 이 동작이 끝난 뒤 왼쪽으로 안 꺾을 시간
+        self.no_left_until = 0.0          # 이 시각까지 왼쪽 조향 제한 (우회전 표지판 뒤)
         # 차선 커브 깜빡이 (규정 7 확장: 노란 선이 굽어 꺾을 때도 그 방향 노랑 점멸)
         self.curve_led = None             # 지금 켠 방향: None / 'LEFT' / 'RIGHT'
         self.curve_want = None            # 지금 조향이 원하는 방향
@@ -146,11 +150,12 @@ class DriveNode(Node):
     def elapsed(self):
         return time.monotonic() - self.state_since
 
-    def start_maneuver(self, steps, after=DRIVE, led=None):
+    def start_maneuver(self, steps, after=DRIVE, led=None, no_left_after=0.0):
         self.clear_curve_led()            # 표지판·화살표 깜빡이가 커브 깜빡이보다 우선
         if led:
             self.send_led(led)
         self.maneuver_led_off = led is not None
+        self.maneuver_no_left_sec = no_left_after
         self.maneuver_steps = list(steps)
         self.maneuver_step_start = time.monotonic()
         self.maneuver_after = after
@@ -223,6 +228,8 @@ class DriveNode(Node):
         state = self.state
         if self.state == MANEUVER and self.maneuver_after == PARKED:
             state = 'MANEUVER(PARK)'
+        elif self.state == DRIVE and now < self.no_left_until:
+            state = 'DRIVE(NO LEFT)'
         (tw, th), base = cv2.getTextSize(state, font, 0.7, 2)
         cv2.rectangle(img, (5, 5), (15 + tw, 15 + th + base), (0, 0, 0), -1)
         cv2.putText(img, state, (10, 10 + th), font, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
@@ -287,7 +294,8 @@ class DriveNode(Node):
     def on_crosswalk(self, msg):
         # 규정 6: 교차로 앞 횡단보도만 True 로 온다고 보고 멈춘다 (구분은 인식 쪽 담당)
         if msg.data and self.state == DRIVE and time.monotonic() > self.crosswalk_ignore_until:
-            self.set_state(CROSSWALK_STOP)
+            # 인식된 자리는 횡단보도에서 멀어서, 천천히 더 다가간 뒤 선다 (CROSSWALK_APPROACH_SEC)
+            self.set_state(CROSSWALK_APPROACH if C.CROSSWALK_APPROACH_SEC > 0 else CROSSWALK_STOP)
 
     def on_traffic(self, msg):
         self.last_traffic = msg.data.strip().upper()
@@ -316,7 +324,8 @@ class DriveNode(Node):
             if C.SIGN_LEAD_SEC > 0:
                 steps.append((C.NORMAL_SPEED, 0.0, 0.0, C.SIGN_LEAD_SEC))
             steps.append((C.TURN_LINEAR, 0.0, -C.TURN_ANGULAR, C.TURN_SEC))
-            self.start_maneuver(steps, led='TURN RIGHT')
+            # 돈 뒤 왼쪽 선이 왼쪽 갈림길로 휘어도 따라 들어가지 않게 (2026-11-10 실기)
+            self.start_maneuver(steps, led='TURN RIGHT', no_left_after=C.AFTER_RIGHT_NO_LEFT_SEC)
         elif sign == 'PARKING':
             steps = []
             if C.PARK_FORWARD_SEC > 0:
@@ -372,6 +381,16 @@ class DriveNode(Node):
                 self.get_logger().warn('상차 결과가 오지 않아 시간 초과로 출발')
                 self.finish_loading()
 
+        elif self.state == CROSSWALK_APPROACH:
+            # 차선은 계속 따라가되 속도만 낮춤. 이동 중 RED 를 받으면 last_traffic 에 남아 정지 뒤 TRAFFIC_STOP 으로 감
+            follow = self.lane_follow(now)
+            twist = Twist()
+            twist.angular.z = follow.angular.z
+            twist.linear.x = min(follow.linear.x, C.CROSSWALK_APPROACH_SPEED)  # 차선을 놓쳐 정지면 0 그대로
+            if self.elapsed() >= C.CROSSWALK_APPROACH_SEC:
+                self.set_state(CROSSWALK_STOP)
+                twist = Twist()
+
         elif self.state == CROSSWALK_STOP:
             if self.elapsed() >= C.CROSSWALK_STOP_SEC:
                 self.crosswalk_ignore_until = now + C.CROSSWALK_COOLDOWN_SEC
@@ -408,6 +427,9 @@ class DriveNode(Node):
         # 회전 뒤에는 선 위치가 크게 바뀌므로 추적을 버리고 바깥 선(가장 왼쪽)부터 다시 잡는다
         self.lane.reset()
         self.turn_right_count = 0
+        if self.maneuver_no_left_sec > 0:
+            self.no_left_until = now + self.maneuver_no_left_sec
+            self.get_logger().info(f'우회전 끝 → {self.maneuver_no_left_sec:.1f}초 동안 왼쪽으로 안 꺾음')
         if self.maneuver_after == PARKED:
             self.send_led('PARKED')  # 규정 11: D 가 전체 LED 점멸
         self.set_state(self.maneuver_after)
@@ -436,7 +458,14 @@ class DriveNode(Node):
             self.draw_overlay(result, now)
             self.result_pub.publish(self.bridge.cv2_to_imgmsg(result, 'rgb8'))
 
+        no_left = now < self.no_left_until
         if lane_x < 0:
+            if no_left:
+                # 우회전 뒤 갈림길 앞: 왼쪽 선이 끊겨 있으므로 서지 않고 직진 (AFTER_RIGHT_NO_LEFT_SEC 안에서만)
+                self.get_logger().warn('우회전 뒤 차선 놓침 → 직진', throttle_duration_sec=1.0)
+                t = Twist()
+                t.linear.x = C.NORMAL_SPEED
+                return t
             # 차선을 놓침: 잠깐은 마지막 명령 유지, 길어지면 정지 (규정 1)
             lost_for = now - self.last_lane_time
             if lost_for < C.LANE_LOST_GRACE_SEC:
@@ -460,6 +489,9 @@ class DriveNode(Node):
             twist.angular.z = C.TURN_RIGHT_ANGULAR
         else:
             twist.angular.z = clamp(self.pid.update(lane_x), -C.PID_OUTPUT_LIMIT, C.PID_OUTPUT_LIMIT)
+        if no_left and twist.angular.z > C.AFTER_RIGHT_MAX_LEFT:
+            # 우회전 뒤: 왼쪽 선이 갈림길로 휘어 들어가도 따라 꺾지 않음 (오른쪽 조향은 그대로)
+            twist.angular.z = C.AFTER_RIGHT_MAX_LEFT
 
         self.last_lane_twist = twist
         self.last_lane_time = now

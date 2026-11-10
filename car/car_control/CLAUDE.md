@@ -103,6 +103,11 @@ ros2 launch car_control car_control.launch.py video:=true
 - `feature/C-sign-follow`: 원본 yolov5 인식 품질을 보려는 시험용 브리지 `sign_bridge_test` (`signs:=true`). 실기 미시험
 - 배터리: `/ros_robot_controller/battery` = mV (실측 6.42V, 충전 필요). 결과 영상 우측 상단에 전압 표시 추가 (실기 미시험)
 
+### 2026-11-10
+- PR #31 dev 합침, dev → main (PR #32). main → dev 자동 동기화 Action PR #33 (리뷰어 D)
+- 주행 결과: 횡단보도 너무 멀리서 정지, 왼쪽 선에 붙어 신호등 안 보임, 우회전 뒤 왼쪽 갈림길로 빠짐
+- `feature/C-drive-tune`: 횡단보도 더 다가가 정지, `LANE_SETPOINT_X` 130→100, 우회전 뒤 4초 왼쪽 금지 (실기 미시험)
+
 자세한 현재 상태(환경, 원본 분석, 구현 내용, 실기 결과, 할 일, 커밋 기록)는 **`PROGRESS.md`** 에 있다. 작업을 시작할 때 먼저 읽는다.
 
 아래 갱신 규칙은 **사용자가 C(윤이름)일 때만** 적용한다. 다른 팀원의 Claude는 `PROGRESS.md` 를 읽기만 하고 고치지 않는다 (D가 PR 리뷰 중이어도 마찬가지).
