@@ -73,6 +73,8 @@ class Arm:
     def __init__(self, port=cfg.PORT, eye=None):
         # eye: 공을 찾는 카메라 (arm_eye.BallEye). 없으면 티칭한 위치 그대로 집는다
         self.eye = eye
+        # 마지막으로 잰 확인 값 (쥠 부하·카메라 넓이, 들어감 넓이). 반복 시험(repeat_test.py)이 기록한다
+        self.last = {}
         # 연결할 때 모터 6개가 모두 응답하는지 확인한다 (안 되면 RobotError)
         self.bot = Robot(port, speed=cfg.SPEED_NORMAL)
         # 토크 켜기: SDK가 '목표 = 지금 위치'를 먼저 써서 팔이 튀지 않는다
@@ -469,6 +471,9 @@ class Arm:
                 by_camera = seen_after >= need
                 print(f"[arm] 카메라 {color} 공 넓이: 집기 전 {seen_before} → 들어 올린 뒤 {seen_after} "
                       f"(쥠 기준 {need:.0f} 이상) → {'쥠' if by_camera else '빈 손'}")
+                self.last["grip_seen_after"] = seen_after
+        self.last["grip_load"] = load
+        self.last["grip_seen_before"] = seen_before
 
         if by_load is None and by_camera is None:
             return True
@@ -490,6 +495,7 @@ class Arm:
         # fast: 빈손 이동 / carry: 공을 든 이동 (너무 빠르면 공이 흔들려 떨어짐) / slow: 집고·놓는 정밀 동작
         fast, carry, slow = cfg.SPEED_NORMAL, cfg.SPEED_CARRY, cfg.SPEED_SLOW
         basket = cfg.BASKET_TARGET
+        self.last = {}          # 이번 시도에서 잰 값만 남긴다
 
         # 1) 바구니 찾기: 공을 쥐기 전에 본다 (쥔 공이 카메라를 가리지 않게)
         if basket_shift is None:
@@ -563,6 +569,7 @@ class Arm:
             return True
         gain = after - before
         ok = gain >= cfg.LOADED_MIN_GAIN_PX
+        self.last.update(loaded_before=before, loaded_after=after, loaded_gain=gain)
         print(f"[arm] 바구니 안 {color} 넓이: 넣기 전 {before} → 넣은 뒤 {after} ({gain:+d}, "
               f"기준 +{cfg.LOADED_MIN_GAIN_PX}) → {'들어감' if ok else '안 들어감'}")
         return ok
