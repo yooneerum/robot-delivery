@@ -1,0 +1,9 @@
+# 학습 데이터·결과는 GitHub에 올리지 않는다 (사람이 찍힌 사진, 큰 파일)
+data/
+dataset/
+frames/
+runs/
+venv/
+*.pt
+*.mp4
+*.zip

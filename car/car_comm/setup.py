@@ -24,6 +24,8 @@ setup(
         'console_scripts': [
             # "ros2 run car_comm led_node" 로 실행할 수 있게 이름을 붙임
             'led_node = car_comm.led_node:main',
+            # 시험용 가짜 로봇팔 (경기 때는 켜지 않음)
+            'fake_arm = car_comm.fake_arm_node:main',
         ],
     },
 )
