@@ -22,6 +22,7 @@
 | `server_setup_lecture.sh` | 서버 | 강의 코드 + venv 설치 (처음 한 번) |
 | `hyp_track.yaml` | 서버 | 학습 설정 (좌우 뒤집기 끔, 밝기 변형 크게) |
 | `train.sh` | 서버 | GPU 1번으로 학습 → `traffic_signs_<이름>.pt` |
+| `roboflow_to_dataset.py` | 노트북 | Roboflow에서 받은 데이터 → 우리 이름표 번호·학습용 dataset (11-10~, 안내: `ROBOFLOW.md`) |
 
 ## 데이터 보관 규칙 (보안)
 
