@@ -230,8 +230,11 @@ team-repo/
   - `dev` → `main` 반영도 C가 한다.
 - **`dev` → `main`을 합친 직후에는 `main`을 다시 `dev`에 합친다.**
   - 이유: main에만 merge 커밋이 남으면 두 브랜치의 공통 조상이 2개가 되고, 다음 `dev` → `main` PR에서 GitHub이 dev에서 바꾼 줄을 전부 충돌로 표시한다 (PR #20에서 실제로 겪음).
-  - 방법: `dev`에서 `feature/C-sync-main` 같은 브랜치를 만들고 `git merge origin/main` → PR → `dev`. 내용 변경은 없어야 한다 (`git diff origin/dev HEAD`가 비어 있는지 확인).
-  - 이 동기화 PR은 반드시 **"Create a merge commit"**으로 합친다. Squash·Rebase로 합치면 공통 조상이 정리되지 않는다.
+  - **자동:** `.github/workflows/sync-main-to-dev.yml`(GitHub Actions)이 `main`에 push가 생기면 `main`을 `dev`에 합쳐 바로 push한다. 사람이 할 일은 없다.
+    - 실행 결과는 저장소 Actions 탭에서 본다. 수동 실행도 거기서 "Run workflow"로 한다.
+    - 저장소가 무료 Private라 브랜치 보호를 걸 수 없어서 Action이 `dev`에 직접 push할 수 있다 (사람의 `main`·`dev` 직접 push 금지는 그대로 팀 약속).
+  - **Action이 실패했을 때만 손으로:** `dev`에서 `feature/C-sync-main` 같은 브랜치를 만들고 `git merge origin/main` → PR → `dev`. 내용 변경은 없어야 한다 (`git diff origin/dev HEAD`가 비어 있는지 확인).
+    - 이 동기화 PR은 반드시 **"Create a merge commit"**으로 합친다. Squash·Rebase로 합치면 공통 조상이 정리되지 않는다.
 - PR 설명에 무엇을 바꿨는지, 어떤 감점 규정에 영향이 있는지, 실기에서 시험했는지를 적는다.
 - `.github/CODEOWNERS`가 PR마다 리뷰어를 자동으로 지정한다.
 
