@@ -36,6 +36,12 @@
 #   detector.update(eye.frame())[0]              ← 도착했는지 (1.5초 확인 포함, 한 번 True면 reset() 전까지 True)
 #   detector.present(eye.frame())                ← 지금 자동차가 있는지 (떠났는지 볼 때)
 #   detector.reset()                             ← 자동차가 떠난 뒤 다음 자동차를 기다리기 전에
+#   x, off_cm = detector.position(eye.frames(10)) ← /car/stopped 받은 뒤, 팔 움직이기 전(대기 자세)에 자동차가 멈춘 위치
+#                                                   off_cm: +면 기준보다 더 감, -면 덜 옴 → 공 넣는 위치를 그만큼 옮김
+#
+# 자동차 멈춘 위치 기준값 재는 법 (연주님 대기 자세·공 넣는 위치 티칭 때 같이):
+#   1) 자동차를 "딱 좋은 자리"에 세움 → --camera 화면/터미널의 "가로 위치 x" → CAR_REF_X에 넣기
+#   2) 자동차를 5cm 앞(왼쪽)으로 옮겨 세움 → x가 몇 픽셀 줄었는지 → CAR_CM_PER_PX = 5 / 줄어든 픽셀
 
 import sys
 import time
@@ -80,6 +86,15 @@ STILL_MOTION = 2.0         # 앞 사진과의 평균 밝기 차이가 이보다 
 CAMERA_MOVE_MOTION = 12.0  # 앞 사진과의 평균 밝기 차이가 이보다 크면 "팔(카메라)이 움직이는 중"  # TODO: --debug로 실측 (자동차 들어올 때 / 팔 움직일 때)
 CAMERA_SETTLE_SEC = 1.0    # 팔이 멈추고 이만큼 가만히 있으면 다시 판단 시작
 PRINT_INTERVAL_SEC = 0.5   # 카메라 시험 때 상태를 몇 초마다 보여 줄지
+
+# ===== 자동차가 멈춘 위치 재기 (2026-11-10 추가) =====
+# 바구니는 자동차 위에 고정 + 상차 구역은 직선 → 바뀌는 건 "자동차가 트랙을 따라 어디서 멈췄나" 하나뿐.
+# 팔 카메라 화면에서 자동차는 오른쪽 → 왼쪽으로 지나가므로, 화면 가로 위치(x 픽셀)만 보면 된다.
+#   x가 기준보다 작음(왼쪽) = 더 감 / 기준보다 큼(오른쪽) = 덜 옴
+# 꼭 "대기 자세"에서 재야 한다 (카메라가 팔에 붙어 있어서 팔이 움직이면 기준이 틀어짐).
+CAR_REF_X = None           # 연주님이 공 넣는 위치를 티칭할 때 자동차 가운데가 보인 x 픽셀  # TODO: 티칭 때 실측해서 넣기
+CAR_CM_PER_PX = None       # 화면 1픽셀 = 도로 위 몇 cm (자동차를 5cm 앞/뒤로 옮겨 세워 x 변화로 계산)  # TODO: 실측
+CAR_POS_MIN_RATIO = 0.03   # 자동차 모습이 감지 영역의 이 비율보다 적으면 위치를 재지 않음 (너무 조금 보임)
 
 
 def to_gray(frame):
@@ -179,14 +194,40 @@ class CarDetector:
         area = mask[ys, xs]
         return cv2.countNonZero(area) / area.size, mask
 
-    def car_ratio(self, frame, mask):
-        """달라진 점 중 "색 없는 점"(검정·회색·은색 = 자동차 모습)의 비율. 살색 손·빨간 물건은 빠진다."""
+    def car_mask(self, frame, mask):
+        """달라진 점 중 "색 없는 넓적한 덩어리"(= 자동차 모습)만 남긴 그림."""
         sat = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)[..., 1]
         plain = cv2.bitwise_and(mask, ((sat < CAR_SAT_MAX).astype(np.uint8) * 255))
-        plain = cv2.morphologyEx(plain, cv2.MORPH_OPEN, np.ones((CAR_SOLID_PX, CAR_SOLID_PX), np.uint8))   # 가는 띠는 지우고 넓적한 덩어리만
+        return cv2.morphologyEx(plain, cv2.MORPH_OPEN, np.ones((CAR_SOLID_PX, CAR_SOLID_PX), np.uint8))   # 가는 띠는 지우고 넓적한 덩어리만
+
+    def car_ratio(self, frame, mask):
+        """달라진 점 중 "색 없는 점"(검정·회색·은색 = 자동차 모습)의 비율. 살색 손·빨간 물건은 빠진다."""
         ys, xs = roi_slice(mask.shape)
-        area = plain[ys, xs]
+        area = self.car_mask(frame, mask)[ys, xs]
         return cv2.countNonZero(area) / area.size
+
+    def car_x(self, frame):
+        """자동차 모습의 가운데 가로 위치(x 픽셀). 자동차가 너무 조금 보이면 None."""
+        if self.background is None:
+            raise RuntimeError("먼저 learn()으로 빈 도로를 기억해야 해요")
+        plain = self.car_mask(frame, self.changed_ratio(frame)[1])
+        ys, xs = roi_slice(plain.shape)
+        cols = np.nonzero(plain[ys, xs])[1]                 # 자동차 점들의 가로 위치 (감지 영역 기준)
+        if cols.size < CAR_POS_MIN_RATIO * plain[ys, xs].size:
+            return None
+        return int(np.median(cols)) + xs.start              # 가운데 값 (튀는 점에 덜 흔들림), 화면 전체 기준으로
+
+    def position(self, frames):
+        """멈춘 자동차 사진 여러 장으로 (가로 위치 x, 기준에서 어긋난 cm)를 잰다.
+        어긋난 cm: +면 기준보다 더 감(왼쪽에 섬), -면 덜 옴. 기준값을 아직 안 쟀으면 None.
+        반드시 대기 자세에서, /car/stopped를 받은 뒤(자동차가 완전히 멈춘 뒤) 부른다."""
+        xs = [x for x in (self.car_x(f) for f in frames) if x is not None]
+        if not xs:
+            return None, None                               # 자동차가 안 보임
+        x = int(np.median(xs))                              # 여러 장의 가운데 값 → 한 장이 흔들려도 괜찮음
+        if CAR_REF_X is None or CAR_CM_PER_PX is None:
+            return x, None
+        return x, (CAR_REF_X - x) * CAR_CM_PER_PX           # 자동차는 오른쪽→왼쪽으로 가므로 x가 작을수록 더 간 것
 
     def _car_like(self, frame, ratio, mask):
         """(자동차 같은지, 자동차 모습 비율, 공)"""
@@ -290,11 +331,20 @@ def draw_status(frame, det, ratio, arrived, now):
         line, color = f"car? {det.held_sec(now):.1f}/{CONFIRM_SEC}s", (0, 255, 255)
     else:
         line, color = "waiting for car", (255, 255, 255)
-    cv2.rectangle(out, (0, 0), (out.shape[1], 62), (0, 0, 0), -1)          # 글자 뒤 검은 띠
+    h = out.shape[0]
+    if CAR_REF_X is not None:                                              # 기준 위치 = 하늘색 세로선
+        cv2.line(out, (CAR_REF_X, 0), (CAR_REF_X, h), (255, 255, 0), 2)
+    x, off = det.position([frame]) if (arrived or det.since is not None) else (None, None)
+    if x is not None:                                                      # 자동차 가운데 = 보라색 세로선
+        cv2.line(out, (x, 0), (x, h), (255, 0, 255), 2)
+    cv2.rectangle(out, (0, 0), (out.shape[1], 86), (0, 0, 0), -1)          # 글자 뒤 검은 띠
     cv2.putText(out, line, (10, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
     cv2.putText(out, f"car-like {ratio:.0%} (need {CAR_SHAPE_RATIO:.0%})  all {det.all_ratio:.0%}  ball: {ball}"
                 + ("  ARM MOVING" if det.camera_moving else ""), (10, 52),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
+    pos = "car x: -" if x is None else f"car x: {x}px" + ("" if off is None else f"  offset {off:+.1f}cm")
+    cv2.putText(out, pos + ("" if CAR_REF_X is not None else "  (ref not set)"), (10, 78),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 1)
     return out
 
 
@@ -346,6 +396,15 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None):
                 print(f"자동차 모습 {ratio:.1%} (기준 {CAR_SHAPE_RATIO:.0%}, 전체 변화 {det.all_ratio:.0%}, "
                       f"{det.held_sec(now):.1f}초째 / {CONFIRM_SEC}초 필요, 반쪽 공 {det.ball[0] if det.ball is not None else '안 보임'}, "
                       f"움직임 {det.motion:.1f}{moving})")
+                if arrived:                             # 도착한 뒤에는 자동차가 멈춘 가로 위치도 보여 줌 (기준값 실측용)
+                    x, off = det.position([frame])
+                    if x is None:
+                        print("  가로 위치: 자동차 모습이 너무 조금 보여서 못 잼")
+                    elif off is None:
+                        print(f"  가로 위치 x = {x}px (기준값 CAR_REF_X·CAR_CM_PER_PX를 아직 안 넣음)")
+                    else:
+                        print(f"  가로 위치 x = {x}px (기준 {CAR_REF_X}px) → 기준보다 {abs(off):.1f}cm "
+                              + ("더 감" if off > 0 else "덜 옴"))
                 next_print = now + PRINT_INTERVAL_SEC
             entering = det.all_ratio >= CAR_AREA_RATIO and det.since is None and not arrived   # 바뀌었는데 공은 아직 인정 안 함
             if entering and change_start is None:
