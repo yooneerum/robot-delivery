@@ -159,6 +159,15 @@ PARK_FORWARD_SEC = 0.0         # TODO: 주차 구역 모양 보고 결정
 PARK_STRAFE_Y = -0.2           # 원본 park_action: y=-0.2 로 0.38/0.2 초
 PARK_STRAFE_SEC = 0.38 / 0.2
 
+# ===== 조종 기록 (drive_recorder.py, launch record:=true) =====
+# 사람이 조종기로 운전하는 동안 카메라 사진 + 차선 위치 + yolov5 상자 + 조종 명령을 파일로 남긴다.
+# 모터 명령은 보내지 않는다 (관찰만). 기록을 보고 기준값(차선 목표, 정지 위치, 주차 위치 등)을 정한다.
+REC_DIR = '/shared/team_ws/recordings'   # 컨테이너 경로 = Pi 본체 ~/docker/shared/team_ws/recordings (저장소 밖)
+REC_HZ = 3.0                   # 사진 저장 간격 (초당). 640x480 JPEG 약 50KB → 10분 약 90MB
+REC_JPEG_QUALITY = 80
+REC_MAX_FRAMES = 6000          # 이만큼 저장하면 사진 저장만 멈춤 (3Hz 로 약 33분). 디스크 보호
+REC_CMD_MIN_DT = 0.05          # 조종 명령 기록 최소 간격 (초). 조종기가 아주 빠르게 보내도 파일이 커지지 않게
+
 # ===== [시험용] 원본 yolov5 → /car/* 브리지 (sign_bridge_test.py) =====
 # D의 인식 노드가 나오기 전 원본 표지판 모델 성능을 보려는 임시 값. 상자 좌표는 카메라 640x480 기준.
 # 값은 로그의 '[인식] ... area= center=' 줄을 보고 정한다: 표지판을 '여기서 반응해야 한다' 싶은 거리에 두고 읽은 값.

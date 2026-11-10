@@ -13,13 +13,19 @@
   ros2 launch car_control car_control.launch.py signs:=true video:=true
   → yolov5 노드(원본과 같은 설정) + sign_bridge_test(인식 결과 → /car/sign 등) 를 같이 켠다.
   D 의 인식 노드를 켤 때는 signs:=false (기본값) 로 둔다.
+
+조종 기록 (사람이 조종기로 운전하며 인식 값을 남김, 기준값 정하기용)
+  ros2 launch car_control car_control.launch.py record:=true signs:=true video:=true
+  → drive_node 대신 drive_recorder 를 켠다 (모터 명령 안 보냄). 화면: topic=/drive_recorder/image_result
+  카메라·보드 노드가 이미 다른 곳(자동 실행 앱 등)에서 켜져 있으면 bringup:=false 로 중복 실행을 막는다.
+  TODO: 실기 확인 필요 — 조종기 노드가 무엇으로 켜지고 /controller/cmd_vel 로 보내는지
 """
 import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -61,11 +67,20 @@ def generate_launch_description():
                               description='true 면 web_video_server 를 켜서 브라우저로 카메라 화면을 본다'),
         DeclareLaunchArgument('signs', default_value='false',
                               description='[시험용] true 면 원본 yolov5 + sign_bridge_test 를 켠다'),
+        DeclareLaunchArgument('record', default_value='false',
+                              description='true 면 drive_node 대신 drive_recorder (조종 기록, 모터 명령 안 보냄)'),
+        DeclareLaunchArgument('bringup', default_value='true',
+                              description='false 면 카메라·보드 노드를 켜지 않음 (이미 켜져 있을 때)'),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(
-            os.path.join(peripherals, 'launch/depth_camera.launch.py'))),
+            os.path.join(peripherals, 'launch/depth_camera.launch.py')),
+            condition=IfCondition(LaunchConfiguration('bringup'))),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(
-            os.path.join(controller, 'launch/controller.launch.py'))),
-        Node(package='car_control', executable='drive_node', output='screen'),
+            os.path.join(controller, 'launch/controller.launch.py')),
+            condition=IfCondition(LaunchConfiguration('bringup'))),
+        Node(package='car_control', executable='drive_node', output='screen',
+             condition=UnlessCondition(LaunchConfiguration('record'))),
+        Node(package='car_control', executable='drive_recorder', output='screen',
+             condition=IfCondition(LaunchConfiguration('record'))),
         Node(package='web_video_server', executable='web_video_server', output='screen',
              condition=IfCondition(LaunchConfiguration('video'))),
         OpaqueFunction(function=_sign_nodes),

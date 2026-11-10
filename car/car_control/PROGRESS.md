@@ -102,6 +102,7 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
   - 초록불은 화면 위치 상관없이 받음 (81~86초: green 0.87 이 x≈0.45 에 보였는데 오른쪽 조건에 걸려 계속 TRAFFIC_STOP). 빨간불만 x ≥ 0.5
   - `LANE_TURN_RIGHT_MARGIN` 20 → 40 (강한 우회전 기준 85 → 105): 목표 65 로 차가 커브 안쪽에 가까워지고 카메라도 위로 틀어 커브를 일찍 봐서, 우회전 때 안쪽 선·섬을 밟음 (144~153초)
   - 카메라 각도가 바뀌어 차선 찾는 영역(`lane_detector.ROIS_ASCAMERA`, y 248~360)이 전보다 먼 곳을 봄 → `LANE_SETPOINT_X` 등 차선 값은 다시 맞춰야 할 수 있음
+- **조종 기록 노드 `drive_recorder`** (`record:=true`, 실기 미시험): 조종기로 운전하는 동안 카메라 사진(초당 3장) + 차선 위치 + 조종 명령 + yolov5 상자(x·h·b) + 버튼·/car/* 이벤트를 `/shared/team_ws/recordings/<날짜_시각>/` 에 저장. 모터 명령은 안 보냄. 사람이 원하는 정지·회전·주차 위치에서의 인식 값으로 기준값을 정하려는 용도 (README "조종 기록")
 - **[시험용] 표지판 브리지** `sign_bridge_test.py` (`signs:=true` 로 실행)
   - 원본 yolov5(`/yolov5_ros2/object_detect`) → `/car/sign`(RIGHT·STRAIGHT·PARKING), `/car/crosswalk`, `/car/traffic`
   - 표지판은 상자가 충분히 클 때(가까울 때)·연속 N번일 때만 보냄, 주차 표지판은 5초만 기억
@@ -164,6 +165,7 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 - [ ] 신호등 초록을 끝내 못 받을 때의 대책
 - [ ] 2026-11-10 조정값 실측: `CROSSWALK_APPROACH_SEC`(횡단보도까지 남은 거리), `LANE_SETPOINT_X`(결과 영상 빨간 점 위치), `AFTER_RIGHT_NO_LEFT_SEC`(갈림길 입구 지나는 시간)
 - [ ] 신호등·주차 위치 기준 실측: 로그 `[인식]` 의 `x=`·`h=` 로 `SB_TRAFFIC_MIN_X`, `SB_PARK_X_RANGE`, `SB_PARK_H_RANGE`, `PARK_TARGET_X`, `PARK_ARRIVE_H`
+- [ ] 조종 기록으로 기준값 정하기: 길 가운데 직진, 오른쪽 커브, 횡단보도·신호등 정지 위치, 주차 시작·끝 위치 (조종기 노드가 /controller/cmd_vel 로 보내는지 먼저 확인)
 - [ ] 주차 칸 위치 확인: 표지판과 주차 칸의 위치 관계, 멈출 자리의 park `h=` → `PARK_ARRIVE_H`, 옆이동 방향·거리(`PARK_STRAFE_*`, 지금 오른쪽 38cm)
 - [ ] 출발 자리에서 이미 빨간불이면 출발하지 않음 → 규정 2(10초 안에 움직이기)와 부딪히지 않는지 경기 규칙 확인
 - [ ] 횡단보도 가까이 섰을 때 신호등이 화면에 남는지 확인 (안 보이면 초록을 못 받아 계속 서 있음)
@@ -201,4 +203,5 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 | (`feature/C-drive-tune`) | 신호등 오른쪽만, 주차 표지판 위치 기준 + 다가가기, 정지 중에도 결과 영상 갱신 (`87c9154`) |
 | (`feature/C-drive-tune`) | 선에서 5cm 더, 횡단보도 10cm 더, 빨간불 바로 정지·뒤로 가서 다시 보기, 주차 기준 x 0.72~0.86 (`9d12b97`) |
 | (`feature/C-drive-tune`) | 영상 분석: 신호등 2번 연속, 회전 중 신호 무시, RED 6초 유효, 주차 상자 추적 (`020822e`) |
-| (`feature/C-drive-tune`) | 초록불 위치 무관, 강한 우회전 기준 목표+40 |
+| (`feature/C-drive-tune`) | 초록불 위치 무관, 강한 우회전 기준 목표+40 (`87c6d0a`) |
+| (`feature/C-drive-tune`) | 조종 기록 노드 `drive_recorder` + launch `record:=true`, `bringup:=false` |

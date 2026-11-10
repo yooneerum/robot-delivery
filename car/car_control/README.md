@@ -54,6 +54,24 @@ source install/setup.zsh
 ros2 launch car_control car_control.launch.py
 ```
 
+## 조종 기록 (기준값 정하기용)
+
+사람이 조종기로 "이렇게 달리고 싶다"를 직접 운전해 보이고, 그때 차가 본 값(차선 위치, 인식 상자)을 파일로 남긴다.
+`drive_node` 대신 `drive_recorder` 가 켜지며 **모터 명령은 보내지 않는다** (관찰만). 경기 중 원격 조종은 금지이므로 연습 때만 쓴다.
+
+```bash
+# 🐳 컨테이너
+ros2 launch car_control car_control.launch.py record:=true signs:=true video:=true
+```
+
+- 화면: `http://<자동차 Pi IP>:8080/stream?topic=/drive_recorder/image_result` (차선 점, 인식 상자, 분홍 세로선 = 지금 차선 목표 `LANE_SETPOINT_X`)
+- 카메라·보드 노드가 이미 켜져 있으면(조종기 앱 등) `bringup:=false` 를 붙여 중복 실행을 막는다
+- "여기!" 표시: 보드 버튼을 누르면 `events.csv` 에 시각이 남는다
+- 장면별로 나눠서: 원하는 자리에서 멈추고 2초 정지, 꺾기 시작할 자리에서 버튼 누르기 등
+- 저장: 컨테이너 `/shared/team_ws/recordings/<날짜_시각>/` = Pi 본체 `~/docker/shared/team_ws/recordings/` (저장소 밖)
+  - `frames/*.jpg` (초당 3장), `frames.csv`(사진마다 차선 위치·조종 명령), `cmd.csv`, `detections.csv`(x·h·b 비율), `events.csv`, `meta.json`
+- 노트북으로 가져오기 (🖥️ 노트북 PowerShell): `scp -r pi@<자동차 Pi IP>:~/docker/shared/team_ws/recordings/<날짜_시각> .`
+
 - `recovered/` 에는 `COLCON_IGNORE` 가 있어서 원본 패키지가 같이 빌드되지 않는다.
 
 - 바퀴를 띄운 상태에서 먼저 시험한다.
