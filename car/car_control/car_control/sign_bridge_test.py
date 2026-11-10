@@ -141,7 +141,7 @@ class SignBridgeTest(Node):
             if name == 'crosswalk':
                 self.cw_last_any = now
                 self.cw_recent.append((now, cy))
-            if near and self.hit(name, now) >= C.SB_CONFIRM:
+            if near and self.hit(name, now) >= C.SB_CONFIRM_BY_CLASS.get(name, C.SB_CONFIRM):
                 confirmed.append(name)
         if seen:
             self.get_logger().info('[인식] ' + ' '.join(seen))

@@ -96,7 +96,10 @@ class DriveNode(Node):
         self.battery_time = 0.0
         self.detections = []              # [(받은 시각, class_name, score, box)] 결과 영상 표시용
         self.last_park = None             # (받은 시각, 가로 위치 비율, 높이 비율) 주차 표지판 다가가기용
-        self.last_light_seen = 0.0        # red/green 상자를 마지막으로 받은 시각 (신호 대기 중 신호등이 화면에 있는지)
+        self.park_frame_t = -1e9          # track_park: 지금 고르는 프레임의 시작 시각
+        self.park_ref = None              # track_park: 이 프레임의 기준 가로 위치
+        self.park_best = None             # track_park: 이 프레임에서 고른 상자의 기준과의 거리
+        self.last_light_seen = 0.0       # red/green 상자를 마지막으로 받은 시각 (신호 대기 중 신호등이 화면에 있는지)
         self.traffic_backed = 0.0         # 이번 신호 대기에서 뒤로 간 시간 합
         self.viewed_image = None          # 서 있을 때 결과 영상으로 마지막에 보낸 프레임
         if ObjectsInfo is not None:
@@ -123,6 +126,7 @@ class DriveNode(Node):
         self.stopped_sent_at = 0.0
         self.crosswalk_ignore_until = 0.0
         self.last_traffic = None
+        self.last_red_time = -1e9
         self.sign_last_time = {}
         self.maneuver_steps = []          # [(linear_x, linear_y, angular_z, sec), ...]
         self.maneuver_step_start = 0.0
@@ -220,14 +224,29 @@ class DriveNode(Node):
             self.detections.append((now, obj.class_name, obj.score, list(obj.box)))
             if obj.class_name in ('red', 'green') and obj.score >= C.TRAFFIC_LIGHT_MIN_SCORE:
                 self.last_light_seen = now
-            if obj.class_name == 'park' and obj.score >= C.PARK_MIN_SCORE:
-                w = getattr(obj, 'width', 0) or C.SB_IMAGE_WIDTH
-                h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
-                x1, y1, x2, y2 = obj.box
-                hr = (y2 - y1) / h
-                # 같은 프레임에 park 가 여럿이면 큰 것(가까운 것)
-                if self.last_park is None or now - self.last_park[0] > 0.05 or hr > self.last_park[2]:
-                    self.last_park = (now, (x1 + x2) / 2.0 / w, hr)
+            if obj.class_name == 'park' and obj.score >= C.PARK_MIN_SCORE and self.state == PARK_APPROACH:
+                self.track_park(obj, now)
+
+    def track_park(self, obj, now):
+        """주차 표지판 상자 따라가기. 배경에도 park 가 잡히므로(영상 164초) 따라가던 상자 근처만 받는다."""
+        w = getattr(obj, 'width', 0) or C.SB_IMAGE_WIDTH
+        h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
+        x1, y1, x2, y2 = obj.box
+        xr, hr = (x1 + x2) / 2.0 / w, (y2 - y1) / h
+        if now - self.park_frame_t > 0.05:
+            # 새 프레임 (yolov5 는 물체마다 메시지를 따로 보냄 → 수 ms 안에 온 것은 같은 프레임)
+            # 기준은 이 프레임 전까지 따라가던 위치. 없으면(처음·오래 놓침) 목표 위치
+            self.park_frame_t = now
+            prev = self.last_park
+            self.park_ref = prev[1] if prev is not None and now - prev[0] <= C.PARK_LOST_SEC else None
+            self.park_best = None
+        ref = C.PARK_TARGET_X if self.park_ref is None else self.park_ref
+        limit = C.PARK_TRACK_MAX_JUMP * (2 if self.park_ref is None else 1)
+        d = abs(xr - ref)
+        if d > limit or (self.park_best is not None and d >= self.park_best):
+            return                          # 배경 오인식이거나 같은 프레임에 더 가까운 상자가 있음
+        self.park_best = d
+        self.last_park = (now, xr, hr)
 
     def draw_overlay(self, img, now):
         """결과 영상에 yolov5 인식 상자 + 라벨, 왼쪽 위에 주행 상태 (img 는 RGB)."""
@@ -321,13 +340,25 @@ class DriveNode(Node):
             self.set_state(CROSSWALK_APPROACH if C.CROSSWALK_APPROACH_SEC > 0 else CROSSWALK_STOP)
 
     def on_traffic(self, msg):
-        self.last_traffic = msg.data.strip().upper()
+        color = msg.data.strip().upper()
+        if self.state in (MANEUVER, PARK_APPROACH, PARKED):
+            # 회전 중 화면을 스쳐 간 신호등은 이 길의 신호가 아님 (2026-11-10 우회전 중 빨간불 인식).
+            # 기억도 하지 않는다: 남겨 두면 회전 뒤 횡단보도 정지 끝에 RED 로 보고 신호 대기에 들어감
+            self.get_logger().info(f'{self.state} 중 신호 {color} 무시', throttle_duration_sec=2.0)
+            return
+        self.last_traffic = color
+        if color == 'RED':
+            self.last_red_time = time.monotonic()
         # 횡단보도에 다가가는 중(CROSSWALK_APPROACH)에도 RED 면 그 자리에서 바로 선다.
         # 2026-11-10 실기: 다가간 뒤 서니 신호등이 화면 밖으로 나가 초록을 영영 못 봤음
-        if self.last_traffic == 'RED' and self.state in (DRIVE, CROSSWALK_APPROACH, CROSSWALK_STOP):
+        if color == 'RED' and self.state in (DRIVE, CROSSWALK_APPROACH, CROSSWALK_STOP):
             self.set_state(TRAFFIC_STOP)
-        elif self.last_traffic == 'GREEN' and self.state == TRAFFIC_STOP:
+        elif color == 'GREEN' and self.state == TRAFFIC_STOP:
             self.set_state(DRIVE)
+
+    def red_recent(self, now):
+        """마지막 신호가 RED 이고 TRAFFIC_RED_VALID_SEC 안에 받았는지 (오래된 RED 로 영영 서 있지 않게)."""
+        return self.last_traffic == 'RED' and now - self.last_red_time <= C.TRAFFIC_RED_VALID_SEC
 
     def _sign_ready(self, key):
         now = time.monotonic()
@@ -367,6 +398,7 @@ class DriveNode(Node):
             self.start_park_maneuver()
             return
         self.no_left_until = 0.0
+        self.last_park = None             # 다가가기 전에 본 상자(배경 오인식 포함)는 버리고 새로 따라감
         self.set_state(PARK_APPROACH)
 
     def start_park_maneuver(self):
@@ -432,6 +464,12 @@ class DriveNode(Node):
                 self.reception_pub.publish(Bool(data=True))
                 self.last_reception_sent = now
 
+        elif self.state == DRIVE and self.red_recent(now):
+            # 출발 전·상차 중 등 바로 못 선 RED 가 아직 유효하면 주행으로 돌아오자마자 선다
+            # (브리지는 같은 색을 5초마다만 다시 보내므로, 기다리면 그동안 신호등을 지나칠 수 있음)
+            self.get_logger().warn('최근 빨간불 → 신호 대기')
+            self.set_state(TRAFFIC_STOP)
+
         elif self.state == DRIVE:
             twist = self.lane_follow(now)
             self.update_curve_led(twist, now)
@@ -446,7 +484,7 @@ class DriveNode(Node):
                 self.finish_loading()
 
         elif self.state == CROSSWALK_APPROACH:
-            # 차선은 계속 따라가되 속도만 낮춤. 이동 중 RED 를 받으면 last_traffic 에 남아 정지 뒤 TRAFFIC_STOP 으로 감
+            # 차선은 계속 따라가되 속도만 낮춤. 이동 중 RED 를 받으면 on_traffic 에서 바로 TRAFFIC_STOP
             follow = self.lane_follow(now)
             twist = Twist()
             twist.angular.z = follow.angular.z
@@ -458,7 +496,7 @@ class DriveNode(Node):
         elif self.state == CROSSWALK_STOP:
             if self.elapsed() >= C.CROSSWALK_STOP_SEC:
                 self.crosswalk_ignore_until = now + C.CROSSWALK_COOLDOWN_SEC
-                self.set_state(TRAFFIC_STOP if self.last_traffic == 'RED' else DRIVE)
+                self.set_state(TRAFFIC_STOP if self.red_recent(now) else DRIVE)
 
         elif self.state == TRAFFIC_STOP:
             # GREEN 을 받으면 on_traffic 에서 DRIVE 로.
