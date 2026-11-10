@@ -41,6 +41,9 @@ ROI = (0.0, 0.0, 1.0, 1.0)  # TODO: 실기 확인 필요 (대기 자세에서 �
 CAMERA_DEVICE   = "/dev/v4l/by-id/usb-icSpring_icspring_camera-video-index0"
 CAMERA_FALLBACK = 0     # 위 주소가 없을 때(다른 PC 등) 대신 쓸 카메라 번호
 WARMUP_FRAMES   = 10    # 카메라를 켠 직후 밝기·색을 맞추는 동안의 장수. 이만큼은 버리고 판단한다  # TODO: 실기 확인 필요
+CAMERA_LOST_SEC = 3.0   # 사진을 이 시간(초) 동안 한 장도 못 읽으면 "카메라 끊김"으로 보고 포기한다
+                        # (USB가 빠지면 끝없이 다시 읽으며 Pi를 꽉 쓰고, 색 판단이 영원히 안 끝나던 문제)
+CAMERA_RETRY_SEC = 0.01 # 사진을 못 읽었을 때 다시 읽기 전에 쉬는 시간 (쉬지 않으면 CPU를 100% 씀)
 
 # ===== 카메라 사진·측정 기록 저장 위치 (--save, measure_color.py) =====
 # 이 파일과 같은 폴더의 snapshots/ (= arm/arm_vision/snapshots/)

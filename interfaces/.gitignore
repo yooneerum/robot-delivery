@@ -1,0 +1,4 @@
+# interfaces/.gitignore  ← B 담당
+# 파이썬이 실행할 때 자동으로 만드는 파일 (GitHub에 올리지 않음)
+__pycache__/
+*.pyc
