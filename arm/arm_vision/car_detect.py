@@ -207,6 +207,7 @@ class CarDetector:
         self.right_ratio = 0.0      # 오른쪽 입구 띠에서 자동차 모습 비율
         self.entered = False        # 오른쪽에서 들어온 덩어리가 있는지 (그림자 거르기)
         self.comm_note = ""         # --stop 시험: 통신 상태 글자 (화면 표시용)
+        self.stop_sent_x = None     # --stop 시험: 정지 요청을 보낸 순간의 앞쪽 끝 x
         self.right_empty = True     # 바로 앞 사진에서 오른쪽 입구 띠가 비어 있었는지
 
     def learn(self, frames):
@@ -374,6 +375,8 @@ def draw_status(frame, det, ratio, arrived, now):
                 + ("  ARM MOVING" if det.camera_moving else ""), (10, 52),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
     front = "-" if det.front_x is None else f"{det.front_x}px"
+    if det.stop_sent_x is not None and det.front_x is not None:   # 밀리는 거리 = 정지 요청 때 x - 지금 x
+        front += f" (sent {det.stop_sent_x}, slid {det.stop_sent_x - det.front_x}px)"
     line_txt = "off (STOP_LINE_X = None)" if STOP_LINE_X is None else f"{STOP_LINE_X}px"
     entry = "" if not ENTRY_CHECK else ("   from right: yes" if det.entered else "   from right: no")
     cv2.putText(out, f"car front x: {front}   stop line: {line_txt}{entry}", (10, 78),
@@ -393,6 +396,8 @@ def stop_car(comm, det, result=None):
     """[--stop] 카메라가 자동차를 봤을 때만 부른다: 정지 요청 → "멈췄음" 기다림(1초마다 재전송)
     → result가 있으면 LOAD_SIM_SEC 뒤 결과 전송(ACK까지 재전송) → 자동차 출발."""
     det.comm_note = "STOP SENT"
+    det.stop_sent_x = det.front_x                   # 정지 요청 순간의 앞쪽 끝 (멈춘 뒤 위치와 비교 → 밀리는 거리)
+    print(f"정지 요청 순간 자동차 앞쪽 끝 x = {det.front_x if det.front_x is not None else '-'}px (멈춘 뒤 아래 '앞쪽 끝 x'와의 차이 = 밀리는 거리)")
     comm.request_stop()
     if not comm.wait_car_stopped():                 # 10초 안에 "멈췄음"이 안 오면
         det.comm_note = "NO STOP REPLY"
@@ -502,7 +507,7 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None, result=No
                 if gone >= 15:
                     print("자동차가 떠났어요. 다시 기다립니다")
                     det.reset()
-                    det.comm_note = ""
+                    det.comm_note, det.stop_sent_x = "", None
                     announced, gone = False, 0
     except KeyboardInterrupt:
         print("\nCtrl+C: 종료합니다")
