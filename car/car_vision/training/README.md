@@ -80,7 +80,7 @@ bash ~/training/train.sh d_v1                # 학습 → ~/training/traffic_sig
 - 새 이름으로 컨테이너 `~/ros2_ws/src/yolov5_ros2/config/traffic_signs_d_v1.pt`에 복사 (기존 파일 덮어쓰지 않음, 강의 p42)
 - launch의 `"model"` 값만 `traffic_signs_d_v1`로 바꿔 시험
 - 서버는 torch 2.8, Pi는 torch 2.3.1 → Pi에서 불러와지는지 먼저 확인 (`# TODO: 실기 확인 필요`)
-- 시험 후 `yolo_bridge_node.py`의 `MIN_SCORE` 기준값을 다시 맞춘다
+- 시험 후 C의 `sign_bridge_test` 기준값(`config.py`의 `SB_MIN_SCORE_BY_CLASS`)을 C와 함께 다시 맞춘다
 
 ## 겪은 문제
 
