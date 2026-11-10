@@ -548,18 +548,19 @@ class DriveNode(Node):
         else:
             self.get_logger().warn(f'알 수 없는 arrow: {msg.data!r}')
             return
-        # 2026-11-10 밤 (사용자 결정): 화살표 위로 직진 → 제자리 90° (예전: 0.15m 뒤 반지름 0.13m 로 52° 돌기)
+        # 2026-11-10 밤 (사용자 결정): 화살표 위로 직진 → 제자리 ARROW_SPIN_ANGLE(45°) (예전: 0.15m 뒤 반지름 0.13m 로 52° 돌기)
         self.get_logger().warn(f'바닥 화살표 {arrow} → {C.ARROW_LEAD_M:.2f}m 직진(화살표 위) 후 제자리 '
-                               f'{C.SPIN_ANGLE * 57.3:.0f}° 회전')
-        self.start_maneuver(self.straight_then_spin(C.ARROW_LEAD_M, sign), led=led)
+                               f'{C.ARROW_SPIN_ANGLE * 57.3:.0f}° 회전')
+        self.start_maneuver(self.straight_then_spin(C.ARROW_LEAD_M, sign, C.ARROW_SPIN_ANGLE), led=led)
 
     @staticmethod
-    def straight_then_spin(lead_m, sign):
-        """lead_m 만큼 차선을 보지 않고 직진 → 제자리에서 SPIN_ANGLE 회전 (sign -1 오른쪽, +1 왼쪽). 단계 목록을 돌려줌."""
+    def straight_then_spin(lead_m, sign, angle=None):
+        """lead_m 만큼 차선을 보지 않고 직진 → 제자리에서 angle(기본 SPIN_ANGLE) 회전 (sign -1 오른쪽, +1 왼쪽). 단계 목록을 돌려줌."""
+        angle = C.SPIN_ANGLE if angle is None else angle
         steps = []
         if lead_m > 0:
             steps.append((C.NORMAL_SPEED, 0.0, 0.0, sec_for(lead_m, C.NORMAL_SPEED)))
-        steps.append((0.0, 0.0, sign * abs(C.SPIN_ANGULAR), sec_for(C.SPIN_ANGLE, C.SPIN_ANGULAR)))
+        steps.append((0.0, 0.0, sign * abs(C.SPIN_ANGULAR), sec_for(angle, C.SPIN_ANGULAR)))
         return steps
 
     # ================= 제어 주기 =================
