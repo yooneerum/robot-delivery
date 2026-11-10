@@ -6,8 +6,10 @@
 같은 일을 하는 노드(D의 yolo_bridge_node 등)와 같이 켜지 않는다 (/car/* 가 두 군데서 나옴).
 
 입력  /yolov5_ros2/object_detect (interfaces/ObjectsInfo). 물체 하나마다 메시지가 따로 온다 (11-09 실기)
-      클래스: go, right, park, red, green, crosswalk  (바닥 화살표 클래스는 원본 모델에 없음)
+      클래스: go, right, park, red, green, crosswalk (+ D 모델 d_v4·d_v6 의 turn_right = 바닥 우회전 표시)
 출력  /car/sign      "STRAIGHT"(go) | "RIGHT"(right) | "PARKING"(park)
+      /car/arrow     "RIGHT"(turn_right, 상자 아래 끝 b ≥ SB_ARROW_NEAR_B). 2026-11-10 밤부터.
+                     D 의 car_vision arrow 노드(색으로 찾음)와 같이 켜지 않는다 (같은 화살표에 두 번, 다른 시점에 옴)
       /car/crosswalk True (교차로 앞 횡단보도가 가까움, 한 쌍에 한 번)
       /car/traffic   "RED" | "GREEN" (색이 바뀔 때만)
 
@@ -38,6 +40,7 @@ from car_control.topics import T
 
 SIGN_MAP = {'go': 'STRAIGHT', 'right': 'RIGHT', 'park': 'PARKING'}   # AI 이름표 → 팀 약속 값
 TRAFFIC_MAP = {'red': 'RED', 'green': 'GREEN'}
+ARROW_MAP = {'turn_right': 'RIGHT'}   # 바닥 화살표 (D 모델). 왼쪽 화살표 이름표는 아직 없음
 
 
 def box_center(box):
@@ -50,6 +53,7 @@ class SignBridgeTest(Node):
         self.sign_pub = self.create_publisher(String, T['TOPIC_SIGN'], 10)
         self.crosswalk_pub = self.create_publisher(Bool, T['TOPIC_CROSSWALK'], 10)
         self.traffic_pub = self.create_publisher(String, T['TOPIC_TRAFFIC'], 10)
+        self.arrow_pub = self.create_publisher(String, T['TOPIC_ARROW'], 10)
         self.create_subscription(ObjectsInfo, C.SB_DETECT_TOPIC, self.on_objects, 1)
 
         # 원본 self_driving 은 시작할 때 /yolov5/start 를 불러야 인식이 돈다
@@ -93,6 +97,9 @@ class SignBridgeTest(Node):
         h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
         if obj.class_name == 'crosswalk':
             return y2 / h > C.SB_CROSSWALK_NEAR_Y
+        if obj.class_name in ARROW_MAP:
+            # 바닥 화살표: 상자 아래 끝이 차 앞 가까이 왔을 때 (뒤 ARROW_LEAD_M 직진으로 화살표 위까지 감)
+            return y2 / h >= C.SB_ARROW_NEAR_B
         hr = (y2 - y1) / h
         if obj.class_name == 'park':
             return C.SB_PARK_H_RANGE[0] <= hr <= C.SB_PARK_H_RANGE[1]
@@ -170,7 +177,11 @@ class SignBridgeTest(Node):
                 continue
             if now - self.sent_at.get(name, -1e9) < C.SB_COOLDOWN_SEC:
                 continue
-            if name in SIGN_MAP:
+            if name in ARROW_MAP:
+                self.sent_at[name] = now
+                self.arrow_pub.publish(String(data=ARROW_MAP[name]))
+                self.get_logger().warn(f'→ /car/arrow {ARROW_MAP[name]} (AI: {name})')
+            elif name in SIGN_MAP:
                 self.sent_at[name] = now
                 self.sign_pub.publish(String(data=SIGN_MAP[name]))
                 self.get_logger().warn(f'→ /car/sign {SIGN_MAP[name]} (AI: {name})')

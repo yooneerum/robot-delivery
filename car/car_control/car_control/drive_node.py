@@ -10,10 +10,13 @@
   DRIVE --(/car/crosswalk True)--> CROSSWALK_APPROACH --(횡단보도 상자 아래 끝 b ≥ CROSSWALK_STOP_B 뒤 CROSSWALK_STOP_EXTRA_M 더, 또는 거리 상한)--> CROSSWALK_STOP --(정지 시간 후)--> DRIVE
         (어느 횡단보도에서 설지는 인식 쪽이 정해서 보냄. 정지 후 CROSSWALK_COOLDOWN_SEC 동안은 무시)
         (바로 앞·건너편 횡단보도가 함께 보인 적 없이 거리 상한에 닿으면 서지 않고 DRIVE 로)
-  DRIVE --(차선이 LANE_TURN_RIGHT_X 넘게 오른쪽, RIGHT_CURVE_SPIN)--> MANEUVER(직진 → 제자리 90° 우회전) --> DRIVE
+  DRIVE --(차선이 LANE_TURN_RIGHT_X 넘게 오른쪽, LANE_RIGHT_TURN·RIGHT_CURVE_SPIN 일 때만)--> MANEUVER(직진 → 제자리 90° 우회전) --> DRIVE
+        (2026-11-10 밤부터 LANE_RIGHT_TURN = False: 우회전은 아래 바닥 화살표·우회전 표지판 두 경우에만)
   DRIVE --(/car/traffic RED)--> CROSSWALK_APPROACH --(b ≥ CROSSWALK_RED_STOP_B)--> TRAFFIC_STOP --(GREEN)--> DRIVE
         (이미 그보다 가까우면 바로 TRAFFIC_STOP)
-  DRIVE --(/car/sign, /car/arrow)--> MANEUVER --(시간 끝)--> DRIVE
+  DRIVE --(/car/arrow RIGHT)--> MANEUVER(ARROW_LEAD_M 직진해 화살표 위로 → 제자리 90°) --> DRIVE
+  DRIVE --(/car/sign RIGHT)--> MANEUVER(SIGN_LEAD_M 직진해 교차로 중앙으로 → 제자리 90°) --> DRIVE
+  DRIVE --(/car/sign STRAIGHT)--> MANEUVER(STRAIGHT_THROUGH_M 직진) --> DRIVE
         (우회전 표지판으로 돈 뒤 AFTER_RIGHT_NO_LEFT_M 거리 동안은 왼쪽으로 꺾지 않음)
   DRIVE --(/car/sign PARKING)--> PARK_APPROACH --(표지판이 충분히 커지거나 화면 밖)--> MANEUVER(주차) --> PARKED (/led_cmd PARKED)
         (PARK_APPROACH 는 차선·다른 표지판·횡단보도·신호등을 무시하고 yolov5 park 상자 쪽으로 조향)
@@ -460,10 +463,10 @@ class DriveNode(Node):
             self.start_maneuver([(C.NORMAL_SPEED, 0.0, 0.0, sec_for(C.STRAIGHT_THROUGH_M, C.NORMAL_SPEED))])
         elif sign == 'RIGHT':
             # 우회전 표지판도 오른쪽 노랑 점멸 (D 의 LED 노드가 TURN RIGHT 처리, 끝나면 TURN OFF)
-            steps = []
-            if C.SIGN_LEAD_M > 0:
-                steps.append((C.NORMAL_SPEED, 0.0, 0.0, sec_for(C.SIGN_LEAD_M, C.NORMAL_SPEED)))
-            steps.append((C.TURN_LINEAR, 0.0, -C.TURN_ANGULAR, sec_for(C.TURN_ANGLE, C.TURN_ANGULAR)))
+            # 2026-11-10 밤 (사용자 결정): 교차로 중앙까지 직진 → 제자리 90° (예전: 0.15m 뒤 반지름 0.13m 로 52° 돌기)
+            self.get_logger().warn(f'우회전 표지판 → {C.SIGN_LEAD_M:.2f}m 직진(교차로 중앙) 후 제자리 '
+                                   f'{C.SPIN_ANGLE * 57.3:.0f}° 회전')
+            steps = self.straight_then_spin(C.SIGN_LEAD_M, -1.0)
             # 돈 뒤 왼쪽 선이 왼쪽 갈림길로 휘어도 따라 들어가지 않게 (2026-11-10 실기)
             self.start_maneuver(steps, led='TURN RIGHT', no_left_after=sec_for(C.AFTER_RIGHT_NO_LEFT_M, C.NORMAL_SPEED))
             # 돈 뒤(DRIVE 로 돌아온 뒤)부터 화면 어디서든 주차 표지판을 찾음 (seek_park)
@@ -545,11 +548,19 @@ class DriveNode(Node):
         else:
             self.get_logger().warn(f'알 수 없는 arrow: {msg.data!r}')
             return
+        # 2026-11-10 밤 (사용자 결정): 화살표 위로 직진 → 제자리 90° (예전: 0.15m 뒤 반지름 0.13m 로 52° 돌기)
+        self.get_logger().warn(f'바닥 화살표 {arrow} → {C.ARROW_LEAD_M:.2f}m 직진(화살표 위) 후 제자리 '
+                               f'{C.SPIN_ANGLE * 57.3:.0f}° 회전')
+        self.start_maneuver(self.straight_then_spin(C.ARROW_LEAD_M, sign), led=led)
+
+    @staticmethod
+    def straight_then_spin(lead_m, sign):
+        """lead_m 만큼 차선을 보지 않고 직진 → 제자리에서 SPIN_ANGLE 회전 (sign -1 오른쪽, +1 왼쪽). 단계 목록을 돌려줌."""
         steps = []
-        if C.ARROW_LEAD_M > 0:
-            steps.append((C.NORMAL_SPEED, 0.0, 0.0, sec_for(C.ARROW_LEAD_M, C.NORMAL_SPEED)))
-        steps.append((C.TURN_LINEAR, 0.0, sign * C.TURN_ANGULAR, sec_for(C.TURN_ANGLE, C.TURN_ANGULAR)))
-        self.start_maneuver(steps, led=led)
+        if lead_m > 0:
+            steps.append((C.NORMAL_SPEED, 0.0, 0.0, sec_for(lead_m, C.NORMAL_SPEED)))
+        steps.append((0.0, 0.0, sign * abs(C.SPIN_ANGULAR), sec_for(C.SPIN_ANGLE, C.SPIN_ANGULAR)))
+        return steps
 
     # ================= 제어 주기 =================
     def on_timer(self):
@@ -573,7 +584,7 @@ class DriveNode(Node):
             curve_now = (self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT
                          # 커브 앞 직진 구간에서 선이 차선 영역 아래로 빠져 안 보이게 됨 = 커브에 왔음 (영상4 130~138초처럼 벽 앞에서 서지 않게)
                          or (self.lane_lost and self.curve_hold_count >= C.LANE_TURN_RIGHT_COUNT))
-            if C.RIGHT_CURVE_SPIN and curve_now and now >= self.no_left_until:
+            if C.LANE_RIGHT_TURN and C.RIGHT_CURVE_SPIN and curve_now and now >= self.no_left_until:
                 # 오른쪽 커브: 조금 더 간 뒤 제자리 90도 회전 (축 회전·큰 원으로 돌면 안쪽 섬을 밟음, 2026-11-10 저녁)
                 # 표지판 우회전 직후(no_left)에는 예전처럼 약하게만 꺾음 (거의 유턴했던 일 방지)
                 self.start_right_curve_spin()
@@ -752,7 +763,7 @@ class DriveNode(Node):
             lost_for = now - self.last_lane_time
             if lost_for < C.LANE_LOST_GRACE_SEC:
                 return self.last_lane_twist
-            if self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT and lost_for < C.LANE_LOST_TURN_SEC:
+            if C.LANE_RIGHT_TURN and self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT and lost_for < C.LANE_LOST_TURN_SEC:
                 # 오른쪽 커브 도중에 놓침: 서면 화면이 안 바뀌어 다시 못 찾으므로 천천히 계속 돈다
                 self.get_logger().warn('우회전 중 차선 놓침 → 천천히 계속 회전', throttle_duration_sec=1.0)
                 if C.RIGHT_TURN_PIVOT:
@@ -768,7 +779,7 @@ class DriveNode(Node):
         twist = Twist()
         twist.linear.x = C.NORMAL_SPEED
         self.turn_right_count = self.turn_right_count + 1 if lane_x > C.LANE_TURN_RIGHT_X else 0
-        if self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT:
+        if C.LANE_RIGHT_TURN and self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT:
             # 오른쪽 커브: 연속으로 확인됐을 때만 강한 우회전 (한두 프레임 잘못 잡힌 선에 끌려가지 않게)
             if C.RIGHT_TURN_PIVOT:
                 twist = self.pivot_right_twist()   # 오른쪽 바퀴를 축으로 (섬 쪽 바퀴가 앞으로 안 나감)
@@ -778,7 +789,7 @@ class DriveNode(Node):
             twist.angular.z = clamp(self.pid.update(lane_x), -C.PID_OUTPUT_LIMIT, C.PID_OUTPUT_LIMIT)
         hold_x = C.LANE_SETPOINT_X + C.RIGHT_CURVE_HOLD_MARGIN
         self.curve_hold_count = self.curve_hold_count + 1 if lane_x > hold_x else 0
-        if C.RIGHT_CURVE_SPIN and not no_left and lane_x > hold_x:
+        if C.LANE_RIGHT_TURN and C.RIGHT_CURVE_SPIN and not no_left and lane_x > hold_x:
             # 오른쪽 커브 앞: 미리 꺾지 않고 직진 → 기준에 닿으면 DRIVE 에서 '더 직진 → 제자리 90°' (2026-11-10 저녁 주행)
             twist.angular.z = 0.0
             twist.linear.x = C.NORMAL_SPEED
