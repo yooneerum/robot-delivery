@@ -7,9 +7,10 @@
 상태 흐름
   WAIT_START --(보드 버튼 KEY1 또는 /start_switch)--> DRIVE
   DRIVE --(/arm/stop_request)--> LOADING --(/arm/load_result 또는 90초)--> DRIVE
-  DRIVE --(/car/crosswalk True)--> CROSSWALK_APPROACH --(천천히 더 다가간 뒤)--> CROSSWALK_STOP --(정지 시간 후)--> DRIVE
+  DRIVE --(/car/crosswalk True)--> CROSSWALK_APPROACH --(횡단보도 상자 아래 끝 b ≥ CROSSWALK_STOP_B, 또는 시간 상한)--> CROSSWALK_STOP --(정지 시간 후)--> DRIVE
         (어느 횡단보도에서 설지는 인식 쪽이 정해서 보냄. 정지 후 CROSSWALK_COOLDOWN_SEC 동안은 무시)
-  DRIVE --(/car/traffic RED)--> TRAFFIC_STOP --(GREEN)--> DRIVE
+  DRIVE --(/car/traffic RED)--> CROSSWALK_APPROACH --(b ≥ CROSSWALK_RED_STOP_B)--> TRAFFIC_STOP --(GREEN)--> DRIVE
+        (이미 그보다 가까우면 바로 TRAFFIC_STOP)
   DRIVE --(/car/sign, /car/arrow)--> MANEUVER --(시간 끝)--> DRIVE
         (우회전 표지판으로 돈 뒤 AFTER_RIGHT_NO_LEFT_SEC 동안은 왼쪽으로 꺾지 않음)
   DRIVE --(/car/sign PARKING)--> PARK_APPROACH --(표지판이 충분히 커지거나 화면 밖)--> MANEUVER(주차) --> PARKED (/led_cmd PARKED)
@@ -125,6 +126,7 @@ class DriveNode(Node):
         self.loaded_done = False          # 상차는 한 번만
         self.stopped_sent_at = 0.0
         self.crosswalk_ignore_until = 0.0
+        self.crosswalk_boxes = []         # (받은 시각, 아래 끝 b) 횡단보도 정지 위치 판단용
         self.last_traffic = None
         self.last_red_time = -1e9
         self.sign_last_time = {}
@@ -226,6 +228,27 @@ class DriveNode(Node):
                 self.last_light_seen = now
             if obj.class_name == 'park' and obj.score >= C.PARK_MIN_SCORE and self.state == PARK_APPROACH:
                 self.track_park(obj, now)
+            if obj.class_name == 'crosswalk' and obj.score >= C.CROSSWALK_B_MIN_SCORE:
+                img_h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
+                b = float(obj.box[3]) / img_h
+                if b <= C.CROSSWALK_B_MAX:   # 차 밑(지나는 중) 횡단보도는 빼고
+                    self.crosswalk_boxes.append((now, b))
+        self.crosswalk_boxes = [c for c in self.crosswalk_boxes if now - c[0] <= C.CROSSWALK_B_KEEP_SEC]
+
+    def crosswalk_b(self, now):
+        """최근 받은 횡단보도 상자 중 가장 가까운(아래 끝이 가장 아래) 것의 b. 없으면 None."""
+        bs = [b for t, b in self.crosswalk_boxes if now - t <= C.CROSSWALK_B_KEEP_SEC]
+        return max(bs) if bs else None
+
+    def on_red(self, now):
+        """빨간불: 횡단보도가 이미 CROSSWALK_RED_STOP_B 보다 가까우면 바로 서고, 아니면 천천히 다가가 그 자리에서 선다."""
+        b = self.crosswalk_b(now)
+        if self.state == CROSSWALK_STOP or (b is not None and b >= C.CROSSWALK_RED_STOP_B):
+            self.set_state(TRAFFIC_STOP)
+        elif self.state == DRIVE:
+            self.get_logger().warn(f'빨간불 → 횡단보도 b {C.CROSSWALK_RED_STOP_B} 까지 천천히 (지금 b={b})')
+            self.set_state(CROSSWALK_APPROACH)
+        # CROSSWALK_APPROACH 중이면 그대로: 제어 주기에서 빨간불 기준(b)으로 선다
 
     def track_park(self, obj, now):
         """주차 표지판 상자 따라가기. 배경에도 park 가 잡히므로(영상 164초) 따라가던 상자 근처만 받는다."""
@@ -272,6 +295,11 @@ class DriveNode(Node):
             # 표지판을 둘 목표 가로 위치
             tx = int(C.PARK_TARGET_X * img.shape[1])
             cv2.line(img, (tx, 0), (tx, img.shape[0]), OVERLAY_PARK_LINE, 1)
+        if self.state == CROSSWALK_APPROACH:
+            # 횡단보도 상자 아래 끝이 이 가로선에 오면 정지 (빨간불이면 위쪽 선)
+            stop_b = C.CROSSWALK_RED_STOP_B if self.red_recent(now) else C.CROSSWALK_STOP_B
+            sy = int(stop_b * img.shape[0])
+            cv2.line(img, (0, sy), (img.shape[1], sy), (255, 255, 255), 1)
         (tw, th), base = cv2.getTextSize(state, font, 0.7, 2)
         cv2.rectangle(img, (5, 5), (15 + tw, 15 + th + base), (0, 0, 0), -1)
         cv2.putText(img, state, (10, 10 + th), font, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
@@ -349,11 +377,13 @@ class DriveNode(Node):
         self.last_traffic = color
         if color == 'RED':
             self.last_red_time = time.monotonic()
-        # 횡단보도에 다가가는 중(CROSSWALK_APPROACH)에도 RED 면 그 자리에서 바로 선다.
-        # 2026-11-10 실기: 다가간 뒤 서니 신호등이 화면 밖으로 나가 초록을 영영 못 봤음
+        # 2026-11-10 실기: 다가간 뒤 서니 신호등이 화면 밖으로 나가 초록을 영영 못 봤음 → RED 면 바로 섰음
+        # 2026-11-10 3차: 바로 서면 멀리서 RED 를 본 경우 너무 일찍 섬 → 횡단보도 b ≥ CROSSWALK_RED_STOP_B 까지 다가가 섬 (on_red)
         if color == 'RED' and self.state in (DRIVE, CROSSWALK_APPROACH, CROSSWALK_STOP):
-            self.set_state(TRAFFIC_STOP)
+            self.on_red(time.monotonic())
         elif color == 'GREEN' and self.state == TRAFFIC_STOP:
+            # 이 횡단보도 앞에서 이미 섰으므로 바로 다시 서지 않게 (규정 6)
+            self.crosswalk_ignore_until = time.monotonic() + C.CROSSWALK_COOLDOWN_SEC
             self.set_state(DRIVE)
 
     def red_recent(self, now):
@@ -404,7 +434,7 @@ class DriveNode(Node):
     def start_park_maneuver(self):
         steps = []
         if C.PARK_FORWARD_SEC > 0:
-            steps.append((C.SLOW_SPEED, 0.0, 0.0, C.PARK_FORWARD_SEC))
+            steps.append((C.PARK_FORWARD_SPEED, 0.0, 0.0, C.PARK_FORWARD_SEC))
         steps.append((0.0, C.PARK_STRAFE_Y, 0.0, C.PARK_STRAFE_SEC))
         self.start_maneuver(steps, after=PARKED)
 
@@ -468,7 +498,7 @@ class DriveNode(Node):
             # 출발 전·상차 중 등 바로 못 선 RED 가 아직 유효하면 주행으로 돌아오자마자 선다
             # (브리지는 같은 색을 5초마다만 다시 보내므로, 기다리면 그동안 신호등을 지나칠 수 있음)
             self.get_logger().warn('최근 빨간불 → 신호 대기')
-            self.set_state(TRAFFIC_STOP)
+            self.on_red(now)
 
         elif self.state == DRIVE:
             twist = self.lane_follow(now)
@@ -489,8 +519,18 @@ class DriveNode(Node):
             twist = Twist()
             twist.angular.z = follow.angular.z
             twist.linear.x = min(follow.linear.x, C.CROSSWALK_APPROACH_SPEED)  # 차선을 놓쳐 정지면 0 그대로
-            if self.elapsed() >= C.CROSSWALK_APPROACH_SEC:
-                self.set_state(CROSSWALK_STOP)
+            # 횡단보도 상자 아래 끝(b)이 정지 기준에 오면 선다. 빨간불이면 더 앞(CROSSWALK_RED_STOP_B)에서
+            red = self.red_recent(now)
+            stop_b = C.CROSSWALK_RED_STOP_B if red else C.CROSSWALK_STOP_B
+            b = self.crosswalk_b(now)
+            if b is not None and b >= stop_b:
+                self.get_logger().warn(f'횡단보도 b={b:.2f} ≥ {stop_b} → 정지' + (' (빨간불)' if red else ''))
+                self.set_state(TRAFFIC_STOP if red else CROSSWALK_STOP)
+                twist = Twist()
+            elif self.elapsed() >= C.CROSSWALK_APPROACH_SEC:
+                # 상자를 놓쳤거나 기준까지 안 옴 → 시간 상한으로 정지
+                self.get_logger().warn(f'횡단보도 다가가기 시간 상한 → 정지 (마지막 b={b})')
+                self.set_state(TRAFFIC_STOP if red else CROSSWALK_STOP)
                 twist = Twist()
 
         elif self.state == CROSSWALK_STOP:
