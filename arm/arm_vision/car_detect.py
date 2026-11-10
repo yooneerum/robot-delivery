@@ -13,6 +13,9 @@
 #   5) 팔이 움직이면 화면 전체가 흔들리므로(앞 사진과의 차이가 큼) 그동안은 판단하지 않고,
 #      팔이 멈추면 1초 뒤 다시 판단한다. 팔 자리가 조금 옮겨졌으면 트랙 선 가장자리만 가는 띠로 바뀌는데,
 #      가는 띠는 자동차 모습으로 세지 않고, 3초 멈춰 있으면 빈 도로로 다시 기억한다.
+#   6) 정지선 (2026-11-10 추가, STOP_LINE_X): 자동차는 화면 오른쪽에서 들어와 왼쪽으로 간다.
+#      자동차 앞쪽 끝(왼쪽 끝)이 정지선을 넘어야 "자동차 같음"으로 센다 → 속도·모양이 달라도 늘 같은 자리에서 정지 요청.
+#      그래야 자동차가 비슷한 곳에 서서, A의 바구니 맞추기(locate_basket)가 첫 자리에서 바로 바구니를 찾는다.
 #   - 자동차 모양·색을 몰라도 되고, 그리퍼 날처럼 늘 보이는 것은 기준 사진에 들어가서 무시된다.
 #   - 자동차가 없을 때는 기준 사진을 아주 천천히 갱신해서, 조명이 조금씩 바뀌어도 따라간다.
 #
@@ -80,6 +83,13 @@ STILL_MOTION = 2.0         # 앞 사진과의 평균 밝기 차이가 이보다 
 CAMERA_MOVE_MOTION = 12.0  # 앞 사진과의 평균 밝기 차이가 이보다 크면 "팔(카메라)이 움직이는 중"  # TODO: --debug로 실측 (자동차 들어올 때 / 팔 움직일 때)
 CAMERA_SETTLE_SEC = 1.0    # 팔이 멈추고 이만큼 가만히 있으면 다시 판단 시작
 PRINT_INTERVAL_SEC = 0.5   # 카메라 시험 때 상태를 몇 초마다 보여 줄지
+
+# ===== 정지선 (2026-11-10 추가): 자동차가 매번 같은 자리에서 감지되게 =====
+# 자동차는 화면 오른쪽 → 왼쪽으로 들어온다. 앞쪽 끝(왼쪽 끝)이 STOP_LINE_X보다 왼쪽에 와야 도착 자리로 본다.
+# 재는 법: 대기 자세에서 자동차를 "여기서 멈추면 좋겠다"는 자리보다 조금 앞에 두고(멈추는 데 밀리는 거리만큼),
+#          --camera 화면/터미널의 "앞쪽 끝 x" 값을 여기에 넣는다.
+STOP_LINE_X = None         # 정지선 x 픽셀. None이면 끔 (예전처럼 자동차 모습 넓이만 봄)  # TODO: 대기 자세에서 실측
+FRONT_PERCENTILE = 2       # 앞쪽 끝 = 자동차 점들 중 왼쪽에서 2% 되는 위치 (튀는 점 하나에 흔들리지 않게)
 
 
 def to_gray(frame):
@@ -163,6 +173,7 @@ class CarDetector:
         self.settle_since = None    # 팔이 멈춘 뒤 가만히 있기 시작한 시각
         self.motion = 0.0           # 앞 사진과의 평균 밝기 차이 (--debug 표시용)
         self.all_ratio = 0.0        # 색 상관없이 달라진 비율 (--debug 표시용)
+        self.front_x = None         # 자동차 앞쪽 끝(왼쪽 끝) x 픽셀 (정지선 판단·화면 표시용)
 
     def learn(self, frames):
         """빈 도로 사진 여러 장의 평균을 기준 사진으로 기억한다."""
@@ -179,22 +190,33 @@ class CarDetector:
         area = mask[ys, xs]
         return cv2.countNonZero(area) / area.size, mask
 
-    def car_ratio(self, frame, mask):
-        """달라진 점 중 "색 없는 점"(검정·회색·은색 = 자동차 모습)의 비율. 살색 손·빨간 물건은 빠진다."""
+    def car_mask(self, frame, mask):
+        """달라진 점 중 "색 없는 넓적한 덩어리"(= 자동차 모습)만 남긴 그림 (감지 영역만)."""
         sat = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)[..., 1]
         plain = cv2.bitwise_and(mask, ((sat < CAR_SAT_MAX).astype(np.uint8) * 255))
         plain = cv2.morphologyEx(plain, cv2.MORPH_OPEN, np.ones((CAR_SOLID_PX, CAR_SOLID_PX), np.uint8))   # 가는 띠는 지우고 넓적한 덩어리만
         ys, xs = roi_slice(mask.shape)
-        area = plain[ys, xs]
+        return plain[ys, xs], xs.start
+
+    def car_ratio(self, frame, mask):
+        """달라진 점 중 "색 없는 점"(검정·회색·은색 = 자동차 모습)의 비율. 살색 손·빨간 물건은 빠진다."""
+        area, _ = self.car_mask(frame, mask)
         return cv2.countNonZero(area) / area.size
 
-    def _car_like(self, frame, ratio, mask):
-        """(자동차 같은지, 자동차 모습 비율, 공)"""
-        car = self.car_ratio(frame, mask)
+    def _car_like(self, frame, ratio, mask, use_line=True):
+        """(자동차 같은지, 자동차 모습 비율, 공). use_line=False면 정지선은 안 봄 (떠났는지 볼 때)."""
+        area, x0 = self.car_mask(frame, mask)
+        car = cv2.countNonZero(area) / area.size
+        cols = np.nonzero(area)[1]                   # 자동차 점들의 가로 위치
+        self.front_x = int(np.percentile(cols, FRONT_PERCENTILE)) + x0 if cols.size else None   # 앞쪽(왼쪽) 끝
         ball = find_ball(frame, mask) if ratio >= CAR_AREA_RATIO else None
         if CHECK_BALL:
-            return ratio >= CAR_AREA_RATIO and ball is not None, car, ball
-        return car >= CAR_SHAPE_RATIO or (ratio >= CAR_AREA_RATIO and ball is not None), car, ball
+            like = ratio >= CAR_AREA_RATIO and ball is not None
+        else:
+            like = car >= CAR_SHAPE_RATIO or (ratio >= CAR_AREA_RATIO and ball is not None)
+        if use_line and STOP_LINE_X is not None:
+            like = like and self.front_x is not None and self.front_x <= STOP_LINE_X   # 앞쪽 끝이 정지선을 넘었을 때만
+        return like, car, ball
 
     def held_sec(self, now=None):
         """"자동차 같음"이 지금까지 몇 초째 계속되는지."""
@@ -229,7 +251,9 @@ class CarDetector:
             else:
                 self.settle_since = None
             return self.arrived, 0.0
-        car_like, car, self.ball = self._car_like(frame, ratio, mask)   # 자동차 모습(색 없는 변화) 또는 공
+        # 정지선은 여기서 보지 않는다: "자동차 같음" 확인(CONFIRM_SEC)은 정지선 전에 미리 끝내 두고,
+        # 앞쪽 끝이 정지선을 넘는 "그 순간" 바로 도착 → 확인하는 동안 자동차가 더 가 버리지 않음 (빠른 차일수록 더 감)
+        car_like, car, self.ball = self._car_like(frame, ratio, mask, use_line=False)   # 자동차 모습(색 없는 변화) 또는 공
         if car_like:
             self.streak += 1
             if self.since is None:
@@ -249,7 +273,8 @@ class CarDetector:
                 self.relearned += 1
         else:
             self.still_since = None
-        if self.since is not None and now - self.since >= CONFIRM_SEC:
+        past_line = STOP_LINE_X is None or (self.front_x is not None and self.front_x <= STOP_LINE_X)
+        if self.since is not None and now - self.since >= CONFIRM_SEC and past_line:
             self.arrived = True
         return self.arrived, car
 
@@ -259,7 +284,7 @@ class CarDetector:
         if self.background is None:
             raise RuntimeError("먼저 learn()으로 빈 도로를 기억해야 해요")
         ratio, mask = self.changed_ratio(frame)
-        return self._car_like(frame, ratio, mask)[0]
+        return self._car_like(frame, ratio, mask, use_line=False)[0]
 
     def reset(self):
         """자동차가 떠난 뒤 다음 자동차를 기다릴 때 쓴다 (기준 사진은 그대로)."""
@@ -290,11 +315,20 @@ def draw_status(frame, det, ratio, arrived, now):
         line, color = f"car? {det.held_sec(now):.1f}/{CONFIRM_SEC}s", (0, 255, 255)
     else:
         line, color = "waiting for car", (255, 255, 255)
-    cv2.rectangle(out, (0, 0), (out.shape[1], 62), (0, 0, 0), -1)          # 글자 뒤 검은 띠
+    h = out.shape[0]
+    if STOP_LINE_X is not None:                                            # 정지선 = 하늘색 세로선
+        cv2.line(out, (STOP_LINE_X, 0), (STOP_LINE_X, h), (255, 255, 0), 2)
+    if det.front_x is not None:                                            # 자동차 앞쪽 끝 = 보라색 세로선
+        cv2.line(out, (det.front_x, 0), (det.front_x, h), (255, 0, 255), 2)
+    cv2.rectangle(out, (0, 0), (out.shape[1], 86), (0, 0, 0), -1)          # 글자 뒤 검은 띠
     cv2.putText(out, line, (10, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
     cv2.putText(out, f"car-like {ratio:.0%} (need {CAR_SHAPE_RATIO:.0%})  all {det.all_ratio:.0%}  ball: {ball}"
                 + ("  ARM MOVING" if det.camera_moving else ""), (10, 52),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
+    front = "-" if det.front_x is None else f"{det.front_x}px"
+    line_txt = "off (STOP_LINE_X = None)" if STOP_LINE_X is None else f"{STOP_LINE_X}px"
+    cv2.putText(out, f"car front x: {front}   stop line: {line_txt}", (10, 78),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 1)
     return out
 
 
@@ -345,7 +379,8 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None):
                 moving = ", 팔 움직이는 중(판단 멈춤)" if det.camera_moving else ""
                 print(f"자동차 모습 {ratio:.1%} (기준 {CAR_SHAPE_RATIO:.0%}, 전체 변화 {det.all_ratio:.0%}, "
                       f"{det.held_sec(now):.1f}초째 / {CONFIRM_SEC}초 필요, 반쪽 공 {det.ball[0] if det.ball is not None else '안 보임'}, "
-                      f"움직임 {det.motion:.1f}{moving})")
+                      f"움직임 {det.motion:.1f}{moving}, 앞쪽 끝 x {det.front_x if det.front_x is not None else '-'}"
+                      f"{'' if STOP_LINE_X is None else f' / 정지선 {STOP_LINE_X}'})")
                 next_print = now + PRINT_INTERVAL_SEC
             entering = det.all_ratio >= CAR_AREA_RATIO and det.since is None and not arrived   # 바뀌었는데 공은 아직 인정 안 함
             if entering and change_start is None:
