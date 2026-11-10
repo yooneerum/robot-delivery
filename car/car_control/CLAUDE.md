@@ -117,6 +117,7 @@ ros2 launch car_control car_control.launch.py video:=true
 - 강한 우회전을 오른쪽 바퀴 축 회전으로 (`RIGHT_TURN_PIVOT`, 0.07 m/s · -0.5 rad/s, `PIVOT_OFFSET_M` 0.14 어림값) (실기 미시험)
 - 저녁: 다시 찍기(`20261110_072126`) → `LANE_SETPOINT_X` 175, 직선 좋아짐 (실기 확인). 커브는 15cm 더 간 뒤 제자리 90° 회전(`RIGHT_CURVE_SPIN`), 횡단보도는 바로 앞·건너편이 함께 보일 때만 정지 + 10cm (실기 미시험)
 - 밤 22:15 주행(`d_v6` + arrow 노드 + LED): 인식·횡단보도 정지 ✅, 커브 제자리 회전이 교차로마다 연속 발동 ❌ → 우회전은 바닥 화살표(AI `turn_right` → 브리지 `/car/arrow`)·우회전 표지판 두 경우만, 둘 다 직진 후 제자리 90°. 차선 휨 우회전 끔 `LANE_RIGHT_TURN = False` (실기 미시험)
+- 22:33 주행: 이 방식으로 처음 주차까지 완주 ✅. 사용자 관찰로 화살표 0.70m → 45°, 표지판 0.90m → 90° (최종값 실기 미시험). `feature/C-drive-tune` → `dev` PR (리뷰어 D)
 
 자세한 현재 상태(환경, 원본 분석, 구현 내용, 실기 결과, 할 일, 커밋 기록)는 **`PROGRESS.md`** 에 있다. 작업을 시작할 때 먼저 읽는다.
 
