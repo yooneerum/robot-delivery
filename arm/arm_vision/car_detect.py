@@ -94,8 +94,11 @@ CAR_EDGE_MAX_ASPECT = 5.0
 # → "크게 바뀌었는데 공은 없고, 화면이 가만히 있는" 상태가 RELEARN_SEC 동안 계속되면 지금 화면을 빈 도로로 다시 기억
 RELEARN_SEC = 3.0          # 이만큼(초) 가만히 있으면 다시 기억  # TODO: 실기 확인 필요
 STILL_MOTION = 2.0         # 앞 사진과의 평균 밝기 차이가 이보다 작으면 "가만히 있음" (움직이는 자동차·손은 큼)
-CAMERA_MOVE_MOTION = 12.0  # 앞 사진과의 평균 밝기 차이가 이보다 크면 "팔(카메라)이 움직이는 중"  # TODO: --debug로 실측 (자동차 들어올 때 / 팔 움직일 때)
-CAMERA_SETTLE_SEC = 1.0    # 팔이 멈추고 이만큼 가만히 있으면 다시 판단 시작
+# 팔(카메라)이 움직이는지는 화면 변화로 짐작하지 않고, 팔 프로그램이 set_arm_moving()으로 직접 알려 준다.
+#   예전(~11-10)에는 "앞 사진과 차이 > 12면 팔이 움직이는 중"으로 짐작했는데, 자동차가 들어올 때도
+#   화면이 크게 바뀌어서 팔이 가만히 있는데도 감지를 1초 넘게 쉬었다 → 정지 요청이 늦어 자동차가 지나감.
+#   연주님 run_mission은 팔이 대기 자세에 멈춰 있을 때만 update()를 부르므로 따로 알려 줄 것도 없다.
+CAMERA_SETTLE_SEC = 1.0    # 팔이 "멈췄다"고 알려 준 뒤 흔들림이 가라앉을 때까지 기다리는 시간
 PRINT_INTERVAL_SEC = 0.5   # 카메라 시험 때 상태를 몇 초마다 보여 줄지
 LOAD_SIM_SEC = 3.0         # --result 시험: 자동차가 멈춘 뒤 결과를 보내기까지 기다리는 시간 (상차하는 척)
 
@@ -202,8 +205,8 @@ class CarDetector:
         self.prev_gray = None       # 바로 앞 사진 (가만히 있는지 보려고)
         self.still_since = None     # "바뀌었는데 공 없음 + 가만히"가 시작된 시각
         self.relearned = 0          # 빈 도로를 다시 기억한 횟수 (화면 표시용)
-        self.camera_moving = False  # 팔(카메라)이 움직이는 중이라 판단을 멈췄는지
-        self.settle_since = None    # 팔이 멈춘 뒤 가만히 있기 시작한 시각
+        self.camera_moving = False  # 팔(카메라)이 움직이는 중이라 판단을 멈췄는지 (set_arm_moving으로만 바뀜)
+        self.settle_since = None    # 팔이 "멈췄다"고 알려 준 시각 (CAMERA_SETTLE_SEC 뒤 판단 다시 시작)
         self.motion = 0.0           # 앞 사진과의 평균 밝기 차이 (--debug 표시용)
         self.all_ratio = 0.0        # 색 상관없이 달라진 비율 (--debug 표시용)
         self.front_x = None         # 자동차 앞쪽 끝(왼쪽 끝) x 픽셀 (정지선 판단·화면 표시용)
@@ -277,21 +280,16 @@ class CarDetector:
         motion = float(np.mean(cv2.absdiff(gray, self.prev_gray))) if self.prev_gray is not None else 0.0
         self.prev_gray = gray
         self.motion = motion
-        # 팔(카메라)이 움직이는 중이면 판단만 멈춘다 (화면 전체가 흔들려서 엉뚱하게 "자동차"로 볼 수 있음).
+        # 팔 프로그램이 "움직이는 중"이라고 알려 줬으면 판단만 멈춘다 (화면 전체가 흔들려서 엉뚱하게 "자동차"로 볼 수 있음).
+        # "멈췄다"고 알려 준 뒤에는 CAMERA_SETTLE_SEC만 기다렸다가 다시 판단한다.
         # 멈춘 뒤 다시 기억하지는 않는다: 빨리 들어온 자동차까지 빈 도로로 기억해 버릴 수 있어서.
         # 팔 자리가 옮겨진 경우는 아래 "공도 자동차 모습도 없이 RELEARN_SEC 멈춰 있음" 규칙이 다시 기억한다.
-        if not self.arrived and motion > CAMERA_MOVE_MOTION:
-            self.camera_moving, self.settle_since = True, None
         if self.camera_moving and not self.arrived:
             self.streak, self.since, self.ball = 0, None, None
-            if motion < STILL_MOTION:
-                if self.settle_since is None:
-                    self.settle_since = now
-                elif now - self.settle_since >= CAMERA_SETTLE_SEC:
-                    self.camera_moving, self.settle_since = False, None   # 다시 판단 시작
+            if self.settle_since is not None and now - self.settle_since >= CAMERA_SETTLE_SEC:
+                self.camera_moving, self.settle_since = False, None   # 다시 판단 시작 (이번 사진부터)
             else:
-                self.settle_since = None
-            return self.arrived, 0.0
+                return self.arrived, 0.0
         # 정지선은 여기서 보지 않는다: "자동차 같음" 확인(CONFIRM_SEC)은 정지선 전에 미리 끝내 두고,
         # 앞쪽 끝이 정지선을 넘는 "그 순간" 바로 도착 → 확인하는 동안 자동차가 더 가 버리지 않음 (빠른 차일수록 더 감)
         car_like, car, self.ball = self._car_like(frame, ratio, mask, use_line=False,
@@ -336,6 +334,17 @@ class CarDetector:
             raise RuntimeError("먼저 learn()으로 빈 도로를 기억해야 해요")
         ratio, mask = self.changed_ratio(frame)
         return self._car_like(frame, ratio, mask, use_line=False, keep=True)[0]   # 이미 와 있는 자동차라 낮춘 기준
+
+    def set_arm_moving(self, moving, now=None):
+        """팔 프로그램이 팔(카메라)이 움직이기 시작/멈춘 것을 직접 알려 준다.
+        moving=True  : 지금부터 판단을 쉰다 (화면이 흔들려서 엉뚱하게 "자동차"로 볼 수 있음)
+        moving=False : CAMERA_SETTLE_SEC 뒤부터 다시 판단한다 (멈춘 직후 흔들림이 가라앉을 때까지)
+        팔이 대기 자세에 멈춰 있을 때만 update()를 부른다면 이 함수는 안 불러도 된다 (기본은 "멈춰 있음")."""
+        now = time.time() if now is None else now
+        if moving:
+            self.camera_moving, self.settle_since = True, None
+        elif self.camera_moving and self.settle_since is None:
+            self.settle_since = now
 
     def reset(self):
         """자동차가 떠난 뒤 다음 자동차를 기다릴 때 쓴다 (기준 사진은 그대로)."""
