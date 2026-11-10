@@ -7,7 +7,7 @@
 상태 흐름
   WAIT_START --(보드 버튼 KEY1 또는 /start_switch)--> DRIVE
   DRIVE --(/arm/stop_request)--> LOADING --(/arm/load_result 또는 90초)--> DRIVE
-  DRIVE --(/car/crosswalk True)--> CROSSWALK_APPROACH --(횡단보도 상자 아래 끝 b ≥ CROSSWALK_STOP_B, 또는 시간 상한)--> CROSSWALK_STOP --(정지 시간 후)--> DRIVE
+  DRIVE --(/car/crosswalk True)--> CROSSWALK_APPROACH --(횡단보도 상자 아래 끝 b ≥ CROSSWALK_STOP_B 뒤 CROSSWALK_STOP_EXTRA_M 더, 또는 거리 상한)--> CROSSWALK_STOP --(정지 시간 후)--> DRIVE
         (어느 횡단보도에서 설지는 인식 쪽이 정해서 보냄. 정지 후 CROSSWALK_COOLDOWN_SEC 동안은 무시)
   DRIVE --(/car/traffic RED)--> CROSSWALK_APPROACH --(b ≥ CROSSWALK_RED_STOP_B)--> TRAFFIC_STOP --(GREEN)--> DRIVE
         (이미 그보다 가까우면 바로 TRAFFIC_STOP)
@@ -133,6 +133,7 @@ class DriveNode(Node):
         self.crosswalk_ignore_until = 0.0
         self.crosswalk_boxes = []         # (받은 시각, 아래 끝 b) 횡단보도 정지 위치 판단용
         self.crosswalk_near_seen = False  # CROSSWALK_APPROACH 중 바로 앞 횡단보도(b ≥ CROSSWALK_NEAR_SEEN_B)를 봤는지
+        self.crosswalk_creep_end = None   # 건너편 기준에 닿은 뒤 CROSSWALK_STOP_EXTRA_M 더 가는 중이면 끝 시각
         self.last_traffic = None
         self.last_red_time = -1e9
         self.sign_last_time = {}
@@ -167,6 +168,7 @@ class DriveNode(Node):
                 self.traffic_backed = 0.0
             if new_state == CROSSWALK_APPROACH:
                 self.crosswalk_near_seen = False
+                self.crosswalk_creep_end = None
             self.state = new_state
             self.state_since = time.monotonic()
 
@@ -543,10 +545,20 @@ class DriveNode(Node):
                 # 바로 앞 횡단보도를 본 뒤, 건너편 횡단보도(그보다 위 상자)가 CROSSWALK_STOP_B 에 오면
                 stop_b = C.CROSSWALK_STOP_B
                 b = self.crosswalk_b(now, below=C.CROSSWALK_NEAR_SEEN_B) if self.crosswalk_near_seen else None
-            if b is not None and b >= stop_b:
-                self.get_logger().warn(f'횡단보도 b={b:.2f} ≥ {stop_b} → 정지' + (' (빨간불)' if red else ' (건너편 기준)'))
-                self.set_state(TRAFFIC_STOP if red else CROSSWALK_STOP)
-                twist = Twist()
+            if self.crosswalk_creep_end is not None:
+                # 건너편 기준에 닿은 뒤 정해진 거리만큼 더 가는 중. 그사이 빨간불이면 바로 섬 (신호등이 화면 밖으로 나가지 않게)
+                if red or now >= self.crosswalk_creep_end:
+                    self.get_logger().warn('횡단보도 더 다가가기 끝 → 정지' + (' (빨간불)' if red else ''))
+                    self.set_state(TRAFFIC_STOP if red else CROSSWALK_STOP)
+                    twist = Twist()
+            elif b is not None and b >= stop_b:
+                if not red and C.CROSSWALK_STOP_EXTRA_M > 0:
+                    self.get_logger().warn(f'횡단보도 b={b:.2f} ≥ {stop_b} (건너편 기준) → {C.CROSSWALK_STOP_EXTRA_M:.2f}m 더 간 뒤 정지')
+                    self.crosswalk_creep_end = now + sec_for(C.CROSSWALK_STOP_EXTRA_M, C.CROSSWALK_APPROACH_SPEED)
+                else:
+                    self.get_logger().warn(f'횡단보도 b={b:.2f} ≥ {stop_b} → 정지' + (' (빨간불)' if red else ' (건너편 기준)'))
+                    self.set_state(TRAFFIC_STOP if red else CROSSWALK_STOP)
+                    twist = Twist()
             elif self.elapsed() >= sec_for(C.CROSSWALK_APPROACH_MAX_M, C.CROSSWALK_APPROACH_SPEED):
                 # 상자를 놓쳤거나 기준까지 안 옴 → 시간 상한으로 정지
                 self.get_logger().warn(f'횡단보도 다가가기 거리 상한 → 정지 (가까운 b={near}, 앞 횡단보도 봄={self.crosswalk_near_seen})')
@@ -679,9 +691,10 @@ class DriveNode(Node):
             twist.angular.z = C.TURN_RIGHT_ANGULAR
         else:
             twist.angular.z = clamp(self.pid.update(lane_x), -C.PID_OUTPUT_LIMIT, C.PID_OUTPUT_LIMIT)
-        if no_left and twist.angular.z > C.AFTER_RIGHT_MAX_LEFT:
-            # 우회전 뒤: 왼쪽 선이 갈림길로 휘어 들어가도 따라 꺾지 않음 (오른쪽 조향은 그대로)
-            twist.angular.z = C.AFTER_RIGHT_MAX_LEFT
+        if no_left:
+            # 우회전 뒤: 왼쪽 선이 갈림길로 휘어 들어가도 따라 꺾지 않음.
+            # 오른쪽도 약하게만: 표지판 회전 뒤 강한 우회전이 이어져 거의 유턴했음 (2026-11-10 14:47 주행)
+            twist.angular.z = clamp(twist.angular.z, -C.AFTER_RIGHT_MAX_RIGHT, C.AFTER_RIGHT_MAX_LEFT)
 
         self.last_lane_twist = twist
         self.last_lane_time = now
