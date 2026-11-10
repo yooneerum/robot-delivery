@@ -29,13 +29,18 @@ import numpy as np   # 숫자 배열 계산용
 
 # ===== 설정값 (실측 후 조정) =====
 # HSV: H = 색상(0~179), S = 진하기(0~255), V = 밝기(0~255)
-RED_RANGES   = [((0, 90, 0), (10, 255, 255)), ((160, 90, 0), (179, 255, 255))]  # 빨강은 0과 179 양쪽 끝   # TODO: 실기 확인 필요
+RED_RANGES   = [((0, 50, 0), (10, 255, 255)), ((160, 50, 0), (179, 255, 255))]  # 빨강은 0과 179 양쪽 끝   # TODO: 실기 확인 필요
+               # 진하기 50: 켜진 빨간불은 가운데가 하얗고 둘레도 연분홍이라 90이면 20장쯤 놓쳤음 (11-10 영상7)
 YELLOW_RANGES = [((18, 90, 0), (35, 255, 255))]  # 노랑. 11~17(주황빛)은 빨강·노랑 어느 쪽인지 애매해서 뺌 # TODO: 실기 확인 필요
 GREEN_RANGES = [((40, 90, 0), (95, 255, 255))]   # 초록 LED는 청록빛이 많아서 넓게      # TODO: 실기 확인 필요
 V_MIN        = 200     # 켜진 불빛으로 볼 최소 밝기. 인쇄된 빨간 표시는 보통 이보다 어둡다 # TODO: 실기 확인 필요
 CORE_V_MIN   = 230     # 불빛 한가운데는 하얗게 날아갈 수 있음 → 이 밝기 이상이면 색이 옅어도 덩어리에 포함
 MIN_AREA_PX  = 30      # 이보다 작은 덩어리는 잡티 (멀리 있으면 불빛이 작으니 실측 필요)  # TODO: 실기 확인 필요
-MIN_ROUND    = 0.5     # 동그란 정도 (1 = 완전한 원). 이보다 낮으면 불빛이 아님
+MIN_ROUND    = 0.55    # 동그란 정도 = 덩어리를 감싼 볼록 모양 넓이 ÷ 둘러싼 원 넓이 (1 = 완전한 원)
+                       # 11-10 영상7: 불빛 0.56~0.93 / 차선 테이프 대부분 0.19~0.45      # TODO: 실기 확인 필요
+MAX_ASPECT   = 1.6     # 가로÷세로가 이보다 크거나 1/이것보다 작으면 길쭉 → 불빛 아님
+LAMP_V95_MIN = 230     # 덩어리 안 가장 밝은 부분(상위 5%) 밝기. 켜진 불빛은 하얗게 날아가서 높다
+                       # 11-10 영상7: 불빛 234~254 / 노란 차선 테이프 201~234            # TODO: 실기 확인 필요
 WIN_RATIO    = 2.0     # 한 색 점수가 다른 색의 몇 배 이상이어야 그 색으로 확정
 VOTE_FRAMES  = 5       # 영상·카메라: 최근 몇 장으로 투표할지
 VOTE_REQUIRED = 4      # 그중 몇 장 이상 같은 색이어야 확정
@@ -72,16 +77,22 @@ def find_lamps(hsv, ranges):
         area = cv2.contourArea(c)
         if area < MIN_AREA_PX:
             continue                                         # 잡티
-        perimeter = cv2.arcLength(c, True)
-        roundness = 4 * np.pi * area / (perimeter * perimeter)  # 원이면 1, 길쭉하거나 각지면 작아짐
-        if roundness < MIN_ROUND:
-            continue                                         # 동그랗지 않으면 불빛 아님 (표지판 테두리 등)
+        # 켜진 불빛은 가운데가 하얗게 날아간 "고리"라 테두리가 울퉁불퉁하다.
+        # 그래서 둘레 길이 대신, 울퉁불퉁함을 메운 볼록 모양(hull)이 원을 얼마나 채우는지로 잰다.
+        hull = cv2.convexHull(c)
         (x, y), r = cv2.minEnclosingCircle(c)
+        roundness = cv2.contourArea(hull) / (np.pi * r * r + 1e-6)   # 원이면 1, 길쭉하거나 각지면 작아짐
+        _, _, w, h = cv2.boundingRect(c)
+        if roundness < MIN_ROUND or not (1 / MAX_ASPECT <= w / h <= MAX_ASPECT):
+            continue                                         # 동그랗지 않으면 불빛 아님 (표지판 테두리, 차선 등)
         blob = np.zeros(mask.shape, np.uint8)
-        cv2.drawContours(blob, [c], -1, 255, -1)
+        cv2.drawContours(blob, [hull], -1, 255, -1)          # 고리 안쪽까지 채운 모양
         if cv2.countNonZero(blob & colored) < area * 0.3:
             continue                                         # 거의 하얀색뿐이면 이 색의 불빛이 아님 (형광등 반사 등)
-        mean_v = cv2.mean(hsv[:, :, 2], mask=blob)[0]        # 덩어리의 평균 밝기
+        v = hsv[:, :, 2][blob > 0]
+        if np.percentile(v, 95) < LAMP_V95_MIN:
+            continue                                         # 가장 밝은 곳도 덜 밝음 → 스스로 빛나는 불빛 아님 (차선 테이프 등)
+        mean_v = v.mean()                                    # 덩어리의 평균 밝기
         lamps.append((area * mean_v / 255, int(x), int(y), int(r)))   # 점수 = 크기 × 밝기
     return sorted(lamps, reverse=True)                       # 점수 큰 것부터
 
