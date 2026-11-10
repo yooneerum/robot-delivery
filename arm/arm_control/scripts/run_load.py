@@ -10,9 +10,9 @@
   1) 대기 자세 → 빈 손으로 바구니 위에 가서 카메라로 바구니를 맞춘다
   2) 그 자리에서 바구니 안 반쪽 공 색을 본다 (15장 중 12장 이상 같은 색이어야 확정)
      → 확실하지 않으면 공을 집지 않는다 (틀린 공이면 -20)
-     → 넣기 전 바구니 안 그 색의 비율도 재 둔다
-  3) 같은 색 공을 집어 바구니에 넣는다
-  4) 다시 바구니 위에서 그 색 비율을 재서, 확 늘었으면 '들어감'. 아니면 다시 (최대 3번)
+     → 넣기 전 바구니 안 공 둘레(고정 네모)의 그 색 넓이도 재 둔다
+  3) 같은 색 공을 집어 바구니에 넣는다 (들어 올린 뒤 부하·카메라로 쥐었는지 확인)
+  4) 다시 바구니 위 같은 네모에서 그 색 넓이를 재서, 확 늘었으면 '들어감'. 아니면 다시 (최대 3번)
 Ctrl+C (또는 docker stop) 를 누르면 안전 종료한다.
 """
 import signal
@@ -68,12 +68,13 @@ try:
         if color is None:
             print("결과: 색을 확실히 알 수 없습니다 → 틀린 공을 넣지 않도록 집지 않습니다")
         else:
-            before = eye.basket_fill(color)
-            print(f"바구니 공 색: {color} → {color} 공을 집습니다 (넣기 전 바구니 안 {color} 비율 {before})")
+            # 넣기 전 바구니 안 그 색 넓이 + 그 자리(spot). 넣은 뒤에도 같은 자리를 잰다
+            before, spot = eye.basket_area(color)
+            print(f"바구니 공 색: {color} → {color} 공을 집습니다 (넣기 전 바구니 안 {color} 넓이 {before})")
 
             # 3)~4) 같은 색 공 싣기 + 자동 확인 (찾아 둔 바구니 위치를 그대로 씀)
             def is_loaded():
-                return arm.check_loaded(color, basket_shift, before)
+                return arm.check_loaded(color, before, spot)
 
             ok, tries = arm.load_with_retry(color, is_loaded, basket_shift)
             result = "success" if ok else "fail"
