@@ -620,27 +620,33 @@ class Arm:
         return True, basket_shift
 
     # ── 1.5 들어갔는지 자동 확인 ─────────────────────────────────────
-    def check_loaded(self, color, before, spot):
+    def check_loaded(self, color, before, spot, ready_if_loaded=True):
         """바구니 위에서, 넣기 전(before)보다 그 색 넓이가 충분히 늘었으면 True.
         before, spot: 넣기 전에 eye.basket_area(color) 로 잰 (넓이, 바구니 안 공 화면 자리).
                       넣은 뒤에도 같은 spot 을 재서 같은 곳을 비교한다.
+        ready_if_loaded: False 면 '들어감'일 때 대기 자세로 가지 않고 그 자리에 둔다
+                         (run_mission 이 결과를 먼저 보내 자동차를 빨리 출발시키고, 그다음 대기 자세로 간다).
+                         '안 들어감'이면 다시 집으러 가야 하므로 언제나 대기 자세로 간다.
         확인할 수 없을 때(바구니가 안 보임 등)는 True 로 본다:
             False 로 보면 이미 들어간 공 위에 공을 또 넣게 되기 때문이다."""
         if self.eye is None or before is None or spot is None:
             print("[arm] 들어갔는지 확인할 수 없습니다 (카메라 또는 넣기 전 값 없음) → 넣은 것으로 봅니다")
-            self.go_ready(precise=False)
+            if ready_if_loaded:
+                self.go_ready(precise=False)
             return True
         # load_ball 이 이미 바구니 위(확인 자리)에 두고 끝냈으므로 그대로 본다
         after, _spot = self.eye.basket_area(color, spot)
-        self.go_ready(precise=False)
         if after is None:
             print("[arm] 넣은 뒤 화면을 읽지 못해 확인하지 못했습니다 → 넣은 것으로 봅니다")
-            return True
-        gain = after - before
-        ok = gain >= cfg.LOADED_MIN_GAIN_PX
-        self.last.update(loaded_before=before, loaded_after=after, loaded_gain=gain)
-        print(f"[arm] 바구니 안 {color} 넓이: 넣기 전 {before} → 넣은 뒤 {after} ({gain:+d}, "
-              f"기준 +{cfg.LOADED_MIN_GAIN_PX}) → {'들어감' if ok else '안 들어감'}")
+            ok = True
+        else:
+            gain = after - before
+            ok = gain >= cfg.LOADED_MIN_GAIN_PX
+            self.last.update(loaded_before=before, loaded_after=after, loaded_gain=gain)
+            print(f"[arm] 바구니 안 {color} 넓이: 넣기 전 {before} → 넣은 뒤 {after} ({gain:+d}, "
+                  f"기준 +{cfg.LOADED_MIN_GAIN_PX}) → {'들어감' if ok else '안 들어감'}")
+        if not ok or ready_if_loaded:
+            self.go_ready(precise=False)
         return ok
 
     # ── 1.5 재시도 ───────────────────────────────────────────────────
