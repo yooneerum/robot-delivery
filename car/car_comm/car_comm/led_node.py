@@ -3,7 +3,15 @@
 # - 주행 4 : 움직이면 초록, 멈추면 빨강 (속도 명령을 보고 자동으로)
 # - 주행 7 : /led_cmd "TURN LEFT"/"TURN RIGHT" → 그쪽 LED만 노랑 점멸, "TURN OFF" → 점멸 끝
 # - 주행 11: /led_cmd "PARKED" → 모든 LED 점멸, "RESET" → 처음 상태로
+# - 주행 5 : 빵판 LED는 Pi 본체(Host)의 host/led_gpio_server.py에 쪽지(UDP)를 보내 켠다
+#
+# 어디에 켤지(output 설정값):
+#   "gpio"  = 빵판 RGB LED 2개 (기본, 11-11 팀 결정. 왼쪽·오른쪽 색은 확장보드 때와 같음)
+#   "board" = 확장보드 내장 RGB LED (예전 방식, 비상용)
+#   "both"  = 둘 다
 
+import json
+import socket
 import time
 
 import rclpy
@@ -33,6 +41,11 @@ BLINK_SEC = 0.5           # 0.5초 켜짐, 0.5초 꺼짐  # TODO: 실기 확인 
 MOVE_THRESHOLD = 0.01     # 이 값보다 빠르면 "움직이는 중" (m/s, rad/s)  # TODO: 실기 확인 필요
 CMD_TIMEOUT_SEC = 0.5     # 이 시간 동안 속도 명령이 없으면 "멈춤"으로 본다  # TODO: 실기 확인 필요
 RESEND_SEC = 1.0          # 보드가 한 번 놓쳐도 괜찮도록 같은 색을 1초마다 다시 보냄
+                          # (빵판 서버에는 "살아 있음" 신호도 됨. 서버 TIMEOUT_SEC 2초보다 짧아야 함)
+
+# ===== 빵판 LED 서버 (Pi 본체) =====
+GPIO_HOST = "127.0.0.1"   # 컨테이너가 network_mode host라 127.0.0.1 = Pi 본체 (11-11 확인)
+GPIO_PORT = 15015         # host/led_gpio_server.py의 PORT와 같아야 함
 
 
 class LedMotionNode(Node):
@@ -40,6 +53,10 @@ class LedMotionNode(Node):
         super().__init__("led_motion_node")
         # 시험할 때 바퀴가 안 움직이는 가짜 토픽으로 바꿀 수 있게 설정값으로 둔다
         topic = self.declare_parameter("cmd_vel_topic", CMD_VEL_TOPIC).value
+        self.output = self.declare_parameter("output", "gpio").value   # gpio / board / both
+        self.use_gpio = self.output in ("gpio", "both")
+        self.use_board = self.output in ("board", "both")
+        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)    # 빵판 서버로 쪽지 보내는 창구
 
         self.rgb_pub = self.create_publisher(RGBStates, RGB_TOPIC, 10)       # LED로 보내는 창구
         self.create_subscription(Twist, topic, self.on_cmd_vel, 10)          # 속도 명령 받는 창구
@@ -53,7 +70,7 @@ class LedMotionNode(Node):
         self.last_send_time = 0.0
         self.create_timer(0.1, self.update)  # 0.1초마다 상태 확인
 
-        self.get_logger().info(f"속도 토픽 감시 시작: {topic}")
+        self.get_logger().info(f"속도 토픽 감시 시작: {topic}, LED 출력: {self.output}")
         if SOURCE is None:
             self.get_logger().warn("interfaces/topics.py를 못 찾아 임시 토픽 이름을 씁니다")
 
@@ -101,21 +118,36 @@ class LedMotionNode(Node):
                 right = blink
 
         color = (left, right)
-        # 색이 바뀌었거나 1초가 지났을 때만 보냄 (보드에 너무 자주 보내지 않기)
+        # 색이 바뀌었거나 1초가 지났을 때만 보냄 (너무 자주 보내지 않기)
         if color != self.last_color or now - self.last_send_time > RESEND_SEC:
-            self.set_leds(left, right)
+            if self.use_board:
+                self.set_leds(left, right)      # 확장보드 내장 LED
+            if self.use_gpio:
+                self.send_gpio(left, right)     # 빵판 RGB LED 2개 (같은 색)
             self.last_color = color
             self.last_send_time = now
 
+    def send_gpio(self, left, right):
+        # 예: {"left": [0, 255, 0], "right": [255, 200, 0]} 를 Pi 본체의 빵판 LED 서버로 보냄
+        msg = {"left": list(left), "right": list(right)}
+        try:
+            self.udp.sendto(json.dumps(msg).encode("utf-8"), (GPIO_HOST, GPIO_PORT))
+        except OSError as e:
+            self.get_logger().warn(f"빵판 LED 서버로 못 보냄: {e}", throttle_duration_sec=5.0)
+
     def set_leds(self, left, right):
-        # 왼쪽·오른쪽 LED에 각각 색을 보냄
+        # 확장보드 왼쪽·오른쪽 LED에 각각 색을 보냄
         msg = RGBStates()
         msg.states = [RGBState(index=i, red=c[0], green=c[1], blue=c[2])
                       for i, c in ((LED_LEFT, left), (LED_RIGHT, right))]
         self.rgb_pub.publish(msg)
 
-    def set_both(self, color):
-        self.set_leds(color, color)
+    def all_off(self):
+        # 종료할 때 쓰는 "모두 끄기"
+        if self.use_board:
+            self.set_leds(OFF, OFF)
+        if self.use_gpio:
+            self.send_gpio(OFF, OFF)
 
 
 def main():
@@ -127,7 +159,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        node.set_both(OFF)          # 종료할 때 LED 끄기 (CLAUDE.md 11-4 안전 종료)
+        node.all_off()              # 종료할 때 LED 끄기 (CLAUDE.md 11-4 안전 종료)
         time.sleep(0.2)             # 끄는 메시지가 나갈 시간
         node.destroy_node()
         rclpy.shutdown()
