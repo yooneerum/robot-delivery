@@ -161,6 +161,8 @@ class DriveNode(Node):
         self.state_since = time.monotonic()
         self.loaded_done = False          # 상차는 한 번만
         self.arrow_led_off_odom = None    # 바닥 화살표 점멸 중이면 끌 거리(odom_m), 아니면 None
+        self.arrow_spin_start = None      # 화살표 우회전 중 선을 놓쳐 제자리에서 오른쪽으로 찾기 시작한 시각
+        self.park_total_start_odom = 0.0  # 주차 다가가기를 시작한 자리 (PARK_TOTAL_M 계산)
         self.stopped_sent_at = 0.0
         self.crosswalk_ignore_until = 0.0
         self.crosswalk_boxes = []         # (받은 시각, 아래 끝 b) 횡단보도 정지 위치 판단용
@@ -232,6 +234,8 @@ class DriveNode(Node):
 
     def lane_speed(self):
         """차선 따라 달리는 속도 (DRIVE). 상차 전/뒤 따로 (상차 전은 로봇팔 정지 자리 때문에 느리게)."""
+        if self.arrow_led_off_odom is not None:
+            return C.ARROW_TURN_SPEED     # 바닥 화살표 우회전(차선 추종) 중: 14:43 처럼 0.1 (17:24 주행: 0.2 로는 돌다 벽 앞에서 섬)
         return C.LANE_SPEED_AFTER_LOAD if self.loaded_done else C.LANE_SPEED_BEFORE_LOAD
 
     def steer_scale(self):
@@ -723,6 +727,7 @@ class DriveNode(Node):
         self.park_near = False
         self.park_seen = None
         self.park_start_odom = self.odom_m
+        self.park_total_start_odom = self.odom_m
         self.set_state(PARK_APPROACH)
 
     def park_approach(self, now):
@@ -742,7 +747,14 @@ class DriveNode(Node):
                 self.park_near = True
                 self.park_start_odom = self.odom_m
                 moved = 0.0
-        if self.park_near and moved >= C.PARK_FORWARD_RUN_M:   # 속도에 맞춰 상자 늦음 보정한 거리
+        total = self.odom_m - self.park_total_start_odom
+        if C.PARK_TOTAL_M > 0 and total >= C.PARK_TOTAL_M:
+            # 17:24 뒤 (사용자): 표지판 도착 판정과 상관없이 다가가기 시작 자리에서 PARK_TOTAL_M 간 뒤 옆이동
+            self.get_logger().warn(f'주차 다가가기 {total:.2f}m (PARK_TOTAL_M) → 오른쪽 옆이동')
+            self.park_strafe_seen = None
+            self.set_state(PARK_STRAFE)
+            return Twist()
+        if C.PARK_TOTAL_M <= 0 and self.park_near and moved >= C.PARK_FORWARD_RUN_M:   # 속도에 맞춰 상자 늦음 보정한 거리
             self.get_logger().warn(f'주차 직진 끝 → 오른쪽 옆이동 (표지판 x ≤ {C.PARK_STRAFE_STOP_X:.2f} 또는 '
                                    f'{C.PARK_STRAFE_M:.2f}m)')
             self.park_strafe_seen = None
@@ -1074,6 +1086,8 @@ class DriveNode(Node):
 
         no_left = now < self.no_left_until
         self.lane_lost = lane_x < 0
+        if lane_x >= 0:
+            self.arrow_spin_start = None
         if lane_x < 0:
             if no_left:
                 # 우회전 뒤 갈림길 앞: 왼쪽 선이 끊겨 있으므로 서지 않고 직진 (AFTER_RIGHT_NO_LEFT_M 안에서만)
@@ -1092,6 +1106,16 @@ class DriveNode(Node):
             lost_for = now - self.last_lane_time
             if lost_for < C.LANE_LOST_GRACE_SEC:
                 return self.last_lane_twist
+            if self.arrow_led_off_odom is not None and C.ARROW_LOST_SPIN_ANGLE > 0:
+                # 바닥 화살표 우회전 중 선이 차선 영역 아래로 빠짐 (벽 앞, 17:24 영상 18~22초 영영 정지)
+                # → 제자리에서 오른쪽으로 천천히 돌며 선을 다시 찾음 (최대 ARROW_LOST_SPIN_ANGLE)
+                if self.arrow_spin_start is None:
+                    self.arrow_spin_start = now
+                if now - self.arrow_spin_start < sec_for(C.ARROW_LOST_SPIN_ANGLE, C.ARROW_LOST_SPIN_ANGULAR):
+                    self.get_logger().warn('화살표 우회전 중 차선 놓침 → 제자리 오른쪽으로 찾기', throttle_duration_sec=1.0)
+                    t = Twist()
+                    t.angular.z = -abs(C.ARROW_LOST_SPIN_ANGULAR)
+                    return t
             if C.LANE_RIGHT_TURN and self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT and lost_for < C.LANE_LOST_TURN_SEC:
                 # 오른쪽 커브 도중에 놓침: 서면 화면이 안 바뀌어 다시 못 찾으므로 천천히 계속 돈다
                 self.get_logger().warn('우회전 중 차선 놓침 → 천천히 계속 회전', throttle_duration_sec=1.0)
