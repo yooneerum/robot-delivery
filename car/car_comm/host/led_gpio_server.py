@@ -10,6 +10,8 @@
 # 실행 (Pi 본체 터미널, 컨테이너 밖):
 #   python3 ~/docker/shared/d_ws/src/car_comm/host/led_gpio_server.py
 #   python3 led_gpio_server.py --test      # 통신 없이 색을 차례로 켜 보기 (배선 확인용)
+#   python3 led_gpio_server.py --color 255 200 0   # 한 색을 켜 두기 (노랑 맞추기용)
+#   자동 실행: sudo bash install_led_service.sh  (켜져 있으면 --test 전에 sudo systemctl stop led_gpio_server)
 #
 # 강의 D026과 같은 gpiozero의 RGBLED를 쓴다: led = RGBLED(red=17, green=21, blue=22)
 
@@ -99,6 +101,8 @@ def self_test(left_led, right_led):
 def main():
     parser = argparse.ArgumentParser(description="빵판 RGB LED 서버 (Pi 본체에서 실행)")
     parser.add_argument("--test", action="store_true", help="색을 차례로 켜서 배선 확인")
+    parser.add_argument("--color", nargs=3, type=int, metavar=("R", "G", "B"),
+                        help="두 LED를 이 색으로 켜 둠 (노랑 맞추기용, 예: --color 255 200 0)")
     args = parser.parse_args()
 
     # Ctrl+C뿐 아니라 "종료" 신호(kill, 자동 실행 끄기)를 받아도 LED를 끄고 끝나게 한다
@@ -108,15 +112,30 @@ def main():
     signal.signal(signal.SIGINT, stop)
 
     # active_high=False 이면 공통 양극 LED (켤 때 핀을 0V로 내림)
-    left_led = RGBLED(**LEFT_PINS, active_high=not COMMON_ANODE)
-    right_led = RGBLED(**RIGHT_PINS, active_high=not COMMON_ANODE)
+    try:
+        left_led = RGBLED(**LEFT_PINS, active_high=not COMMON_ANODE)
+        right_led = RGBLED(**RIGHT_PINS, active_high=not COMMON_ANODE)
+    except Exception as e:                       # 핀을 이미 다른 프로그램이 쓰는 중
+        print(f"LED 핀을 쓸 수 없어요: {e}")
+        print("자동 실행 서버가 켜져 있으면 먼저 끄세요: sudo systemctl stop led_gpio_server")
+        return
     try:
         if args.test:
             self_test(left_led, right_led)
             return
+        if args.color:
+            color = tuple(max(0, min(255, v)) for v in args.color)   # 0~255 밖의 숫자는 잘라냄
+            show(left_led, right_led, color, color)
+            print(f"{color} 켜 둠. 끝내려면 Ctrl+C")
+            while True:
+                time.sleep(1)
 
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)  # UDP: 짧은 쪽지를 주고받는 방식
-        sock.bind((HOST, PORT))
+        try:
+            sock.bind((HOST, PORT))
+        except OSError as e:                     # 같은 번호를 다른 서버가 쓰는 중
+            print(f"{PORT}번을 쓸 수 없어요 (서버가 이미 켜져 있나요?): {e}")
+            return
         sock.settimeout(0.2)              # 0.2초마다 "소식 끊겼나?" 확인
         print(f"빵판 LED 서버 시작: {HOST}:{PORT}, 왼쪽 {LEFT_PINS}, 오른쪽 {RIGHT_PINS}")
 
@@ -127,10 +146,11 @@ def main():
         print("led_node를 기다리는 중 (LED 꺼짐)")
         while True:
             try:
-                data, _ = sock.recvfrom(256)
+                data, sender = sock.recvfrom(256)
                 got = parse(data)
                 if got is not None:
                     left, right, bye = got
+                    sock.sendto(b"ok", sender)            # "받았어" 대답 → led_node가 연결 확인에 씀
                     if bye:                               # led_node가 정상 종료 → 끔
                         show(left_led, right_led, OFF, OFF)
                         ended, lost = True, None
