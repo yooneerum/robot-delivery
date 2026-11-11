@@ -44,12 +44,10 @@ WARMUP_FRAMES   = 10    # 카메라를 켠 직후 밝기·색을 맞추는 동�
 CAMERA_LOST_SEC = 3.0   # 사진을 이 시간(초) 동안 한 장도 못 읽으면 "카메라 끊김"으로 보고 포기한다
                         # (USB가 빠지면 끝없이 다시 읽으며 Pi를 꽉 쓰고, 색 판단이 영원히 안 끝나던 문제)
 CAMERA_RETRY_SEC = 0.01 # 사진을 못 읽었을 때 다시 읽기 전에 쉬는 시간 (쉬지 않으면 CPU를 100% 씀)
-CAMERA_GIVE_UP_SEC = 10.0  # [camera_guard] 대회용 자동 실행에서 사진이 이 시간(초) 넘게 계속 안 오면 프로그램을 끝낸다
-                           # → Docker(restart: unless-stopped)가 컨테이너를 다시 켜고, 카메라를 새로 연다
-                           # 너무 짧으면 잠깐 버벅인 것도 끊김으로 봄, 너무 길면 상차가 늦어짐  # TODO: 실기 확인 필요
-                           # 주의(11-11 실기): USB가 빠진 채로 끝나면 Docker가 다시 켜기에 실패하고 그 뒤로 포기한다
-                           #   → 끄는 대신 아래 "다시 열기"를 먼저 시험 중
-CAMERA_REOPEN_SEC = 2.0    # [camera_guard --reopen] 사진이 이 시간(초) 안 오면 카메라를 닫고 다시 열어 본다
+CAMERA_GIVE_UP_SEC = 10.0  # [camera_guard, 대회 미사용] 사진이 이 시간(초) 넘게 안 오면 프로그램을 끝낸다 (시험용)
+                           # 대회에서 쓰지 않는 이유(11-11 실기): USB가 빠진 채로 끝나면 Docker가 다시 켜기에
+                           #   실패하고 그 뒤로 포기한다 → 대회에서는 아래 "다시 열기"(CAMERA_REOPEN_*)를 쓴다
+CAMERA_REOPEN_SEC = 2.0    # [camera_guard, 대회용] 사진이 이 시간(초) 안 오면 카메라를 닫고 다시 열어 본다
 CAMERA_REOPEN_RETRY_SEC = 1.0  # 다시 열기에 실패하면 이 간격(초)으로 계속 다시 시도한다
 
 # ===== 카메라 사진·측정 기록 저장 위치 (--save, measure_color.py) =====

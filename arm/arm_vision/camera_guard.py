@@ -1,23 +1,25 @@
 # arm/arm_vision/camera_guard.py  ← B 담당
-# 카메라 끊김 감시: 대회용 자동 실행(arm-auto)에서 카메라 사진이 오래 안 오면 프로그램을 끝낸다.
+# 카메라 끊김 대책: USB가 잠깐 빠졌다 다시 꽂혀도 카메라 사진을 다시 받게 한다.
 #
 # 왜 필요한가
-#   - Docker의 restart: unless-stopped 는 "프로그램이 끝났을 때"만 다시 켜 준다.
-#   - 그런데 USB가 잠깐 빠지면 run_mission 은 사진을 영원히 다시 기다리며 멈춘 채 서 있다
-#     → Docker가 보기엔 "살아 있음"이라 다시 켜 주지 않는다.
-#   - 이 부품이 "N초 동안 사진 없음"을 보고 프로그램을 끝내면, Docker가 컨테이너를 다시 켜고
-#     다시 켜질 때 카메라를 새로 연다.
+#   - USB가 잠깐 빠지면 run_mission(A의 arm_eye)은 옛 카메라 연결로 사진을 영원히 다시 기다린다.
+#   - 프로그램이 꺼지지도 않아서 Docker의 restart: unless-stopped 도 작동하지 않는다.
 #
-# 쓰는 법 (A의 run_mission.py 에 넣을 2줄 — 연주님 담당 파일이라 B가 직접 넣지 않음):
-#   guard = CameraGuard()                  # 시작할 때 한 번
-#   frame = guard.check(eye.frame())       # eye.frame() 대신 이렇게. 사진이 오래 안 오면 여기서 끝남
-#   (선택) startup_notice("run_mission")   # 시작할 때 한 번. Docker가 다시 켰으면 기록에 크게 표시
+# ===== 대회에서 쓰는 것 =====
+#   reopen_camera(cap)  : 프로그램은 그대로 두고, 카메라만 닫았다가 1초마다 다시 연다.
+#                         2026-11-11 로봇팔 Pi 컨테이너 실기: USB 다시 꽂은 같은 초에 다시 열림 ✅
+#                         연결은 A(연주님)가 arm_eye._read_loop 에 넣는다 (이슈 #52).
 #
-# 프로그램을 끝낼 때는 SystemExit 를 쓴다 → run_mission 의 finally(대기 자세 → 토크 끄기)가 그대로 실행된다.
+# ===== 대회에서 쓰지 않는 것 (시험·기록용으로만 남김) =====
+#   CameraGuard (끄고 Docker가 다시 켜기) : 대회에서 쓰지 않는다.
+#       실기 결과 USB가 빠진 채로 프로그램이 끝나면 Docker가 "error gathering device information"으로
+#       다시 켜기에 실패하고 그 뒤로 포기한다 → 로봇팔이 영영 꺼진 채로 남는다.
+#   startup_notice()     : 대회 흐름에는 필요 없음 (Docker가 다시 켰는지 기록에 표시하는 시험용)
+#   python3 camera_guard.py [--reopen] : 시험 모드. 카메라를 직접 열기 때문에 arm-auto 와 같이 켜면 안 된다.
 #
-# Pi 시험 (카메라만, 로봇팔 안 움직임):
-#   python3 camera_guard.py            ← 실행 중 카메라 USB를 뽑으면 CAMERA_GIVE_UP_SEC 뒤 끝나야 한다
+# Pi 시험 (카메라만, 로봇팔 안 움직임, arm-auto 를 먼저 끄고):
 #   python3 camera_guard.py --reopen   ← 끄지 않고 카메라만 다시 열기 (USB 다시 꽂으면 이어져야 한다)
+#   python3 camera_guard.py            ← (대회 미사용) 끊기면 CAMERA_GIVE_UP_SEC 뒤 프로그램을 끝낸다
 
 import time
 
@@ -60,6 +62,10 @@ class CameraLost(SystemExit):
 
 
 class CameraGuard:
+    """[대회 미사용] 사진이 오래 안 오면 프로그램을 끝낸다 (시험·기록용으로만 남김).
+    USB가 빠진 채로 끝나면 Docker가 다시 켜기에 실패하고 포기해서 대회에서는 쓰지 않는다 (11-11 실기).
+    대회에서는 reopen_camera() 로 카메라만 다시 연다."""
+
     def __init__(self, give_up_sec=None, clock=time.monotonic):
         self.give_up_sec = cfg.CAMERA_GIVE_UP_SEC if give_up_sec is None else give_up_sec
         self.clock = clock          # 지금 시각을 알려 주는 함수 (시험할 때 가짜 시계로 바꿀 수 있게)
