@@ -162,6 +162,8 @@ class DriveNode(Node):
         self.loaded_done = False          # 상차는 한 번만
         self.arrow_led_off_odom = None    # 바닥 화살표 점멸 중이면 끌 거리(odom_m), 아니면 None
         self.arrow_spin_start = None      # 화살표 우회전 중 선을 놓쳐 제자리에서 오른쪽으로 찾기 시작한 시각
+        self.right_raw_times = []         # yolov5 right 상자를 본 시각들 (브리지 확정이 안 올 때 예비 판단)
+        self.right_sign_done = False      # 우회전 표지판 동작을 이미 했는지
         self.park_total_start_odom = 0.0  # 주차 다가가기를 시작한 자리 (PARK_TOTAL_M 계산)
         self.stopped_sent_at = 0.0
         self.crosswalk_ignore_until = 0.0
@@ -318,6 +320,9 @@ class DriveNode(Node):
         self.detections = [d for d in self.detections if now - d[0] <= C.OVERLAY_KEEP_SEC]
         for obj in msg.objects:
             self.detections.append((now, obj.class_name, obj.score, list(obj.box)))
+            if obj.class_name == 'right' and obj.score >= C.RIGHT_SIGN_RAW_MIN_SCORE:
+                self.right_raw_times.append(now)    # 브리지 확정과 따로, 우회전 표지판 상자를 본 시각 (after_stop 예비 판단)
+                self.right_raw_times = self.right_raw_times[-50:]
             if obj.class_name in ('red', 'green') and obj.score >= C.TRAFFIC_LIGHT_MIN_SCORE:
                 self.last_light_seen = now
             if obj.class_name == 'park' and self.state == PARK_STRAFE:
@@ -684,6 +689,7 @@ class DriveNode(Node):
     def start_sign_right(self, lead_m):
         """우회전 표지판 동작: lead_m 직진 → 제자리 SIGN_SPIN_ANGLE(90°) 오른쪽. 오른쪽 노랑 점멸 (끝나면 TURN OFF)."""
         self.right_sign_pending = None
+        self.right_sign_done = True       # 코스에 우회전 표지판은 하나 (예비 판단이 두 번 걸리지 않게)
         self.right_sign_stopped = False
         self.right_sign_cw = False
         steps = self.straight_then_spin(lead_m, -1.0, C.SIGN_SPIN_ANGLE)
@@ -700,6 +706,15 @@ class DriveNode(Node):
             return                        # 빨간불로 신호 대기에 들어감 → 초록 뒤 go_green 에서 다시 부름
         self.last_stop_end_t = now
         if self.right_sign_pending is None:
+            recent = [t for t in self.right_raw_times if now - t <= C.RIGHT_SIGN_RAW_WINDOW_SEC]
+            self.right_raw_times = recent
+            if (C.RIGHT_SIGN_RAW_FALLBACK and not self.right_sign_done
+                    and len(recent) >= C.RIGHT_SIGN_RAW_MIN_COUNT):
+                # 17:42 영상: d_rf3 가 right 를 0.95~0.97 로 봤지만 브리지 확정(높이 0.08·3번 연속)을 못 채워 /car/sign 이 안 옴
+                # → 그대로 지나쳐 주차를 못 함. 횡단보도에서 선 직후 최근 right 상자가 충분하면 우회전 표지판으로 봄
+                self.get_logger().warn(f'횡단보도 정지 끝 + 최근 {C.RIGHT_SIGN_RAW_WINDOW_SEC:.0f}초 right 상자 {len(recent)}개 '
+                                       f'(브리지 확정 없음) → 우회전 표지판으로 봄')
+                self.start_sign_right(C.RIGHT_SIGN_AFTER_STOP_M)
             return
         self.get_logger().warn(f'횡단보도 정지 끝 + 우회전 표지판 → {C.RIGHT_SIGN_AFTER_STOP_M:.2f}m 직진 후 제자리 '
                                f'{C.SIGN_SPIN_ANGLE * 57.3:.0f}° (섰음={self.right_sign_stopped})')

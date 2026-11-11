@@ -379,6 +379,14 @@ RIGHT_SIGN_AFTER_STOP_M = 0.57
 SIGN_SPIN_ANGLE = 1.571             # rad (90°)
 # 횡단보도에서 출발하고 이 시간 안에 표지판이 확정되면(표지판이 화면 왼쪽 끝으로 빠지며 늦게 확정) 이미 간 거리를 빼고 바로 돎
 RIGHT_SIGN_LATE_SEC = 3.0
+# 우회전 표지판 예비 판단 (2026-11-11 17:42 영상): d_rf3 가 right 0.95~0.97 을 냈지만 상자가 작고(h < 0.08) 띄엄띄엄이라
+#   브리지가 /car/sign RIGHT 를 안 보냄 → 표지판 동작 없이 화살표로만 돌고 주차 표지판 찾기가 안 켜져 한 바퀴 더 돎.
+#   → 횡단보도에서 선 뒤 출발할 때, 최근 RIGHT_SIGN_RAW_WINDOW_SEC 안에 점수 ≥ MIN_SCORE 인 right 상자가 MIN_COUNT 개 이상이면 우회전 표지판 동작.
+#   한 번만 함. 엉뚱한 횡단보도에서 돌면 MIN_COUNT ↑ 또는 False. TODO: 실기 확인
+RIGHT_SIGN_RAW_FALLBACK = True
+RIGHT_SIGN_RAW_MIN_SCORE = 0.6
+RIGHT_SIGN_RAW_MIN_COUNT = 2
+RIGHT_SIGN_RAW_WINDOW_SEC = 6.0
 # 우회전 표지판으로 돈 뒤 이 시간 동안은 왼쪽으로 꺾지 않음 (오른쪽 커브는 그대로)
 # 2026-11-10 실기: 우회전 뒤 왼쪽 노란 선이 왼쪽에 뚫린 길로 휘어 들어가서, 선을 따라 좌회전해 버림 (목적지는 직진 쪽 주차 표지판)
 # 이 시간 동안 선을 놓쳐도 서지 않고 직진한다 (뚫린 길 앞은 왼쪽 선이 없음). 0 이면 끔
