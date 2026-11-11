@@ -326,6 +326,14 @@ class DriveNode(Node):
             return False
         return any(b < C.CROSSWALK_NEAR_SEEN_B and max(nears) - b >= C.CROSSWALK_PAIR_MIN_GAP for b in recent)
 
+    def crosswalk_two_ahead(self, now):
+        """주행 중 앞에 횡단보도 두 개(교차로 앞·건너편)가 함께 보이고 가까운 것이 CROSSWALK_PRESLOW_B 이상인지.
+        차 밑(b > CROSSWALK_B_MAX) 상자는 뺀다 (이미 지나는 중)."""
+        bs = [(t, b) for t, b in self.crosswalk_boxes if now - t <= C.CROSSWALK_B_KEEP_SEC and b <= C.CROSSWALK_B_MAX]
+        # 같은 프레임(yolov5 는 물체마다 몇 ms 간격으로 따로 보냄)끼리만 비교: 다가가며 같은 횡단보도의 b 가 커진 것과 구분
+        return any(abs(t1 - t2) <= 0.1 and max(b1, b2) >= C.CROSSWALK_PRESLOW_B and abs(b1 - b2) >= C.CROSSWALK_PAIR_MIN_GAP
+                   for i, (t1, b1) in enumerate(bs) for t2, b2 in bs[i + 1:])
+
     def on_red(self, now):
         """빨간불: 횡단보도가 이미 CROSSWALK_RED_STOP_B 보다 가까우면 바로 서고, 아니면 천천히 다가가 그 자리에서 선다."""
         b = self.crosswalk_b(now)
@@ -711,11 +719,11 @@ class DriveNode(Node):
             elif moved >= C.PARK_APPROACH_MAX_M:
                 reason = f'상한 {C.PARK_APPROACH_MAX_M:.2f}m'
             if reason is not None:
-                self.get_logger().warn(f'주차 표지판 도착 ({reason}, {moved:.2f}m 옴) → {C.PARK_FORWARD_M:.2f}m 더 직진')
+                self.get_logger().warn(f'주차 표지판 도착 ({reason}, {moved:.2f}m 옴) → {C.PARK_FORWARD_RUN_M:.2f}m 더 직진')
                 self.park_near = True
                 self.park_start_odom = self.odom_m
                 moved = 0.0
-        if self.park_near and moved >= C.PARK_FORWARD_M:
+        if self.park_near and moved >= C.PARK_FORWARD_RUN_M:   # 속도에 맞춰 상자 늦음 보정한 거리
             self.get_logger().warn(f'주차 직진 끝 → 오른쪽 옆이동 (표지판 x ≤ {C.PARK_STRAFE_STOP_X:.2f} 또는 '
                                    f'{C.PARK_STRAFE_M:.2f}m)')
             self.park_strafe_seen = None
@@ -852,6 +860,14 @@ class DriveNode(Node):
             if b is not None and b >= C.CROSSWALK_SLOW_B and now > self.crosswalk_ignore_until:
                 # 횡단보도가 가까워 보이면 브리지 확정(~1초)을 기다리지 않고 미리 감속 (속도를 올려도 정지 위치를 안 지나치게)
                 twist.linear.x = min(twist.linear.x, C.SLOW_SPEED)
+            if (C.CROSSWALK_PRESLOW and now > self.crosswalk_ignore_until and twist.linear.x > C.CROSSWALK_PRESLOW_SPEED
+                    and self.crosswalk_two_ahead(now)):
+                # 2배 (2026-11-11): 교차로 앞(횡단보도 두 개가 함께 보임)이면 브리지 확정 전에 14:18 속도로 줄임.
+                # 조향도 같은 비율로 줄여 같은 길을 감 (조향은 차선 속도에 비례해 키워 둠)
+                ratio = C.CROSSWALK_PRESLOW_SPEED / twist.linear.x
+                twist.linear.x *= ratio
+                twist.angular.z *= ratio
+                self.get_logger().info('교차로 앞 횡단보도 두 개 → 미리 감속', throttle_duration_sec=1.0)
             self.update_curve_led(twist, now)
 
         elif self.state == LOADING:
