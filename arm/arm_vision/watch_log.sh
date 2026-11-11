@@ -4,6 +4,7 @@
 #   - 프로그램이 꺼졌다가 Docker가 다시 켜도 끊기지 않고 이어서 보여 준다
 #     (docker logs -f 는 프로그램이 꺼지면 같이 멈춰서, 다시 켜져도 안 따라감)
 #   - 중요한 줄은 색칠: 빨강 = 문제, 초록 = 잘 됨, 노랑 = 다시 켜짐·자동차 도착 같은 큰 사건
+#   - 카메라·로봇팔 USB를 뽑거나 꽂으면 "🔌 연결됨 / 빠짐"을 바로 보여 준다 (Pi 쪽 주소를 직접 확인)
 #   - 보기만 한다. 로봇팔·자동차에 아무 명령도 보내지 않는다 (로봇 2 규정: 원격 조종 금지)
 #
 # 사용 (로봇팔 Pi 에서, 컨테이너 밖):
@@ -24,7 +25,35 @@ colorize() {
   '
 }
 
-trap 'echo; echo "기록 보기를 멈춥니다 (로봇팔 프로그램은 계속 돌아가요)"; exit 0' INT   # Ctrl+C 때 안내
+# Pi 쪽 USB 고정 이름 (docker/docker-compose.arm.yml 과 같은 주소, 2026-11-09 로봇팔 Pi 에서 확인)
+CAMERA_USB="/dev/v4l/by-id/usb-icSpring_icspring_camera-video-index0"
+ARM_USB="/dev/serial/by-id/usb-1a86_USB_Single_Serial_5AAF218605-if00"
+
+# USB 감시: 0.5초마다 카메라·로봇팔 USB가 꽂혀 있는지 보고, 바뀌면 바로 알린다 (뒤에서 따로 돈다)
+watch_usb() {
+  local cam_was="" arm_was=""
+  while true; do
+    local cam="빠짐" arm="빠짐"
+    [ -e "$CAMERA_USB" ] && cam="연결됨"      # 주소가 있으면 꽂혀 있는 것
+    [ -e "$ARM_USB" ] && arm="연결됨"
+    if [ "$cam" != "$cam_was" ]; then
+      if [ "$cam" = "연결됨" ]; then c="1;32"; else c="1;31"; fi   # 연결 = 초록, 빠짐 = 빨강
+      echo -e "\033[${c}m🔌 [$(date +%H:%M:%S)] 카메라 USB $cam\033[0m"
+      cam_was="$cam"
+    fi
+    if [ "$arm" != "$arm_was" ]; then
+      if [ "$arm" = "연결됨" ]; then c="1;32"; else c="1;31"; fi
+      echo -e "\033[${c}m🔌 [$(date +%H:%M:%S)] 로봇팔 USB $arm\033[0m"
+      arm_was="$arm"
+    fi
+    sleep 0.5
+  done
+}
+
+watch_usb &           # 뒤에서 USB 감시 시작
+USB_PID=$!            # 끌 때 같이 끄려고 번호를 적어 둔다
+trap 'kill $USB_PID 2>/dev/null; echo; echo "기록 보기를 멈춥니다 (로봇팔 프로그램은 계속 돌아가요)"; exit 0' INT   # Ctrl+C 때 안내
+trap 'kill $USB_PID 2>/dev/null' EXIT
 
 echo "[$NAME] 기록을 실시간으로 봅니다 (Ctrl+C = 보기만 멈춤)"
 since=""        # 처음엔 지난 기록 TAIL 줄, 그다음부터는 끊긴 시각 이후 기록만
