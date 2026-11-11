@@ -46,6 +46,7 @@ RESEND_SEC = 1.0          # 보드가 한 번 놓쳐도 괜찮도록 같은 색�
 # ===== 빵판 LED 서버 (Pi 본체) =====
 GPIO_HOST = "127.0.0.1"   # 컨테이너가 network_mode host라 127.0.0.1 = Pi 본체 (11-11 확인)
 GPIO_PORT = 15015         # host/led_gpio_server.py의 PORT와 같아야 함
+ACK_WARN_SEC = 3.0        # 서버 "ok" 대답이 이 시간 동안 없으면 "서버 꺼짐" 경고
 
 
 class LedMotionNode(Node):
@@ -57,6 +58,10 @@ class LedMotionNode(Node):
         self.use_gpio = self.output in ("gpio", "both")
         self.use_board = self.output in ("board", "both")
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)    # 빵판 서버로 쪽지 보내는 창구
+        self.udp.setblocking(False)         # 대답을 기다리느라 멈추지 않게
+        self.start_time = time.monotonic()
+        self.last_ack = None                # 서버가 마지막으로 "ok"라고 대답한 시각
+        self.server_ok = None               # 서버 연결 상태 (바뀔 때만 알림)
 
         self.rgb_pub = self.create_publisher(RGBStates, RGB_TOPIC, 10)       # LED로 보내는 창구
         self.create_subscription(Twist, topic, self.on_cmd_vel, 10)          # 속도 명령 받는 창구
@@ -126,6 +131,28 @@ class LedMotionNode(Node):
                 self.send_gpio(left, right)     # 빵판 RGB LED 2개 (같은 색)
             self.last_color = color
             self.last_send_time = now
+        if self.use_gpio:
+            self.check_server(now)
+
+    def check_server(self, now):
+        # 빵판 서버의 "ok" 대답을 모두 읽고, 한동안 없으면 경고 (경기 전 점검용)
+        try:
+            while True:
+                data, _ = self.udp.recvfrom(16)
+                if data == b"ok":
+                    self.last_ack = now
+        except (BlockingIOError, ConnectionResetError, OSError):
+            pass                            # 더 읽을 대답이 없음
+        if self.last_ack is None and now - self.start_time < ACK_WARN_SEC:
+            return                          # 막 켜진 참이라 아직 판단하지 않음
+        ok = self.last_ack is not None and now - self.last_ack < ACK_WARN_SEC
+        if ok and self.server_ok is not True:
+            self.get_logger().info("빵판 LED 서버 연결됨")
+        if not ok:                          # 끊겨 있는 동안 10초마다 다시 알림
+            self.get_logger().error(
+                "빵판 LED 서버 대답 없음 → LED가 안 바뀝니다. Pi 본체에서 서버를 켜세요 "
+                "(sudo systemctl start led_gpio_server)", throttle_duration_sec=10.0)
+        self.server_ok = ok
 
     def send_gpio(self, left, right, bye=False):
         # 예: {"left": [0, 255, 0], "right": [255, 200, 0]} 를 Pi 본체의 빵판 LED 서버로 보냄
