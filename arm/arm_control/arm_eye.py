@@ -265,6 +265,7 @@ class BallEye:
         self._lock = threading.Lock()
         self._frame = None
         self._count = 0                            # 지금까지 읽은 화면 수 (새 화면인지 구분)
+        self.last_vote_frames = []                 # 마지막 색 투표에 쓴 사진 (넣기 전 넓이를 잴 때 다시 씀)
         self._running = True
         self._thread = threading.Thread(target=self._read_loop, daemon=True)
         self._thread.start()
@@ -339,21 +340,29 @@ class BallEye:
         None 이면 공을 집지 않는다 (틀린 공을 넣으면 -20).
         """
         time.sleep(cfg.CAMERA_SETTLE_SEC)
-        results = [basket_color_in(frame) for frame in self.frames(vision_cfg.VOTE_FRAMES)]
+        frames = self.frames(vision_cfg.VOTE_FRAMES)
+        # 투표에 쓴 사진을 남겨 둔다: 바로 이어서 '넣기 전 넓이'를 잴 때 사진을 새로 찍지 않고 쓴다 (약 0.4초 절약)
+        self.last_vote_frames = frames
+        results = [basket_color_in(frame) for frame in frames]
         final = decide_color(results)
         print(f"[eye] 바구니 공 색 투표: 빨강 {results.count('RED')}, 파랑 {results.count('BLUE')}, "
               f"모름 {results.count(None)} → {final}")
         return COLOR_NAME.get(final)
 
-    def basket_area(self, color, spot=None):
+    def basket_area(self, color, spot=None, frames=None):
         """바구니 안 공 둘레 고정 네모 안의 color 넓이 (여러 장의 가운데값).
         돌려주는 값: (넓이, spot). 못 재면 (None, None)
 
         spot 을 안 주면 (넣기 전): 지금 보이는 바구니 안 공 자리를 찾아 spot 으로 쓴다.
         spot 을 주면 (넣은 뒤): 그 자리 그대로 잰다 → 넣기 전·후가 같은 곳을 비교한다.
+        frames: 이미 찍어 둔 사진 (예: 색 투표 사진). 주면 기다리거나 새로 찍지 않는다.
+                팔이 그 사진을 찍은 자리에서 움직이지 않았을 때만 준다.
         """
-        time.sleep(cfg.CAMERA_SETTLE_SEC)
-        frames = self.frames(cfg.CAMERA_FRAMES)
+        if frames:
+            frames = frames[-cfg.CAMERA_FRAMES:]     # 가장 최근 사진만 (새로 찍을 때와 같은 장수)
+        else:
+            time.sleep(cfg.CAMERA_SETTLE_SEC)
+            frames = self.frames(cfg.CAMERA_FRAMES)
         if spot is None:
             found = [f for f in (find_ball_in(frame) for frame in frames) if f is not None]
             if len(found) <= cfg.CAMERA_FRAMES // 2:
