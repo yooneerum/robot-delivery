@@ -140,6 +140,7 @@ class DriveNode(Node):
                                  glare_hsv=C.LANE_GLARE_HSV if C.LANE_GLARE_FALLBACK else None,
                                  strict_max_x=C.LANE_START_MAX_X)
         self.drive_start_t = None         # 출발한 시각 (출발 직후 선을 아직 못 잡았을 때 천천히 직진)
+        self.drive_start_odom = None      # 출발한 자리의 odom_m (출발 구간 노란 선 목표 LANE_START_SETPOINT_X)
         self.lane_found_since_start = False
         self.start_lane_pending = False   # KEY1 뒤 아직 DRIVE 에 안 들어감 (들어갈 때 차선 추종 준비)
         self.last_cmd_check = 0.0         # /controller/cmd_vel 발행자 검사 시각
@@ -218,6 +219,7 @@ class DriveNode(Node):
                 self.start_lane_pending = False
                 self.lane.reset(strict_frames=C.LANE_START_STRICT_FRAMES)
                 self.drive_start_t = time.monotonic()
+                self.drive_start_odom = self.odom_m
                 self.lane_found_since_start = False
             if self.right_sign_pending is not None and new_state in (CROSSWALK_APPROACH, CROSSWALK_STOP, TRAFFIC_STOP):
                 self.right_sign_cw = True
@@ -235,6 +237,14 @@ class DriveNode(Node):
     def steer_scale(self):
         """차선 조향(rad/s)에 곱할 값: 차선 속도 ÷ SPEED_REF. 속도가 달라도 커브 반지름이 같게 (0.1 이면 1)."""
         return self.lane_speed() / C.SPEED_REF if C.STEER_SCALE_WITH_SPEED else 1.0
+
+    def lane_setpoint(self):
+        """노란 선 목표 x: 출발 구간은 LANE_START_SETPOINT_X, 바닥 화살표 우회전 중은 LANE_ARROW_SETPOINT_X, 그 밖은 LANE_SETPOINT_X."""
+        if self.drive_start_odom is not None and self.odom_m - self.drive_start_odom < C.LANE_START_SETPOINT_M:
+            return C.LANE_START_SETPOINT_X
+        if self.arrow_led_off_odom is not None:
+            return C.LANE_ARROW_SETPOINT_X
+        return C.LANE_SETPOINT_X
 
     def steer_gain(self):
         """차선 PID 게인에 곱할 값: (속도 ÷ SPEED_REF) ** STEER_GAIN_EXP. 한계(steer_scale)보다 덜 키움 (15:02 주행 흔들림)."""
@@ -1098,6 +1108,10 @@ class DriveNode(Node):
         twist = Twist()
         twist.linear.x = self.lane_speed()
         k = self.steer_scale()   # 조향을 곡률로: 0.1 에서 맞춘 rad/s × (속도 ÷ 0.1) → 같은 반지름 (0.1 이면 1)
+        setpoint = self.lane_setpoint()
+        if setpoint != self.pid.setpoint:
+            self.pid.setpoint = setpoint
+            self.pid.clear()     # 목표가 바뀐 프레임에 미분 항이 튀지 않게
         self.turn_right_count = self.turn_right_count + 1 if lane_x > C.LANE_TURN_RIGHT_X else 0
         if C.LANE_RIGHT_TURN and self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT:
             # 오른쪽 커브: 연속으로 확인됐을 때만 강한 우회전 (한두 프레임 잘못 잡힌 선에 끌려가지 않게)

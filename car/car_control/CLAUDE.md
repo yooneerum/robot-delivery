@@ -148,7 +148,8 @@ ros2 launch car_control car_control.launch.py video:=true
 - 사용자 결정: 1.5배 되돌려 2배 (차선·동작 0.2, 회전 1.2). 흔들림 수정·횡단보도 b 0.655 유지
 - dev 합침 (빵판 LED #58: Pi 본체에서 `car/car_comm/host/led_gpio_server.py` 먼저 켜기), 새 모델 `traffic_signs_d_rf1` (`model:=`)
 - 16:24 주행: 횡단보도 ✅, 선에 가까움·바닥 우회전 벽 앞 멈칫·주차 섬 밟음 ❌ → `LANE_SETPOINT_X` 60, 주차 값 14:18 로
-- 바닥 우회전 원인은 모델 (원본 모델은 turn_right 를 몰라 차선 추종으로 돌았음) → 화살표는 LED 점멸만, 회전은 차선 추종 (`ARROW_MANEUVER = False`, 사용자 결정). 조향 게인 EXP 는 0 유지 (실기 미시험)
+- 바닥 우회전 원인은 모델 (원본 모델은 turn_right 를 몰라 차선 추종으로 돌았음) → 화살표는 LED 점멸만, 회전은 차선 추종 (`ARROW_MANEUVER = False`, 사용자 결정). 조향 게인 EXP 는 0 유지
+- 17:02 주행 (`e44cc89` + d_rf3): LED·노란 선 거리 ✅. 출발 오른쪽 선·화살표 우회전 섬·표지판 직진·주차 직진 → 출발 1m 목표 125·3초, 화살표 중 목표 92, 0.57m, 0.60m. 속도 관련 값 점검표는 PROGRESS 4절 (실기 미시험)
 
 자세한 현재 상태(환경, 원본 분석, 구현 내용, 실기 결과, 할 일, 커밋 기록)는 **`PROGRESS.md`** 에 있다. 작업을 시작할 때 먼저 읽는다.
 
