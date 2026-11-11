@@ -25,8 +25,8 @@
         yolov5 RED 는 사진에 빨간 불빛이 있을 때만 믿음 (벽 오인식), 빨간 불빛이 보이는 동안 GREEN 무시
   DRIVE --(/car/sign STRAIGHT)--> MANEUVER(STRAIGHT_THROUGH_M 직진) --> DRIVE
         (우회전 표지판으로 돈 뒤 AFTER_RIGHT_NO_LEFT_M 거리 동안은 왼쪽으로 꺾지 않음)
-  DRIVE --(우회전 표지판 뒤 park 점수 ≥ 0.2, 또는 /car/sign PARKING)--> PARK_APPROACH(점수로 정한 거리 직진)
-        --> PARK_STRAFE(오른쪽 옆이동, park 상자가 화면 왼쪽 x ≤ 0.2 면 정지) --> PARKED (/led_cmd PARKED)
+  DRIVE --(우회전 표지판 뒤 park 점수 ≥ 0.2, 또는 /car/sign PARKING)--> PARK_APPROACH(표지판이 충분히 커질 때까지 직진 → 45cm 더)
+        --> PARK_STRAFE(오른쪽 옆이동, park 상자가 화면 왼쪽 x ≤ 0.24 또는 약 45cm 면 정지) --> PARKED (/led_cmd PARKED)
         (둘 다 차선·다른 표지판·횡단보도·신호등을 무시)
 
 안전 규칙
@@ -121,9 +121,9 @@ class DriveNode(Node):
         self.park_seek_hits = 0           # 연속으로 본 인식 프레임 수
         self.park_seek_t = -1e9           # 마지막으로 센 인식 프레임 시각
         self.odom_m = 0.0                 # 지금까지 앞으로 간 거리 (publish_cmd 에서 명령 속도로 셈)
-        self.park_seek_first = None       # (odom_m, 점수) 연속 인식의 첫 번째
-        self.park_start_odom = 0.0        # PARK_APPROACH 직진 거리를 세기 시작한 odom_m
-        self.park_plan_m = 0.0            # PARK_APPROACH 에서 갈 거리
+        self.park_start_odom = 0.0        # PARK_APPROACH 시작(또는 도착) 때의 odom_m
+        self.park_near = False            # PARK_APPROACH: 표지판 도착 자리를 지나 45cm 더 가는 중
+        self.park_seen = None             # (시각, x, h) PARK_APPROACH 중 마지막으로 본 가장 큰 park 상자
         self.park_strafe_seen = None      # (시각, x) PARK_STRAFE 중 마지막으로 본 가까운 park 상자
         self.last_light_seen = 0.0       # red/green 상자를 마지막으로 받은 시각 (신호 대기 중 신호등이 화면에 있는지)
         self.traffic_backed = 0.0         # 이번 신호 대기에서 뒤로 간 시간 합
@@ -287,6 +287,8 @@ class DriveNode(Node):
                 self.last_light_seen = now
             if obj.class_name == 'park' and self.state == PARK_STRAFE:
                 self.watch_strafe_park(obj, now)
+            elif obj.class_name == 'park' and self.state == PARK_APPROACH:
+                self.watch_approach_park(obj, now)
             elif obj.class_name == 'park' and self.park_seek and self.state in (DRIVE, CROSSWALK_APPROACH):
                 self.seek_park(obj, now)
             if obj.class_name == 'crosswalk' and obj.score >= C.CROSSWALK_B_MIN_SCORE:
@@ -330,15 +332,17 @@ class DriveNode(Node):
         x1, y1, x2, y2 = obj.box
         return (x1 + x2) / 2.0 / w, (y2 - y1) / h
 
-    @staticmethod
-    def park_forward_for_score(score):
-        """처음 본 park 점수 → 직진 거리. 멀리서(점수 낮게) 봤을수록 더 감 (2026-11-11 사용자 결정: 0.2 → 1.00m, 0.7 → 0.66m)."""
-        (s0, d0), (s1, d1) = C.PARK_FORWARD_BY_SCORE
-        if score <= s0:
-            return d0
-        if score >= s1:
-            return d1
-        return d0 + (d1 - d0) * (score - s0) / (s1 - s0)
+    def watch_approach_park(self, obj, now):
+        """다가가는 중: 같은 프레임에서 가장 큰(가까운) park 상자를 기억."""
+        if obj.score < C.PARK_TRACK_MIN_SCORE:
+            return
+        xr, hr = self.box_ratio(obj)
+        prev = self.park_seen
+        if prev is not None and now - prev[0] <= 0.05 and prev[2] >= hr:
+            return                        # 같은 프레임에 더 큰 상자가 이미 있음
+        self.park_seen = (now, xr, hr)
+        self.get_logger().info(f'[주차 다가가기] park x={xr:.2f} h={hr:.3f} 점수 {obj.score:.2f}',
+                               throttle_duration_sec=0.3)
 
     def seek_park(self, obj, now):
         """우회전 표지판 뒤: 화면 어디에 있든 park 점수가 PARK_SEEK_MIN_SCORE 이상이면(PARK_SEEK_CONFIRM 번) PARK_APPROACH.
@@ -350,14 +354,11 @@ class DriveNode(Node):
             return                        # 같은 인식 프레임의 두 번째 상자 (yolov5 는 물체마다 따로 보냄)
         self.park_seek_hits = self.park_seek_hits + 1 if now - self.park_seek_t <= 1.0 else 1
         self.park_seek_t = now
-        if self.park_seek_hits == 1:
-            self.park_seek_first = (self.odom_m, obj.score)
         if self.park_seek_hits < C.PARK_SEEK_CONFIRM:
             return
-        odom0, score0 = self.park_seek_first
-        self.get_logger().warn(f'우회전 뒤 주차 표지판 발견 (x={xr:.2f}, h={hr:.2f}, 처음 점수 {score0:.2f}) → PARK_APPROACH')
-        self.park_seek = False
-        self.start_park_approach(score0, odom0)
+        self.get_logger().warn(f'우회전 뒤 주차 표지판 발견 (x={xr:.2f}, h={hr:.3f}, 점수 {obj.score:.2f}) → PARK_APPROACH')
+        self.start_park_approach()
+        self.park_seen = (now, xr, hr)
 
     def watch_strafe_park(self, obj, now):
         """옆이동 중: 가까이(크게) 보이는 park 상자의 가로 위치를 기억 (멀리 건너편 표지판·배경은 높이로 거름)."""
@@ -662,22 +663,36 @@ class DriveNode(Node):
         # 커브 깜빡이처럼 오른쪽 노랑 점멸 (D 의 LED 노드가 TURN RIGHT 처리, 끝나면 TURN OFF)
         self.start_maneuver(steps, led='TURN RIGHT')
 
-    def start_park_approach(self, score=None, odom0=None):
-        """PARK_APPROACH: 차선을 안 보고 똑바로 park_plan_m 만큼 (odom0 부터 셈) → PARK_STRAFE.
-        score 가 없으면(브리지 PARKING) PARK_FORWARD_M."""
+    def start_park_approach(self):
+        """PARK_APPROACH: 차선을 안 보고 똑바로, park 상자가 충분히 커지면(PARK_NEAR_H) 그 자리에서 PARK_FORWARD_M 더 → PARK_STRAFE."""
         self.no_left_until = 0.0
         self.right_sign_pending = None    # 주차가 우선
         self.park_seek = False
-        self.park_plan_m = C.PARK_FORWARD_M if score is None else self.park_forward_for_score(score)
-        self.park_start_odom = self.odom_m if odom0 is None else odom0
-        self.get_logger().warn(f'주차: {self.park_plan_m:.2f}m 직진 (점수 {score if score is not None else "-"}) → 옆이동')
+        self.park_near = False
+        self.park_seen = None
+        self.park_start_odom = self.odom_m
         self.set_state(PARK_APPROACH)
 
     def park_approach(self, now):
-        """주차 직진. 처음 본 순간부터 간 거리(명령 속도로 셈)가 park_plan_m 이 되면 옆이동."""
-        if self.odom_m - self.park_start_odom >= self.park_plan_m:
-            self.get_logger().warn(f'주차 직진 {self.odom_m - self.park_start_odom:.2f}m 끝 → 오른쪽 옆이동 '
-                                   f'(표지판 x ≤ {C.PARK_STRAFE_STOP_X:.2f} 까지)')
+        """주차 다가가기 → 도착 자리에서 45cm 더 → 옆이동. 거리는 명령 속도로 센 odom_m."""
+        moved = self.odom_m - self.park_start_odom
+        if not self.park_near:
+            seen = self.park_seen
+            reason = None
+            if seen is not None and seen[2] >= C.PARK_NEAR_H and seen[1] >= C.PARK_NEAR_MIN_X:
+                reason = f'표지판 h={seen[2]:.3f} x={seen[1]:.2f}'
+            elif seen is not None and seen[1] >= C.PARK_LOST_EDGE_X and now - seen[0] > C.PARK_LOST_SEC:
+                reason = f'오른쪽 끝(x={seen[1]:.2f})에서 {now - seen[0]:.1f}초 안 보임'
+            elif moved >= C.PARK_APPROACH_MAX_M:
+                reason = f'상한 {C.PARK_APPROACH_MAX_M:.2f}m'
+            if reason is not None:
+                self.get_logger().warn(f'주차 표지판 도착 ({reason}, {moved:.2f}m 옴) → {C.PARK_FORWARD_M:.2f}m 더 직진')
+                self.park_near = True
+                self.park_start_odom = self.odom_m
+                moved = 0.0
+        if self.park_near and moved >= C.PARK_FORWARD_M:
+            self.get_logger().warn(f'주차 직진 끝 → 오른쪽 옆이동 (표지판 x ≤ {C.PARK_STRAFE_STOP_X:.2f} 또는 '
+                                   f'{C.PARK_STRAFE_M:.2f}m)')
             self.park_strafe_seen = None
             self.set_state(PARK_STRAFE)
             return Twist()
