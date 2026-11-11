@@ -76,10 +76,28 @@ class LatestFrame:
             return self.jpeg, self.count
 
 
+# 화면 페이지: 1초마다 Pi 프로그램이 살아 있는지 물어보고, 대답이 2번 연속 없으면
+# (Pi에서 Ctrl+C로 끔) 영상을 지우고 창을 스스로 닫는다. 닫기가 막힌 창이면 "꺼졌어요" 안내만 남는다.
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>로봇팔 카메라</title>
 <style>body{{margin:0;background:#111;color:#ddd;font-family:sans-serif;text-align:center}}
-img{{max-width:100vw;max-height:92vh}}</style></head>
-<body><div>로봇팔 카메라 (끄려면 Pi 터미널에서 Ctrl+C)</div><img src="/stream?k={token}"></body></html>"""
+img{{max-width:100vw;max-height:92vh}} #off{{display:none;margin-top:30vh;font-size:20px}}</style></head>
+<body><div id="top">로봇팔 카메라 (끄려면 Pi 터미널에서 Ctrl+C)</div><img id="cam" src="/stream?k={token}">
+<div id="off">카메라 프로그램이 꺼졌어요. 이 창은 닫아도 돼요.</div>
+<script>
+let miss = 0;
+setInterval(async () => {{
+  try {{
+    const c = new AbortController(); setTimeout(() => c.abort(), 800);
+    const r = await fetch("/alive?k={token}", {{cache: "no-store", signal: c.signal}});
+    miss = r.ok ? 0 : miss + 1;
+  }} catch (e) {{ miss += 1; }}
+  if (miss >= 2) {{
+    document.getElementById("cam").remove(); document.getElementById("top").remove();
+    document.getElementById("off").style.display = "block";
+    window.close();
+  }}
+}}, 1000);
+</script></body></html>"""
 
 
 def make_handler(source):
@@ -99,6 +117,11 @@ def make_handler(source):
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+            elif url.path == "/alive":                # 화면 페이지가 "아직 켜져 있어?" 물어보는 곳
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
             elif url.path == "/stream":
                 self.send_response(200)
                 self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")

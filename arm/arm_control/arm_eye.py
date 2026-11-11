@@ -132,6 +132,28 @@ def find_ball_in(frame):
     return m["m10"] / m["m00"], m["m01"] / m["m00"], area
 
 
+def basket_center_in(frame):
+    """사진 한 장에서 '바구니를 맞출 기준점'. 돌려주는 값: (x, y, "box"/"ball") 또는 None
+
+    1) 바구니 상자(회색 네모, find_basket_in)를 찾았고 그 안에 반쪽 공이 있으면 → 상자 가운데 ("box")
+    2) 상자를 못 찾으면 → 반쪽 공 가운데 ("ball", 예전 방식)
+    반쪽 공은 바구니 안에서 굴러다녀서, 공에만 맞추면 놓는 자리가 공이 치우친 만큼 흔들린다.
+    (2026-11-10 한 번 빼 봤다가 다시 씀: 불안정했던 건 상자 인식이 아니라 보정 기준이 놓는 자세와 어긋나서였음)
+    """
+    ball = find_ball_in(frame)
+    if ball is None:
+        return None
+    if cfg.BASKET_CENTER_BY_BOX:
+        box = find_basket_in(frame)
+        if box is not None:
+            cx, cy, corners = box
+            x1, y1 = corners[:, 0].min(), corners[:, 1].min()
+            x2, y2 = corners[:, 0].max(), corners[:, 1].max()
+            if x1 <= ball[0] <= x2 and y1 <= ball[1] <= y2:      # 공이 든 상자일 때만
+                return cx, cy, "box"
+    return ball[0], ball[1], "ball"
+
+
 def _ball_box(frame, found):
     """공 가운데를 중심으로 한 BALL_BOX_PX 크기 네모 (x1, y1, x2, y2) — 화면 밖은 잘라 낸다"""
     h, w = frame.shape[:2]
@@ -151,18 +173,31 @@ def basket_color_in(frame):
     return color
 
 
-def basket_fill_in(frame, color):
-    """공 주변 네모 안을 color("red"/"blue")가 차지하는 비율 (0~1). 공이 안 보이면 None.
-    공을 넣기 전·후를 비교해서 들어갔는지 본다 (들어가면 그 색이 늘어난다)."""
-    found = find_ball_in(frame)
-    if found is None:
-        return None
-    x1, y1, x2, y2 = _ball_box(frame, found)
-    roi = frame[y1:y2, x1:x2]
-    hsv = cv2.cvtColor(cv2.GaussianBlur(roi, (5, 5), 0), cv2.COLOR_BGR2HSV)
-    ranges = vision_cfg.RED_RANGES if color == "red" else vision_cfg.BLUE_RANGES   # B의 색 범위
-    mask = color_mask(hsv, ranges)
-    return cv2.countNonZero(mask) / float(mask.size)
+def _color_ranges(color):
+    """"red"/"blue" → B의 색 범위"""
+    return vision_cfg.RED_RANGES if color == "red" else vision_cfg.BLUE_RANGES
+
+
+def basket_area_in(frame, color, spot):
+    """spot(화면 x, y)을 가운데로 한 고정 네모(LOADED_BOX_PX) 안에서 color 가 차지하는 넓이 (픽셀 수).
+    넣기 전·후에 '같은 spot' 으로 재서 비교한다 (공을 넣어도 네모가 따라 움직이지 않게)."""
+    h, w = frame.shape[:2]
+    half = cfg.LOADED_BOX_PX // 2
+    x, y = int(spot[0]), int(spot[1])
+    roi = frame[max(0, y - half):min(h, y + half), max(0, x - half):min(w, x + half)]
+    hsv = cv2.cvtColor(blur_color(roi), cv2.COLOR_BGR2HSV)
+    return cv2.countNonZero(color_mask(hsv, _color_ranges(color)))
+
+
+def ball_area_in(frame, color):
+    """사진 전체에서 color 공(가장 큰 덩어리)의 넓이 (픽셀²). 없으면 0.
+    집기 확인용: 공을 쥐고 들어 올리면 카메라에 가까워져 크게 보인다."""
+    hsv = cv2.cvtColor(blur_color(frame), cv2.COLOR_BGR2HSV)
+    mask = cv2.morphologyEx(color_mask(hsv, _color_ranges(color)), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    blobs, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not blobs:
+        return 0
+    return int(max(cv2.contourArea(b) for b in blobs))
 
 
 def draw_basket(frame, found):
@@ -178,12 +213,23 @@ def draw_basket(frame, found):
     return out
 
 
-def annotate_basket(frame):
+def annotate_basket(frame, status=None, car_ball=None):
     """실시간 화면용: 바구니 안 공(가운데 점·주변 네모)과 색을 그린 복사본과 찾은 결과를 돌려준다.
+    status: 화면 아래에 쓸 지금 단계 (예: "WAIT CAR"). run_mission 이 정해 준다.
+    car_ball: B의 자동차 감지(car_detect)가 찾은 반쪽 공 (색, x, y, 반지름). 있으면 하늘색 동그라미 + CAR.
     (글자는 OpenCV 가 한글을 못 그려서 영어로 쓴다)"""
     found = find_ball_in(frame)
-    out = draw_basket(frame, None)               # 집게 영역(노란 네모)만 그린다
+    box = find_basket_in(frame) if (found is not None and cfg.BASKET_CENTER_BY_BOX) else None
+    out = draw_basket(frame, box)                # 바구니 상자(초록 네모·가운데 점), 집게 영역(노란 네모)
     h, w = out.shape[:2]
+    if car_ball is not None:
+        _color, x, y, r = car_ball
+        cv2.circle(out, (int(x), int(y)), int(r) + 6, (255, 255, 0), 3)
+        cv2.putText(out, "CAR", (int(x) - 25, max(int(y - r) - 12, 50)), cv2.FONT_HERSHEY_SIMPLEX, 0.9,
+                    (255, 255, 0), 2)
+    if status:
+        cv2.rectangle(out, (0, h - 34), (w, h), (0, 0, 0), -1)
+        cv2.putText(out, status, (8, h - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
     cv2.drawMarker(out, (w // 2, h // 2), (255, 255, 255), cv2.MARKER_CROSS, 20, 1)   # 화면 가운데
     if found is None:
         text, color = "BALL: NOT FOUND", (0, 0, 255)
@@ -212,9 +258,14 @@ class BallEye:
         self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)   # 카메라가 옛 화면을 쌓아 두지 않게
         skip_warmup(self.cap)
         self.view = view
+        # 실시간 화면에 함께 그릴 것 (run_mission 이 바꿔 준다)
+        self.status = None        # 지금 단계 글자 (예: "WAIT CAR")
+        self.car_ball = None      # 자동차 감지로 찾은 반쪽 공 (색, x, y, 반지름)
+        self.last_found_by = None  # 마지막 find("basket") 이 상자("box")로 찾았는지 공("ball")으로 찾았는지
         self._lock = threading.Lock()
         self._frame = None
         self._count = 0                            # 지금까지 읽은 화면 수 (새 화면인지 구분)
+        self.last_vote_frames = []                 # 마지막 색 투표에 쓴 사진 (넣기 전 넓이를 잴 때 다시 씀)
         self._running = True
         self._thread = threading.Thread(target=self._read_loop, daemon=True)
         self._thread.start()
@@ -231,7 +282,7 @@ class BallEye:
                 self._frame = frame
                 self._count += 1
             if self.view is not None and time.time() - last_view > 0.1:
-                out, _found = annotate_basket(frame)
+                out, _found = annotate_basket(frame, self.status, self.car_ball)
                 self.view.update(out)
                 last_view = time.time()
 
@@ -258,24 +309,30 @@ class BallEye:
 
     def _locate(self, target, frame):
         """사진 한 장에서 target("basket" / "red" / "blue")의 화면 위치 (x, y). 없으면 None"""
+        """사진 한 장에서 target("basket" / "red" / "blue")의 화면 위치 (x, y, 어떻게 찾았는지). 없으면 None"""
         if target == cfg.BASKET_TARGET:
-            found = find_ball_in(frame)          # 바구니는 그 안의 공(빨강/파랑)으로 찾는다
-            return None if found is None else (found[0], found[1])
+            return basket_center_in(frame)       # 바구니 상자 가운데, 못 찾으면 그 안의 공
         ball = detect_balls(frame).get(target.upper())   # B 코드는 "RED"/"BLUE" 로 돌려준다
-        return None if ball is None else (ball[0], ball[1])
+        return None if ball is None else (ball[0], ball[1], "ball")
 
-    def find(self, target):
-        """target 의 화면 위치 (x, y). 여러 장을 찍어 가운데값을 쓴다. 절반 넘게 못 찾으면 None"""
-        time.sleep(cfg.CAMERA_SETTLE_SEC)   # 팔이 멈춘 뒤 흔들림이 가라앉을 때까지
-        xs, ys = [], []
-        for frame in self.frames(cfg.CAMERA_FRAMES):
-            pos = self._locate(target, frame)
-            if pos is not None:
-                xs.append(pos[0])
-                ys.append(pos[1])
-        if len(xs) <= cfg.CAMERA_FRAMES // 2:
+    def find(self, target, settle=None, only_box=False):
+        """target 의 화면 위치 (x, y). 여러 장을 찍어 가운데값을 쓴다. 절반 넘게 못 찾으면 None
+        바구니는 상자로 찾은 사진이 절반을 넘으면 그 사진들만 쓴다 (상자 가운데와 공 가운데를 섞지 않게)
+        settle: 사진 찍기 전 기다릴 시간 (기본 CAMERA_SETTLE_SEC)
+        only_box: True 면 상자로 찾은 사진만 쓴다 (절반을 못 넘으면 None). 맞추기 도중 기준이 바뀌지 않게"""
+        time.sleep(cfg.CAMERA_SETTLE_SEC if settle is None else settle)   # 팔이 멈춘 뒤 흔들림이 가라앉을 때까지
+        found = [pos for pos in (self._locate(target, f) for f in self.frames(cfg.CAMERA_FRAMES)) if pos is not None]
+        boxes = [pos for pos in found if pos[2] == "box"]
+        if only_box:
+            if len(boxes) <= cfg.CAMERA_FRAMES // 2:
+                return None
+            found = boxes
+        if len(found) <= cfg.CAMERA_FRAMES // 2:
             return None
-        return statistics.median(xs), statistics.median(ys)
+        if len(boxes) > cfg.CAMERA_FRAMES // 2:
+            found = boxes
+        self.last_found_by = "box" if found is boxes else "ball"   # 출력용
+        return statistics.median(p[0] for p in found), statistics.median(p[1] for p in found)
 
     def read_basket_color(self):
         """바구니 안 반쪽 공의 색을 여러 장 보고 정한다: "red" / "blue" / None(확실하지 않음).
@@ -283,23 +340,46 @@ class BallEye:
         None 이면 공을 집지 않는다 (틀린 공을 넣으면 -20).
         """
         time.sleep(cfg.CAMERA_SETTLE_SEC)
-        results = [basket_color_in(frame) for frame in self.frames(vision_cfg.VOTE_FRAMES)]
+        frames = self.frames(vision_cfg.VOTE_FRAMES)
+        # 투표에 쓴 사진을 남겨 둔다: 바로 이어서 '넣기 전 넓이'를 잴 때 사진을 새로 찍지 않고 쓴다 (약 0.4초 절약)
+        self.last_vote_frames = frames
+        results = [basket_color_in(frame) for frame in frames]
         final = decide_color(results)
         print(f"[eye] 바구니 공 색 투표: 빨강 {results.count('RED')}, 파랑 {results.count('BLUE')}, "
               f"모름 {results.count(None)} → {final}")
         return COLOR_NAME.get(final)
 
-    def basket_fill(self, color):
-        """바구니 안을 color 가 차지하는 비율 (여러 장의 가운데값). 절반 넘게 못 재면 None"""
+    def basket_area(self, color, spot=None, frames=None):
+        """바구니 안 공 둘레 고정 네모 안의 color 넓이 (여러 장의 가운데값).
+        돌려주는 값: (넓이, spot). 못 재면 (None, None)
+
+        spot 을 안 주면 (넣기 전): 지금 보이는 바구니 안 공 자리를 찾아 spot 으로 쓴다.
+        spot 을 주면 (넣은 뒤): 그 자리 그대로 잰다 → 넣기 전·후가 같은 곳을 비교한다.
+        frames: 이미 찍어 둔 사진 (예: 색 투표 사진). 주면 기다리거나 새로 찍지 않는다.
+                팔이 그 사진을 찍은 자리에서 움직이지 않았을 때만 준다.
+        """
+        if frames:
+            frames = frames[-cfg.CAMERA_FRAMES:]     # 가장 최근 사진만 (새로 찍을 때와 같은 장수)
+        else:
+            time.sleep(cfg.CAMERA_SETTLE_SEC)
+            frames = self.frames(cfg.CAMERA_FRAMES)
+        if spot is None:
+            found = [f for f in (find_ball_in(frame) for frame in frames) if f is not None]
+            if len(found) <= cfg.CAMERA_FRAMES // 2:
+                return None, None
+            spot = (statistics.median(f[0] for f in found), statistics.median(f[1] for f in found))
+        if not frames:
+            return None, None
+        area = statistics.median(basket_area_in(frame, color, spot) for frame in frames)
+        return int(area), spot
+
+    def ball_area(self, color):
+        """화면에 보이는 color 공의 넓이 (여러 장의 가운데값). 화면을 못 읽으면 None"""
         time.sleep(cfg.CAMERA_SETTLE_SEC)
-        values = []
-        for frame in self.frames(cfg.CAMERA_FRAMES):
-            fill = basket_fill_in(frame, color)
-            if fill is not None:
-                values.append(fill)
-        if len(values) <= cfg.CAMERA_FRAMES // 2:
+        frames = self.frames(cfg.CAMERA_FRAMES)
+        if not frames:
             return None
-        return statistics.median(values)
+        return int(statistics.median(ball_area_in(frame, color) for frame in frames))
 
     def close(self):
         self._running = False

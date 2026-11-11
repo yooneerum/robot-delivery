@@ -107,15 +107,26 @@ def _solve(q, goal, joints, keep_tilt, iterations=10):
     return q
 
 
-def nudge(raw, delta):
+def nudge(raw, delta, keep_tilt=True):
     """그리퍼 끝을 delta (m) 만큼 옮긴 새 관절 원시값 {1..4: raw}. 못 풀면 None
 
     1) 관절 1~4 로 위치 + 기울기를 함께 맞춘다
     2) 어떤 관절이 범위 끝을 넘으면 그 관절은 끝에 고정하고, 나머지로 위치만 맞춘다 (기울기는 조금 바뀜)
        예) 공 위로 들어 올릴 때 손목(4번)이 범위 끝(3178)에 닿는다 — 2026-11-09 계산
+    keep_tilt=False: 처음부터 위치만 맞추고 기울기는 자유롭게 둔다 (관절 4개로 움직임이 가장 작은 답).
+       예) 멀리 뻗은 바구니 놓는 자세에서 8cm 위로: 기울기를 지키면 3cm 까지만, 풀면 −70° → −53° 로 8cm — 2026-11-10 계산
     """
     rads = {j: raw_to_rad(j, raw[j]) for j in (1, 2, 3, 4, 5)}
     goal = _features(rads) + np.array([delta[0], delta[1], delta[2], 0.0])
+    if not keep_tilt:
+        q = _solve(rads, goal, MOVE_JOINTS, keep_tilt=False, iterations=40)
+        for jid in MOVE_JOINTS:
+            low, high = _rad_range(jid)
+            if not (low - 1e-3 <= q[jid] <= high + 1e-3):
+                return None
+        if np.linalg.norm((_features(q) - goal)[:3]) > 1e-3:
+            return None
+        return {j: rad_to_raw(j, q[j]) for j in MOVE_JOINTS}
     q = _solve(rads, goal, MOVE_JOINTS, keep_tilt=True)
 
     over = []

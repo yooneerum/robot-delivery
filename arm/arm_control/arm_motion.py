@@ -73,8 +73,12 @@ class Arm:
     def __init__(self, port=cfg.PORT, eye=None):
         # eye: 공을 찾는 카메라 (arm_eye.BallEye). 없으면 티칭한 위치 그대로 집는다
         self.eye = eye
+        # 마지막으로 잰 확인 값 (쥠 부하·카메라 넓이, 들어감 넓이). 반복 시험(repeat_test.py)이 기록한다
+        self.last = {}
+        # 맞추기(center_on)에서 가장 가까웠던 자리. 못 맞췄을 때 거기서 다시 시작한다
+        self.center_best = None
         # 연결할 때 모터 6개가 모두 응답하는지 확인한다 (안 되면 RobotError)
-        self.bot = Robot(port, speed=cfg.SPEED_NORMAL)
+        self.bot = Robot(port, speed=cfg.SPEED_NORMAL, accel=cfg.ACCEL)
         # 토크 켜기: SDK가 '목표 = 지금 위치'를 먼저 써서 팔이 튀지 않는다
         self.bot.torque(True)
         print(f"[arm] 연결됨: {port}, 토크 켜짐")
@@ -104,23 +108,56 @@ class Arm:
         precise=False: '지나가는' 이동. 목표 근처(PASS_TOLERANCE_DEG)에 오면 바로 다음 동작 (시간 절약)
         tolerance    : 기다릴 각도를 직접 정할 때 (카메라로 볼 자리는 1° 정도)
         """
-        # SDK 의 go_pose 는 끝값을 그대로 쓰므로, 같은 일을 하는 SDK 내부 함수를 직접 부른다
-        self.bot._move_positions(targets, speed)
+        t0 = time.time()
+        self._send_together(targets, speed)
         if tolerance is None:
             tolerance = cfg.PRECISE_TOLERANCE_DEG if precise else cfg.PASS_TOLERANCE_DEG
-        if not self.bot.wait_until_settled(tolerance_deg=tolerance, timeout=cfg.MOVE_TIMEOUT_SEC):
+        if not self.bot.wait_until_settled(tolerance_deg=tolerance, timeout=cfg.MOVE_TIMEOUT_SEC,
+                                           still_sec=cfg.SETTLE_STILL_SEC):
             # 아직 움직이는 중이면 처짐 보정을 하지 않는다 (움직이는 관절을 더 밀면 지나침)
             print(f"[arm] 경고: '{label}' 에 {cfg.MOVE_TIMEOUT_SEC}초 안에 도착하지 못했습니다")
             return
         if precise and cfg.SAG_CORRECTION:
-            self._fix_sag(targets)
+            t1 = time.time()
+            rounds = self._fix_sag(targets)
+            # 정밀 동작 시간 기록 (어디서 오래 걸리는지 보려고 — 2026-11-10 공 집기·놓기가 각각 약 4초)
+            print(f"[arm]   ⏱ '{label}' 도착 {t1 - t0:.1f}초 + 처짐 보정 {rounds}번 {time.time() - t1:.1f}초")
+
+    def _send_together(self, targets, speed):
+        """모든 관절이 '같이 출발해서 같이 도착' 하도록 관절마다 속도를 나눠 보낸다.
+
+        SDK(_move_positions)는 모든 관절에 같은 속도를 줘서, 조금만 움직일 관절(손목)은 먼저 도착하고
+        많이 움직일 관절(어깨·팔꿈치)은 나중에 도착한다. 그 사이 팔 모양이 엉뚱해져
+        공을 운반할 때 '고개를 숙였다가 다시 드는' 모습으로 자동차에 걸렸다 (2026-11-10 실기).
+        → 가장 많이 움직이는 관절은 speed 그대로, 나머지는 움직일 거리에 비례해 느리게 보낸다.
+        """
+        if speed is None:
+            speed = self.bot.speed
+        if not cfg.SYNC_JOINTS:
+            self.bot._move_positions(targets, speed)
+            return
+        now = self.bot.positions()
+        dist = {j: abs(p - now[j]) for j, p in targets.items() if now.get(j) is not None}
+        far = max(dist.values(), default=0)
+        if far <= 0 or len(dist) < len(targets):            # 위치를 못 읽은 관절이 있으면 예전 방식
+            self.bot._move_positions(targets, speed)
+            return
+        self.bot._require_locked(list(targets))
+        for j in targets:
+            # 0 은 서보가 '최대 속도' 로 알아들으므로 최소값을 둔다
+            self.bot._set_speed(j, max(cfg.SYNC_MIN_SPEED, round(speed * dist[j] / far)))
+        goals = {j: self.bot._clamp(j, p) for j, p in targets.items()}
+        self.bot._goals = goals                              # wait_until_settled 가 이 목표를 기다린다
+        self.bot.driver.set_all_positions(goals)
 
     def _fix_sag(self, targets):
         """처짐 보정: 목표보다 덜 간 관절은 모자란 만큼 목표를 더 넘겨 보낸다.
 
         예) 목표 2191, 실제 2217 (26 덜 감) → 2191 - 26 = 2165 를 보내면 실제가 2191 근처에 선다.
+        돌려주는 값: 실제로 보정한 횟수 (0 이면 이미 충분히 가까웠음)
         """
         goals = dict(targets)
+        rounds = 0
         for _ in range(cfg.SAG_ROUNDS):
             now = self.bot.positions()
             changed = False
@@ -137,9 +174,11 @@ class Arm:
                     goals[joint] = new_goal
                     changed = True
             if not changed:
-                return
+                return rounds
             self.bot._move_positions(goals, cfg.SPEED_SLOW)
-            self.bot.wait_until_settled(timeout=3)
+            self.bot.wait_until_settled(timeout=3, still_sec=cfg.SETTLE_STILL_SEC)
+            rounds += 1
+        return rounds
 
     def _pose_targets(self, name, edge_margin=0.0):
         """저장한 자세 → 관절 1~5 의 목표 위치(원시값). 끝값은 edge_margin 만큼 안쪽으로"""
@@ -157,28 +196,104 @@ class Arm:
     # ── 1.4 카메라로 가운데 맞추기 (바구니, 필요하면 공) ─────────────
     #   target = "basket" 또는 공 색("red"/"blue")
     #   자세 이름: above_<target>(보는 자리), <target>(놓는·집는 자리)
-    def shifted_targets(self, name, shift, target):
+    def shifted_targets(self, name, shift, target, relax_tilt=False):
         """저장한 자세에 '옮김'(몸통, 뻗기)을 더한 관절 목표 위치
 
         몸통: 1번 관절 원시값에 더한다 (좌우)
         뻗기: 그리퍼 끝을 수평으로 앞(+)/뒤(-)로 이만큼 (m) 옮긴다. 높이·기울기는 그대로 (arm_kinematics 계산)
               '앞' = 받침에서 above_<target> 의 그리퍼 끝 쪽 수평 방향 (보는 자세와 놓는 자세에 같은 방향을 쓴다)
+        relax_tilt: 기울기를 지킨 채로 다 못 뻗으면, 기울기를 풀어서라도 끝까지 뻗는다 (공을 놓는 자세에만 쓴다).
+              자동차가 멀리 서면 놓는 자세는 기울기를 지킨 채 +3cm 도 못 뻗었다. 기울기를 풀면 +15cm 까지 된다
+              (2026-11-10 계산: +5cm −70°→−56°, +10cm −39°). 보는 자세에는 쓰지 않는다 (카메라 보는 각도가 바뀌면 맞추기가 틀어짐).
         """
         base_shift, reach = shift
         targets = self._pose_targets(name)
         if reach:
             forward, _left, _up = kin.directions(self._pose_targets(f"above_{target}"))
-            moved = kin.nudge(targets, forward * reach)
-            if moved is None:
-                print(f"[arm] 경고: '{name}' 을 {reach * 100:+.1f}cm 뻗을 수 없어 뻗기 없이 갑니다")
-            else:
+            # 끝까지부터 조금씩 줄여 가며, '닿는 데까지 가장 멀리' 뻗는다.
+            #   같은 거리에서는 기울기를 지키는 쪽을 먼저, 안 되면 (relax_tilt) 기울기를 풀어 손목(4번)까지 쓴다.
+            # (예전에는 끝까지 못 가면 기울기를 지킨 채 3/4 → 1/2 로 뚝 줄여서, +15cm 바구니에 +7.5cm 만 뻗어
+            #  공이 바구니 앞에 떨어졌다. 손목을 쓰면 +14cm 까지 닿는다 — 2026-11-10 반복 시험·계산)
+            ways = (True, False) if relax_tilt else (True,)
+            for part in cfg.REACH_PARTS:
+                moved = None
+                for keep_tilt in ways:
+                    moved = kin.nudge(targets, forward * reach * part, keep_tilt=keep_tilt)
+                    if moved is not None:
+                        break
+                if moved is None:
+                    continue
                 targets.update(moved)
+                if not keep_tilt:
+                    print(f"[arm] '{name}' 을 {reach * part * 100:+.1f}cm 뻗으려고 그리퍼 기울기를 풉니다 (팔이 닿는 한계)")
+                if part < 1.0:
+                    print(f"[arm] 경고: '{name}' 을 {reach * 100:+.1f}cm 다 뻗을 수 없어 "
+                          f"닿는 데까지 {reach * part * 100:+.1f}cm 만 뻗습니다 (팔이 닿는 한계)")
+                break
+            else:
+                print(f"[arm] 경고: '{name}' 을 {reach * 100:+.1f}cm 뻗을 수 없어 뻗기 없이 갑니다")
         targets[1] += round(base_shift)
         return targets
 
-    def go_shifted(self, name, shift, target, speed=cfg.SPEED_NORMAL, precise=True, tolerance=None):
+    def place_pose(self, color=None):
+        """color 공을 바구니에 놓는 자세 이름: basket_<색> 이 있으면 그것, 없으면 basket.
+        빨강·파랑은 그리퍼에 물리는 자리가 달라서, 같은 자세로 놓으면 한쪽 색만 바구니 벽 위에 놓였다
+        (2026-11-10 영상: 파랑은 가운데, 빨강은 앞쪽 벽 위) → 색마다 따로 다듬을 수 있게 한다."""
+        basket = cfg.BASKET_TARGET
+        if color is not None and self.has_pose(f"{basket}_{color}"):
+            return f"{basket}_{color}"
+        return basket
+
+    def place_targets(self, place, shift):
+        """공을 놓는 관절 목표: 놓는 자세(place)에 '옮김'을 더하고, PLACE_LOWER_M 만큼 수직으로 더 내린다.
+        내리지 못하면(팔이 안 닿음) 저장한 높이 그대로 놓는다."""
+        targets = self.shifted_targets(place, shift, cfg.BASKET_TARGET, relax_tilt=True)
+        if cfg.PLACE_LOWER_M > 0:
+            down = [0.0, 0.0, -cfg.PLACE_LOWER_M]
+            moved = kin.nudge(targets, down) or kin.nudge(targets, down, keep_tilt=False)
+            if moved is None:
+                print(f"[arm] 경고: {cfg.PLACE_LOWER_M * 100:.1f}cm 더 내릴 수 없어 저장한 높이에서 놓습니다")
+            else:
+                targets.update(moved)
+        return targets
+
+    def drop_above_targets(self, shift, place=None):
+        """바구니 놓는 자세(place, '옮김' 적용)의 수직으로 DROP_LIFT_M 위 관절 목표. 팔이 안 닿으면 None.
+        여기서 똑바로 내려가 놓으면 쥔 공이 바구니 벽에 비스듬히 걸리지 않는다.
+        place: 놓는 자세 이름 (basket / basket_red / basket_blue). 안 주면 basket"""
+        basket = cfg.BASKET_TARGET
+        targets = self.shifted_targets(place or basket, shift, basket, relax_tilt=True)
+        # 1) 그리퍼 기울기를 지킨 채 올라가 본다
+        # 2) 팔을 멀리 뻗으면 손목이 한계에 걸려 못 올라간다 → 기울기를 풀고 올라간다
+        #    (기울기를 지키려다 실패하면 예전 낮은 길로 가서, 공을 든 채 자동차에 걸렸다 — 2026-11-10)
+        # 3) 그래도 안 되면 3/4, 1/2 높이라도
+        for part in (1.0, 0.75, 0.5):
+            for keep_tilt in (True, False):
+                up = kin.nudge(targets, [0.0, 0.0, cfg.DROP_LIFT_M * part], keep_tilt=keep_tilt)
+                if up is None:
+                    continue
+                if part < 1.0:
+                    print(f"[arm] 경고: 바구니 위 {cfg.DROP_LIFT_M * 100:.0f}cm 까지는 팔이 닿지 않아 "
+                          f"{cfg.DROP_LIFT_M * part * 100:.0f}cm 위로 갑니다")
+                targets.update(up)
+                return targets
+        return None
+
+    def go_drop_above(self, shift, speed=cfg.SPEED_NORMAL, place=None, tolerance=None):
+        """바구니 바로 위(놓는 자세 place 의 수직 위)로 간다. 팔이 안 닿아 못 가면 False
+        tolerance: 목표 몇 ° 안에 오면 다음 동작으로 넘어갈지 (기본 PASS_TOLERANCE_DEG)"""
+        targets = self.drop_above_targets(shift, place)
+        if targets is None:
+            print(f"[arm] 경고: 바구니 {cfg.DROP_LIFT_M * 100:.0f}cm 위는 팔이 닿지 않아 바로 위를 거치지 않습니다")
+            return False
+        print(f"[arm] 이동: 바구니 바로 위 {cfg.DROP_LIFT_M * 100:.0f}cm (몸통 {shift[0]:+.0f}, 뻗기 {shift[1] * 100:+.1f}cm)")
+        self._go_targets(targets, speed, "바구니 바로 위", precise=False, tolerance=tolerance)
+        return True
+
+    def go_shifted(self, name, shift, target, speed=cfg.SPEED_NORMAL, precise=True, tolerance=None,
+                   relax_tilt=False):
         print(f"[arm] 이동: {name} (몸통 {shift[0]:+.0f}, 뻗기 {shift[1] * 100:+.1f}cm)")
-        self._go_targets(self.shifted_targets(name, shift, target), speed, name, precise, tolerance)
+        self._go_targets(self.shifted_targets(name, shift, target, relax_tilt), speed, name, precise, tolerance)
 
     def center_on(self, target, start=NO_SHIFT):
         """above_<target> 에서 카메라로 target 을 보며, 목표 화면 위치에 오도록 팔을 옮긴다.
@@ -201,50 +316,115 @@ class Arm:
             return None
         # 몸통(원시값)과 뻗기(m)는 크기 단위가 많이 달라서, 비율을 고칠 때는 비슷한 크기로 맞춰 계산한다
         scale = np.array([100.0, 0.04])          # 몸통 100 ≈ 뻗기 4cm 를 같은 '1' 로 본다
+        # 기준 비율: teach_camera 로 잰 값 (없으면 지금 저장된 값). 맞추다 고친 비율이 이것과 너무 다르면 쓰지도 저장하지도 않는다
+        # (2026-11-10 밤: 빨라진 팔이 멈출 때 흔들린 화면으로 고쳐져 몸통 비율이 2.7배, 위아래가 48배로 망가져 저장됐다
+        #  → 맞추기가 엉뚱한 방향으로 가서 6번 → 12번으로 늘었다)
+        J_ref = np.array(setting.get("jacobian_ref", setting["jacobian"]), dtype=float)
+
+        def change_from_ref(M):
+            """기준 비율과 얼마나 다른지 (0 = 같음, 1 = 기준만큼 다름). 단위를 맞춘 행렬로 잰다"""
+            return float(np.linalg.norm((M - J_ref) * scale) / np.linalg.norm(J_ref * scale))
 
         shift = np.array(start, dtype=float)
         gain = cfg.CENTER_GAIN
         prev_seen = prev_err = None
         prev_move = None
+        prev_edge = False
         stuck = 0                                   # 한계에 걸린 채 오차가 줄지 않은 횟수
         best = None                                 # 가장 가까웠던 (오차 크기, 옮김)
-        for step in range(1, cfg.CENTER_MAX_STEPS + 1):
-            seen = self.eye.find(target)
+        self.center_best = None                     # 못 맞췄을 때 다시 시작할 '가장 가까웠던 자리' (locate_basket 이 씀)
+        # 바구니를 한 번 '상자'로 찾으면 이 맞추기가 끝날 때까지 상자 기준만 쓴다
+        # (2026-11-10 실기: 중간에 '공 가운데'로 바뀌면 목표가 50~100px 달라져 왔다 갔다 하거나 22~29px 에서 멈췄다)
+        box_locked = False
+        prev_how = None
+        for step in range(1, cfg.CENTER_MAX_STEPS_IMPROVING + 1):
+            seen = self.eye.find(target, settle=cfg.CENTER_SETTLE_SEC, only_box=box_locked)   # 흔들림이 가라앉은 화면으로 잰다
+            if seen is None and box_locked:
+                for _ in range(cfg.CENTER_BOX_RETRIES):           # 상자가 안 보인 사진은 버리고 다시 찍는다
+                    seen = self.eye.find(target, settle=0.0, only_box=True)
+                    if seen is not None:
+                        break
+                if seen is None:
+                    print("[arm] 상자가 잠깐 안 보여 이번만 바구니 안 공 기준으로 봅니다")
+                    seen = self.eye.find(target, settle=0.0)
             if seen is None:
                 print(f"[arm] 카메라에 {target} 이(가) 안 보입니다")
                 return None
+            how_now = getattr(self.eye, "last_found_by", None)
+            if target == cfg.BASKET_TARGET and how_now == "box":
+                box_locked = True
+            same_basis = prev_how is None or how_now == prev_how   # 지난번과 같은 기준(상자/공)으로 쟀는지
+            prev_how = how_now
             seen = np.array(seen, dtype=float)
             err = seen - np.array([tx, ty])            # 목표에서 벗어난 픽셀
             if best is None or np.abs(err).max() < best[0]:
                 best = (float(np.abs(err).max()), shift.copy())
-            print(f"[arm] 맞추기 {step}: {target} 화면 위치 ({seen[0]:.0f}, {seen[1]:.0f}), 벗어남 ({err[0]:+.0f}, {err[1]:+.0f})")
+                self.center_best = (float(shift[0]), float(shift[1]))
+            # ① 화면 끝에 걸쳐 보이는지 (그러면 보이는 부분의 가운데만 재져서 위치가 틀리다)
+            w, h = cfg.FRAME_SIZE
+            m = cfg.CENTER_EDGE_PX
+            at_edge = seen[0] < m or seen[0] > w - m or seen[1] < m or seen[1] > h - m
+            how = {"box": " [상자 가운데]", "ball": " [공 가운데]"}.get(getattr(self.eye, "last_found_by", None), "")
+            print(f"[arm] 맞추기 {step}: {target} 화면 위치 ({seen[0]:.0f}, {seen[1]:.0f}){how}, "
+                  f"벗어남 ({err[0]:+.0f}, {err[1]:+.0f}){'  [화면 끝]' if at_edge else ''}")
 
-            # 방금 옮긴 만큼 화면이 실제로 얼마나 움직였는지 보고 비율(J)을 고친다 (Broyden 방법)
-            # → 보정값이 틀려도 왔다 갔다 하지 않고 금방 맞는다 (2026-11-09: 몸통 비율이 2배 틀려 189초 걸림)
-            if prev_move is not None:
+            improving = False
+            # 기준(상자/공)이 바뀐 사진은 지난번과 비교할 수 없으므로 비율 고치기·이동량 조절을 건너뛴다
+            if prev_move is not None and same_basis:
+                # 방금 옮긴 만큼 화면이 실제로 얼마나 움직였는지 보고 비율(J)을 고친다 (Broyden 방법)
+                # → 보정값이 틀려도 왔다 갔다 하지 않고 금방 맞는다 (2026-11-09: 몸통 비율이 2배 틀려 189초 걸림)
+                # 화면 끝에서 잰 위치는 틀리므로, 그 위치가 낀 이동으로는 비율을 고치지 않는다
                 moved_px = seen - prev_seen
                 dq = prev_move / scale                     # 비슷한 크기로 맞춘 이동량
-                if np.linalg.norm(dq) > 0.2:               # 너무 작게 움직였으면 잡음이 커서 쓰지 않는다
+                if np.linalg.norm(dq) > 0.2 and not at_edge and not prev_edge:   # 너무 작게 움직였으면 잡음이 커서 쓰지 않는다
                     Js = J * scale                         # 같은 단위로 맞춘 비율
                     Js_new = Js + np.outer(moved_px - Js @ dq, dq) / (dq @ dq)
                     J_new = Js_new / scale
-                    # 방향이 뒤집히거나 거의 0 이 되는 이상한 값이면 버린다
-                    if abs(np.linalg.det(J_new)) > 1e-9 and np.sign(np.linalg.det(J_new)) == det_sign:
+                    # 방향이 뒤집히거나 거의 0 이 되거나, 기준 비율과 너무 다른 이상한 값이면 버린다
+                    if abs(np.linalg.det(J_new)) > 1e-9 and np.sign(np.linalg.det(J_new)) == det_sign \
+                            and change_from_ref(J_new) <= cfg.CENTER_J_MAX_CHANGE_USE:
                         J = J_new
-                # 오차가 충분히 줄지 않았으면 (넘쳐서 반대로 갔으면) 다음에는 덜 옮긴다
-                if np.linalg.norm(err) > 0.7 * np.linalg.norm(prev_err):
-                    gain = max(0.3, gain * 0.5)
+                now, before = np.linalg.norm(err), np.linalg.norm(prev_err)
+                improving = now < cfg.CENTER_IMPROVING_RATIO * before
+                passed = float(np.dot(err, prev_err)) < 0    # 목표를 지나쳐 반대쪽으로 넘어갔는지
+                if passed or now > before:
+                    # 지나쳤거나 오차가 커졌으면 다음에는 덜 옮긴다
+                    gain = max(cfg.CENTER_GAIN_MIN, gain * 0.5)
+                elif not at_edge and not prev_edge:
+                    # ② 같은 쪽에서 다가가는 중이면 줄였던 이동량을 다시 늘린다
+                    #    (예전에는 0.3 으로 줄어든 채 한 번에 8px 씩만 다가가다 6번이 끝났다 — 2026-11-10)
+                    gain = min(cfg.CENTER_GAIN, gain * cfg.CENTER_GAIN_UP)
 
-            if abs(err[0]) <= cfg.CENTER_TOLERANCE_PX and abs(err[1]) <= cfg.CENTER_TOLERANCE_PX:
-                # 맞춘 비율을 저장해 두면 다음번에는 처음부터 정확하다
-                if not np.allclose(J, J_saved):
-                    setting["jacobian"] = J.tolist()
-                    save_camera_setting(target, setting)
-                    print(f"[arm] 보정 비율을 실제 움직임에 맞춰 고쳐 저장했습니다: {np.round(J, 2).tolist()}")
+            # 첫 화면에서 이미 충분히 가까우면(CENTER_ACCEPT_PX 안) 더 맞추지 않고 바로 넘어간다
+            # (B 제안 #46. 화면 끝에 걸친 경우는 위치가 틀릴 수 있어 넘어가지 않는다)
+            if step == 1 and not at_edge and np.abs(err).max() <= cfg.CENTER_ACCEPT_PX:
+                print(f"[arm] 첫 화면에서 이미 가깝습니다 (오차 {np.abs(err).max():.0f}px ≤ {cfg.CENTER_ACCEPT_PX}px) → 바로 씁니다")
                 return float(shift[0]), float(shift[1])
 
+            if abs(err[0]) <= cfg.CENTER_TOLERANCE_PX and abs(err[1]) <= cfg.CENTER_TOLERANCE_PX:
+                # 맞춘 비율을 저장해 두면 다음번에는 처음부터 정확하다. 단, 기준 비율과 많이 다르면 저장하지 않는다
+                if not np.allclose(J, J_saved):
+                    diff = change_from_ref(J)
+                    if diff <= cfg.CENTER_J_MAX_CHANGE_SAVE:
+                        setting["jacobian"] = J.tolist()
+                        save_camera_setting(target, setting)
+                        print(f"[arm] 보정 비율을 실제 움직임에 맞춰 고쳐 저장했습니다: {np.round(J, 2).tolist()} "
+                              f"(기준과 차이 {diff:.0%})")
+                    else:
+                        print(f"[arm] 고친 보정 비율이 기준과 {diff:.0%} 달라서 저장하지 않습니다 (흔들린 화면 때문일 수 있음)")
+                return float(shift[0]), float(shift[1])
+
+            # ③ 기본 횟수(CENTER_MAX_STEPS)를 다 썼으면, 오차가 줄어드는 중일 때만 더 맞춘다
+            #    (예전에는 거의 다 와 가는데도 6번에서 버리고 처음부터 다시 둘러봐 13초쯤 더 걸렸다 — 2026-11-10)
+            if step >= cfg.CENTER_MAX_STEPS:
+                if not improving or step >= cfg.CENTER_MAX_STEPS_IMPROVING:
+                    break
+                print(f"[arm] 오차가 줄어드는 중이라 계속 맞춥니다 ({step + 1}/{cfg.CENTER_MAX_STEPS_IMPROVING})")
+
             # 화면 오차를 없애는 (몸통, 뻗기) 변화량: J · 변화량 = -오차 를 푼다
-            move = np.linalg.solve(J, -err) * gain
+            # ① 화면 끝에 걸쳐 있으면 절반만 옮겨 일단 화면 안쪽으로 데려온다
+            step_gain = min(gain, cfg.CENTER_EDGE_GAIN) if at_edge else gain
+            move = np.linalg.solve(J, -err) * step_gain
             new_shift = shift + move
             # 너무 멀리 가지 않게 제한 (잘못 인식해도 엉뚱한 곳으로 안 가게)
             wanted = new_shift.copy()
@@ -259,7 +439,7 @@ class Arm:
                     return None
             else:
                 stuck = 0
-            prev_move, prev_seen, prev_err = new_shift - shift, seen, err
+            prev_move, prev_seen, prev_err, prev_edge = new_shift - shift, seen, err, at_edge
             shift = new_shift
             # 카메라로 볼 자리라 0.5° 안까지 기다린다 (처짐 보정은 하지 않음 — 카메라가 직접 맞추므로)
             self.go_shifted(f"above_{target}", (shift[0], shift[1]), target, cfg.CENTER_SPEED,
@@ -272,7 +452,7 @@ class Arm:
             self.go_shifted(f"above_{target}", (best[1][0], best[1][1]), target, cfg.CENTER_SPEED,
                             precise=False, tolerance=cfg.PRECISE_TOLERANCE_DEG)
             return float(best[1][0]), float(best[1][1])
-        print(f"[arm] {cfg.CENTER_MAX_STEPS}번 맞춰도 목표에 못 들어왔습니다")
+        print(f"[arm] 맞추기를 끝냈지만 목표에 못 들어왔습니다 (가장 가까웠던 오차 {best[0]:.0f}px)")
         return None
 
     def locate_basket(self):
@@ -290,7 +470,7 @@ class Arm:
             return NO_SHIFT
 
         # 둘러볼 자리: ① 지난번에 바구니를 찾은 자리 (자동차는 보통 비슷한 곳에 선다 → 둘러보기 시간 절약)
-        #              ② 티칭 자리 → 뻗기 줄마다 몸통을 가운데 → 좌우로 점점 크게
+        #              ② 뻗기 줄마다 몸통을 오른쪽 끝 → 왼쪽 끝으로 (자동차가 오른쪽에서 들어온다)
         spots = [(base, reach) for reach in cfg.BASKET_SEARCH_REACH for base in cfg.BASKET_SEARCH_BASE]
         last = (load_camera_setting(target) or {}).get("last_shift")
         if last is not None:
@@ -309,6 +489,13 @@ class Arm:
                     continue
                 # 보이는 자리에서부터 가운데 맞추기
                 shift = self.center_on(target, start=offset)
+                if shift is None and self.center_best is not None:
+                    # ③ 못 맞췄어도 바구니는 보였다 → 처음부터 둘러보지 말고 가장 가까웠던 자리에서 한 번 더 맞춘다
+                    retry = self.center_best
+                    print(f"[arm] 가장 가까웠던 자리(몸통 {retry[0]:+.0f}, 뻗기 {retry[1] * 100:+.1f}cm)에서 다시 맞춥니다")
+                    self.go_shifted(f"above_{target}", retry, target, cfg.CENTER_SPEED, precise=False,
+                                    tolerance=cfg.LOOK_TOLERANCE_DEG)
+                    shift = self.center_on(target, start=retry)
                 if shift is not None:
                     self._remember_basket(shift)
                     return shift
@@ -331,11 +518,36 @@ class Arm:
             save_camera_setting(cfg.BASKET_TARGET, setting)
 
     # ── 1.4 공 집기·넣기 ─────────────────────────────────────────────
-    def grip(self, percent):
+    def grip(self, percent, speed=cfg.GRIPPER_SPEED):
         """그리퍼를 percent(0 닫힘 ~ 100 열림)로 움직이고 멈출 때까지 기다린다"""
-        self.bot.gripper(percent, speed=cfg.GRIPPER_SPEED)
-        self.bot.wait_until_settled(timeout=6)
+        self.bot.gripper(percent, speed=speed)
+        self.bot.wait_until_settled(timeout=6, still_sec=cfg.SETTLE_STILL_SEC)   # 공을 쥐면 끝까지 못 가므로 멈추면 끝
         time.sleep(cfg.GRIP_WAIT_SEC)
+
+    # ── A+4 모터 온도 감시 (기록·경고만) ─────────────────────────────
+    def check_temps(self, when=""):
+        """모터 6개 온도(℃)를 읽어 한 줄로 기록하고, TEMP_WARN_C 이상이면 경고한다.
+        상차를 멈추지는 않는다. 돌려주는 값: 가장 높은 온도 (못 읽으면 None)"""
+        if not cfg.TEMP_CHECK:
+            return None
+        temps = {}
+        for sid in range(1, 7):
+            try:
+                temps[sid] = self.bot.driver.get_temperature(sid)
+            except Exception:
+                temps[sid] = None          # 한 모터를 못 읽어도 상차는 계속한다
+        known = {sid: t for sid, t in temps.items() if t is not None}
+        if not known:
+            print(f"[온도] {when}: 읽지 못했습니다")
+            return None
+        hottest = max(known, key=known.get)
+        text = " ".join(f"{sid}:{'?' if t is None else t}" for sid, t in temps.items())
+        print(f"[온도] {when}: {text}℃  (가장 높음 {hottest}번 {known[hottest]}℃)")
+        if known[hottest] >= cfg.TEMP_WARN_C:
+            print(f"[온도] 경고: {hottest}번 모터가 {known[hottest]}℃ 입니다 (기준 {cfg.TEMP_WARN_C}℃). "
+                  f"시험 중이면 잠시 쉬게 해 주세요")
+        self.last["temp_max"] = known[hottest]
+        return known[hottest]
 
     def gripper_load(self):
         """그리퍼 모터 부하 (0~1023, 여러 번 읽은 평균). 못 읽으면 None"""
@@ -347,16 +559,38 @@ class Arm:
             time.sleep(0.05)
         return round(sum(values) / len(values)) if values else None
 
-    def holding_ball(self):
-        """그리퍼에 공이 있는지: 공을 쥐고 있으면 모터가 계속 밀어서 부하가 크다"""
+    def holding_ball(self, color=None, seen_before=None):
+        """그리퍼에 공이 있는지 두 가지로 본다. 들어 올린 뒤에 부른다.
+          1) 부하: 공을 쥐고 있으면 모터가 계속 밀어서 부하가 크다
+          2) 카메라: 집기 전(seen_before)보다 그 색 공이 훨씬 크게 보이면 쥐고 올라온 것
+        둘 중 하나라도 '쥠'이면 쥔 것으로 본다 (멀쩡히 쥔 공을 버리지 않게).
+        둘 다 잴 수 없으면 쥔 것으로 본다 (바구니로 가 본다)."""
         if not cfg.GRIP_CHECK:
             return True
         load = self.gripper_load()
-        percent = self.bot.gripper_percent()
-        print(f"[arm] 그리퍼 부하 {load} (쥠 기준 {cfg.GRIP_LOAD_MIN} 초과), 열림 {percent}%")
-        if load is None:
-            return True          # 못 읽으면 바구니로 간다 (괜히 멀쩡한 공을 버리지 않게)
-        return load > cfg.GRIP_LOAD_MIN
+        by_load = None if load is None else load > cfg.GRIP_LOAD_MIN
+        print(f"[arm] 그리퍼 부하 {load} (쥠 기준 {cfg.GRIP_LOAD_MIN} 초과) → "
+              f"{'모름' if by_load is None else ('쥠' if by_load else '빈 손')}")
+
+        by_camera = None
+        if seen_before is not None and seen_before < cfg.GRIP_SEEN_MIN_PX:
+            # 집기 전에 받침대에 공이 안 보였다 → 카메라로는 비교할 수 없어 부하만 믿는다
+            # (빈 받침대에서 헛잡았는데 컵·그리퍼의 색이 4110 으로 잡혀 '쥠'으로 본 적 있음 — 2026-11-10)
+            print(f"[arm] 집기 전 {color} 공이 안 보였습니다 (넓이 {seen_before}) → 카메라 판단은 쓰지 않습니다")
+        elif self.eye is not None and cfg.GRIP_CAMERA_CHECK and color is not None and seen_before is not None:
+            seen_after = self.eye.ball_area(color)
+            if seen_after is not None:
+                need = max(seen_before * cfg.GRIP_SEEN_RATIO, cfg.GRIP_SEEN_MIN_PX)
+                by_camera = seen_after >= need
+                print(f"[arm] 카메라 {color} 공 넓이: 집기 전 {seen_before} → 들어 올린 뒤 {seen_after} "
+                      f"(쥠 기준 {need:.0f} 이상) → {'쥠' if by_camera else '빈 손'}")
+                self.last["grip_seen_after"] = seen_after
+        self.last["grip_load"] = load
+        self.last["grip_seen_before"] = seen_before
+
+        if by_load is None and by_camera is None:
+            return True
+        return bool(by_load) or bool(by_camera)
 
     def load_ball(self, color, basket_shift=None):
         """1.4 공 한 번 싣기: 바구니 위치를 카메라로 찾고 → color 공을 집어 → 바구니에 넣는다.
@@ -371,8 +605,10 @@ class Arm:
         """
         if color not in cfg.BALL_COLORS:
             raise ValueError(f"공 색은 {cfg.BALL_COLORS} 중 하나여야 합니다: {color}")
-        fast, slow = cfg.SPEED_NORMAL, cfg.SPEED_SLOW
+        # fast: 빈손 이동 / carry: 공을 든 이동 (너무 빠르면 공이 흔들려 떨어짐) / slow: 집고·놓는 정밀 동작
+        fast, carry, slow = cfg.SPEED_NORMAL, cfg.SPEED_CARRY, cfg.SPEED_SLOW
         basket = cfg.BASKET_TARGET
+        self.last = {}          # 이번 시도에서 잰 값만 남긴다
 
         # 1) 바구니 찾기: 공을 쥐기 전에 본다 (쥔 공이 카메라를 가리지 않게)
         if basket_shift is None:
@@ -387,6 +623,10 @@ class Arm:
         #    공 위로 가는 동안 그리퍼를 같이 연다 (따로 기다리지 않아 시간 절약)
         self.bot.gripper(cfg.GRIPPER_OPEN, speed=cfg.GRIPPER_SPEED)
         self.go_pose(f"above_{color}", fast, precise=False)
+        # 집기 전 공 크기를 재 둔다 (들어 올린 뒤와 비교해 쥐었는지 본다)
+        seen_before = None
+        if self.eye is not None and cfg.GRIP_CHECK and cfg.GRIP_CAMERA_CHECK:
+            seen_before = self.eye.ball_area(color)
         ball_shift = None
         if cfg.USE_CAMERA_FOR_BALLS:
             ball_shift = self.center_on(color)
@@ -394,44 +634,64 @@ class Arm:
             ball_shift = NO_SHIFT
         self.go_shifted(color, ball_shift, color, slow, precise=True)       # 집는 자리: 정밀
         self.grip(cfg.GRIPPER_CLOSE)
-        self.go_shifted(f"above_{color}", ball_shift, color, fast, precise=False)
+        self.go_shifted(f"above_{color}", ball_shift, color, carry, precise=False)   # 공을 들고 들어 올리기
 
         # 들어 올린 뒤 공이 있는지 확인: 헛잡았으면 바구니에 가지 않는다 (시간 절약)
-        if not self.holding_ball():
+        if not self.holding_ball(color, seen_before):
             print("[arm] 공을 헛잡았습니다. 바구니에 가지 않고 이번 시도를 끝냅니다")
             return False, basket_shift
 
-        # 3) 넣기: 찾아 둔 만큼 옮긴 바구니 위 → 내려가기 → 열기 → 올라오기
-        self.go_shifted(f"above_{basket}", basket_shift, basket, fast, precise=False)
-        self.go_shifted(basket, basket_shift, basket, slow, precise=True)    # 놓는 자리: 정밀
-        self.grip(cfg.GRIPPER_OPEN)
-        # 확인할 자리(바구니 위)로 올라온다: 카메라로 볼 자리라 1° 안까지 기다림
+        # 3) 넣기: 바구니 '바로 위'(놓는 자세의 수직 위) → 똑바로 내려가기 → 열기 → 똑바로 올라오기
+        #    (예전에는 보는 자세(above_basket)에서 놓는 자세로 비스듬히 내려가, 쥔 공이 바구니 벽에 걸렸다 — 2026-11-10)
+        #    놓는 자세는 색마다 따로 있으면 그것을 쓴다 (basket_red / basket_blue, 없으면 basket)
+        place = self.place_pose(color)
+        straight = self.go_drop_above(basket_shift, carry, place)            # 공을 들고 운반
+        if not straight:                                                     # 팔이 안 닿으면 예전 길로
+            self.go_shifted(f"above_{basket}", basket_shift, basket, carry, precise=False)
+        # 놓는 자리: 정밀. 멀면 기울기를 풀어서라도 끝까지 뻗고, PLACE_LOWER_M 만큼 더 내려서 놓는다
+        print(f"[arm] 이동: {place} (몸통 {basket_shift[0]:+.0f}, 뻗기 {basket_shift[1] * 100:+.1f}cm, "
+              f"{cfg.PLACE_LOWER_M * 100:.1f}cm 더 낮게)")
+        self._go_targets(self.place_targets(place, basket_shift), slow, place, precise=True)
+        self.grip(cfg.GRIPPER_OPEN, speed=cfg.GRIPPER_RELEASE_SPEED)        # 공 놓기: 그리퍼만 따로 정한 속도
+        if straight:
+            # 빈 그리퍼로 똑바로 올라온다. 8cm 위에서 멈추지 않고, 거의 다 올라오면 바로 다음 이동으로 이어 간다
+            self.go_drop_above(basket_shift, fast, place, tolerance=cfg.RELEASE_LIFT_TOLERANCE_DEG)
+        # 확인할 자리(바구니 위)로 올라온다. 들어감 확인은 넓은 네모로 보므로 LOOK 보다 덜 기다린다
         self.go_shifted(f"above_{basket}", basket_shift, basket, fast, precise=False,
-                        tolerance=cfg.LOOK_TOLERANCE_DEG)
+                        tolerance=cfg.CHECK_LOOK_TOLERANCE_DEG)
 
         # 바구니 위에 머문다: 들어갔는지 바로 이 자리에서 확인한다 (check_loaded 가 확인 뒤 대기 자세로 간다)
         # (예전에는 대기 자세로 갔다가 확인하러 다시 바구니 위로 와서 5~10초가 더 걸렸다 — 2026-11-09)
         return True, basket_shift
 
     # ── 1.5 들어갔는지 자동 확인 ─────────────────────────────────────
-    def check_loaded(self, color, basket_shift, before):
-        """바구니 위로 가서, 넣기 전(before)보다 그 색이 충분히 늘었으면 True.
-        before: 넣기 전 바구니 안 색 비율 (eye.basket_fill).
+    def check_loaded(self, color, before, spot, ready_if_loaded=True):
+        """바구니 위에서, 넣기 전(before)보다 그 색 넓이가 충분히 늘었으면 True.
+        before, spot: 넣기 전에 eye.basket_area(color) 로 잰 (넓이, 바구니 안 공 화면 자리).
+                      넣은 뒤에도 같은 spot 을 재서 같은 곳을 비교한다.
+        ready_if_loaded: False 면 '들어감'일 때 대기 자세로 가지 않고 그 자리에 둔다
+                         (run_mission 이 결과를 먼저 보내 자동차를 빨리 출발시키고, 그다음 대기 자세로 간다).
+                         '안 들어감'이면 다시 집으러 가야 하므로 언제나 대기 자세로 간다.
         확인할 수 없을 때(바구니가 안 보임 등)는 True 로 본다:
             False 로 보면 이미 들어간 공 위에 공을 또 넣게 되기 때문이다."""
-        if self.eye is None or before is None:
+        if self.eye is None or before is None or spot is None:
             print("[arm] 들어갔는지 확인할 수 없습니다 (카메라 또는 넣기 전 값 없음) → 넣은 것으로 봅니다")
-            self.go_ready(precise=False)
+            if ready_if_loaded:
+                self.go_ready(precise=False)
             return True
         # load_ball 이 이미 바구니 위(확인 자리)에 두고 끝냈으므로 그대로 본다
-        after = self.eye.basket_fill(color)
-        self.go_ready(precise=False)
+        after, _spot = self.eye.basket_area(color, spot)
         if after is None:
-            print("[arm] 넣은 뒤 바구니가 안 보여 확인하지 못했습니다 → 넣은 것으로 봅니다")
-            return True
-        ok = after >= before * cfg.LOADED_MIN_RATIO and after - before >= cfg.LOADED_MIN_DELTA
-        print(f"[arm] 바구니 안 {color} 비율: 넣기 전 {before:.3f} → 넣은 뒤 {after:.3f} → "
-              f"{'들어감' if ok else '안 들어감'}")
+            print("[arm] 넣은 뒤 화면을 읽지 못해 확인하지 못했습니다 → 넣은 것으로 봅니다")
+            ok = True
+        else:
+            gain = after - before
+            ok = gain >= cfg.LOADED_MIN_GAIN_PX
+            self.last.update(loaded_before=before, loaded_after=after, loaded_gain=gain)
+            print(f"[arm] 바구니 안 {color} 넓이: 넣기 전 {before} → 넣은 뒤 {after} ({gain:+d}, "
+                  f"기준 +{cfg.LOADED_MIN_GAIN_PX}) → {'들어감' if ok else '안 들어감'}")
+        if not ok or ready_if_loaded:
+            self.go_ready(precise=False)
         return ok
 
     # ── 1.5 재시도 ───────────────────────────────────────────────────

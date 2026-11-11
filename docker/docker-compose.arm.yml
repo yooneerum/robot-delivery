@@ -8,6 +8,7 @@
 #     켜기:   docker compose -f docker/docker-compose.arm.yml up -d arm-auto
 #     끄기:   docker compose -f docker/docker-compose.arm.yml stop arm-auto     (끈 뒤에는 재부팅해도 다시 안 켜짐)
 #     기록:   docker logs -f arm-auto
+#     화면:   PC 브라우저에서 http://192.168.0.114:8080 (자동차 감지·지금 단계 표시)
 #   주의: arm-auto 가 켜져 있으면 로봇팔·카메라를 쓰고 있어서 다른 스크립트(run_load, teach_* 등)를 실행할 수 없다.
 #         시험·티칭할 때는 먼저 arm-auto 를 끈다.
 
@@ -16,7 +17,9 @@ x-arm-common: &arm-common
   build:
     context: ..                      # 저장소 맨 위 폴더
     dockerfile: docker/Dockerfile.arm
-  image: team/arm:v1.0               # latest 대신 버전 번호 (문제 생기면 이전 버전으로)
+  # latest 대신 버전 번호 (문제 생기면 이전 버전으로: v1.0 은 지우지 않고 Pi 에 남겨 둠)
+  # v1.0 (11-09) 첫 이미지 / v1.1 (11-10 17:15) dev fe8406a = PR #36 상차 안정화 + #37 7% 감지 + #38 통신 + #41 같은 차 두 번 안 싣기 + #42
+  image: team/arm:v1.1
   network_mode: host                 # 자동차 Pi의 ROS 2 노드와 통신하려면 필요
   ipc: host
   environment:
@@ -47,6 +50,8 @@ services:
   arm-auto:
     <<: *arm-common
     container_name: arm-auto
-    command: python3 -u arm/arm_control/scripts/run_mission.py
+    # --view: PC 브라우저에서 http://192.168.0.114:8080 으로 카메라 화면을 본다 (자동차 감지 확인용, 보기만 함)
+    # TODO: 팀 확인 필요 — 경기 중 노트북 연결이 '외부 통신'으로 보일 수 있으면 대회 때는 --view 를 뺀다
+    command: python3 -u arm/arm_control/scripts/run_mission.py --view
     restart: unless-stopped          # 프로그램이 죽어도 다시 켜짐. 사람이 stop 으로 끄면 재부팅해도 꺼진 채로
     stop_grace_period: 30s           # 안전 종료(대기 → 접힌 자세 → 토크 끄기)가 끝날 때까지 기다린다

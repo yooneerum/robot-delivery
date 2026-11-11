@@ -43,8 +43,9 @@ def color_mask(hsv, ranges):
 def detect_color(frame):
     """사진 한 장을 보고 "RED" / "BLUE" / None(모름)과 각 색의 비율을 돌려준다."""
     roi = crop_roi(frame)
-    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)   # 색 판단이 쉬운 HSV 방식으로 바꿈
-    blur = cv2.GaussianBlur(hsv, (5, 5), 0)      # 자잘한 잡티를 흐리게 해서 줄임
+    # 먼저 흐리게 하고(잡티 줄이기) 그다음 HSV로 바꾼다.
+    # 순서가 반대면 빨강의 색상 값 0과 179가 섞여 90~130(파랑 쪽)처럼 엉뚱한 값이 생길 수 있다.
+    blur = cv2.cvtColor(cv2.GaussianBlur(roi, (5, 5), 0), cv2.COLOR_BGR2HSV)
 
     total = blur.shape[0] * blur.shape[1]        # 전체 점(픽셀) 개수
     red_ratio = cv2.countNonZero(color_mask(blur, cfg.RED_RANGES)) / total
@@ -124,18 +125,32 @@ def skip_warmup(cap):
         cap.read()                               # 읽기만 하고 판단에는 안 씀
 
 
+def read_frame(cap):
+    """사진 한 장을 읽는다. 못 읽으면 잠깐 쉬고 다시 시도하고,
+    CAMERA_LOST_SEC 동안 한 장도 못 읽으면 None을 돌려준다 (카메라 끊김)."""
+    give_up = time.time() + cfg.CAMERA_LOST_SEC      # 이 시각까지 못 읽으면 포기
+    while time.time() < give_up:
+        ok, frame = cap.read()
+        if ok:
+            return frame                             # 정상: 사진 돌려줌
+        time.sleep(cfg.CAMERA_RETRY_SEC)             # 잠깐 쉬고 다시 (CPU 아끼기)
+    print(f"카메라에서 {cfg.CAMERA_LOST_SEC}초 동안 사진이 안 와요 (USB 연결 확인)")
+    return None
+
+
 def read_color(cap, save=False):
     """[B+1, B+5] 열려 있는 카메라로 최종 색을 정한다. "RED" / "BLUE" / None(끝내 모름).
     1) VOTE_FRAMES장을 모아 투표한다.
     2) 애매하면 바로 포기하지 않고 UNSURE_EXTRA_SEC초 동안 더 보면서,
        새로 들어온 사진을 포함한 최근 VOTE_FRAMES장으로 다시 투표한다.
+    3) 카메라가 끊겨 사진이 안 오면 None (모르면 공을 안 집는 것과 같게 처리).
     나중에 ROS 노드에서도 이 함수를 그대로 쓴다."""
     results = []
     extra_until = None                           # "더 보기"를 언제까지 할지 (아직 안 시작)
     while True:
-        ok, frame = cap.read()
-        if not ok:
-            continue                             # 한 장 못 읽으면 다음 장
+        frame = read_frame(cap)
+        if frame is None:
+            return None                          # 카메라 끊김 → 모름 (틀린 공을 넣지 않음)
         if save and not results:                 # 첫 장만 저장
             save_snapshot(draw_roi(frame), "color")
         color, r, b = detect_color(frame)
