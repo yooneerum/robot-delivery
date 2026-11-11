@@ -44,7 +44,7 @@
 # A(연주)의 run_mission.py에서 쓰는 법 (카메라는 A의 BallEye가 이미 열어 둔 것을 같이 쓴다):
 #   detector = CarDetector()
 #   detector.learn(eye.frames(LEARN_FRAMES))     ← 대기 자세 + 자동차 없을 때 빈 도로 기억
-#   detector.update(eye.frame())[0]              ← 도착했는지 (1.5초 확인 포함, 한 번 True면 reset() 전까지 True)
+#   detector.update(eye.frame())[0]              ← 도착했는지 (CONFIRM_SEC 확인 포함, 한 번 True면 reset() 전까지 True)
 #   detector.present(eye.frame())                ← 지금 자동차가 있는지 (떠났는지 볼 때)
 #   detector.reset()                             ← 자동차가 떠난 뒤 다음 자동차를 기다리기 전에
 
@@ -55,7 +55,8 @@ import cv2
 import numpy as np
 
 import color_config as color_cfg   # 공 색 범위 (색 인식과 같은 기준)
-from color_detect import BLUE, RED, color_mask, open_camera, save_snapshot, skip_warmup  # 카메라 열기·사진 저장은 색 인식과 같이 쓴다
+from color_detect import (BLUE, RED, color_mask, open_camera, read_frame,  # 카메라 열기·읽기·사진 저장은 색 인식과 같이 쓴다
+                          save_snapshot, skip_warmup)
 
 # ===== 자동차 감지 설정 (실측해서 바꿀 값) =====
 LEARN_FRAMES = 20          # 빈 도로 기준 사진을 만들 때 모을 장수
@@ -448,11 +449,12 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None, result=No
         print(f"빈 도로 기억 중... 카메라 아래에 자동차·손이 없게 해 주세요 ({LEARN_FRAMES}장)")
         frames = []
         while len(frames) < LEARN_FRAMES:
-            ok, f = cap.read()
-            if ok:
-                frames.append(f)
-                if view is not None:
-                    view.update(f)
+            f = read_frame(cap)
+            if f is None:
+                return                              # 카메라 끊김 → 끝냄 (finally에서 정리)
+            frames.append(f)
+            if view is not None:
+                view.update(f)
         det = CarDetector()
         det.learn(frames)
         print("기억 완료. 자동차를 기다립니다 (Ctrl+C로 종료)")
@@ -464,9 +466,9 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None, result=No
         relearn_seen = 0    # 다시 기억한 횟수 (바뀌면 알림)
         gone = 0            # --view: 자동차가 안 보인 장 수 (떠났는지 판단)
         while True:
-            ok, frame = cap.read()
-            if not ok:
-                continue
+            frame = read_frame(cap)
+            if frame is None:
+                break                               # 카메라 끊김 → 끝냄 (finally에서 정리)
             if comm is not None:
                 import rclpy
                 rclpy.spin_once(comm, timeout_sec=0.0)   # 기다리는 동안에도 통신 메시지 처리 (자동차와 계속 서로 보이게)
