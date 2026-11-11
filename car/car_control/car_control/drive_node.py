@@ -17,7 +17,8 @@
         (2026-11-10 밤부터 LANE_RIGHT_TURN = False: 우회전은 아래 바닥 화살표·우회전 표지판 두 경우에만)
   DRIVE --(/car/traffic RED)--> CROSSWALK_APPROACH --(b ≥ CROSSWALK_RED_STOP_B)--> TRAFFIC_STOP --(GREEN)--> DRIVE
         (이미 그보다 가까우면 바로 TRAFFIC_STOP)
-  DRIVE --(/car/arrow RIGHT)--> MANEUVER(ARROW_LEAD_M 직진해 화살표 위로 → 제자리 90°) --> DRIVE
+  DRIVE --(/car/arrow RIGHT)--> 오른쪽 노란 LED 점멸 + 차선 추종으로 회전, ARROW_LED_M 뒤 끔 (ARROW_MANEUVER = False, 2026-11-11)
+        (ARROW_MANEUVER = True 면 예전처럼 MANEUVER(ARROW_LEAD_M 직진해 화살표 위로 → 제자리 45°) --> DRIVE)
   /car/sign RIGHT (DRIVE·횡단보도 다가가기·정지·신호 대기 중) → 기억 → 횡단보도(신호) 정지가 끝나 출발할 때
         MANEUVER(RIGHT_SIGN_AFTER_STOP_M 47cm 직진 → 제자리 SIGN_SPIN_ANGLE 90°) --> DRIVE   (2026-11-11 사용자 결정)
         (기억한 뒤 횡단보도 다가가기 없이 SIGN_LEAD_M 만큼 가면 예전처럼 그 자리에서 90°)
@@ -158,6 +159,7 @@ class DriveNode(Node):
         self.state = WAIT_START
         self.state_since = time.monotonic()
         self.loaded_done = False          # 상차는 한 번만
+        self.arrow_led_off_odom = None    # 바닥 화살표 점멸 중이면 끌 거리(odom_m), 아니면 None
         self.stopped_sent_at = 0.0
         self.crosswalk_ignore_until = 0.0
         self.crosswalk_boxes = []         # (받은 시각, 아래 끝 b) 횡단보도 정지 위치 판단용
@@ -248,6 +250,9 @@ class DriveNode(Node):
         self.maneuver_step_start = time.monotonic()
         self.maneuver_after = after
         self.maneuver_kind = kind
+        if led is None and self.arrow_led_off_odom is not None:
+            self.send_led('TURN OFF')     # 화살표 점멸 중 다른 동작(직진 표지판 등)이 시작되면 끔
+        self.arrow_led_off_odom = None
         self.crosswalk_pending = False
         self.set_state(MANEUVER)
 
@@ -789,6 +794,14 @@ class DriveNode(Node):
         else:
             self.get_logger().warn(f'알 수 없는 arrow: {msg.data!r}')
             return
+        if not C.ARROW_MANEUVER:
+            # 2026-11-11 16:24 뒤 (사용자 결정): 회전은 차선 추종이 노란 선 커브를 따라 부드럽게 함 (15:02·15:20 처럼).
+            # 여기서는 그 방향 노란 LED 만 켜고 ARROW_LED_M 간 뒤 끔 (규정 7: 인식 → 점멸 → 그 방향 주행)
+            self.clear_curve_led()        # 커브 깜빡이가 TURN OFF 를 보내 화살표 점멸을 끄지 않게
+            self.send_led(led)
+            self.arrow_led_off_odom = self.odom_m + C.ARROW_LED_M
+            self.get_logger().warn(f'바닥 화살표 {arrow} → {led} 점멸, 차선 따라 회전 ({C.ARROW_LED_M:.1f}m 뒤 끔)')
+            return
         # 2026-11-10 밤 (사용자 결정): 화살표 위로 직진 → 제자리 ARROW_SPIN_ANGLE(45°) (예전: 0.15m 뒤 반지름 0.13m 로 52° 돌기)
         # 속도 올리기 (2026-11-11): /car/arrow 가 늦게 오는 동안 차선 속도로 더 간 만큼 직진에서 뺌 (0.1 이면 그대로 0.70m)
         lead = max(0.0, C.ARROW_LEAD_M - (self.lane_speed() - C.SPEED_REF) * C.ARROW_LATENCY_SEC)
@@ -872,7 +885,12 @@ class DriveNode(Node):
                 twist.linear.x *= ratio
                 twist.angular.z *= ratio
                 self.get_logger().info('교차로 앞 횡단보도 두 개 → 미리 감속', throttle_duration_sec=1.0)
-            self.update_curve_led(twist, now)
+            if self.arrow_led_off_odom is None:
+                self.update_curve_led(twist, now)
+            elif self.odom_m >= self.arrow_led_off_odom:
+                # 화살표 점멸 끝 (차선 따라 커브를 다 돎)
+                self.arrow_led_off_odom = None
+                self.send_led('TURN OFF')
 
         elif self.state == LOADING:
             # 정지 유지 → 멈춘 뒤 /car/stopped True 반복 전송 → 결과 대기 (상한 시간)

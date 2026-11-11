@@ -147,7 +147,8 @@ ros2 launch car_control car_control.launch.py video:=true
 - 15:20 주행 (`c12a616`): 흔들림 줄어듦 ✅, 횡단보도 5cm 지나침 → b 0.655 (실기 미시험). 안정성 저하 = yolov5 약 3Hz + 0.5초 늦음 (모델 정확도가 아니라 추론 속도 문제)
 - 사용자 결정: 1.5배 되돌려 2배 (차선·동작 0.2, 회전 1.2). 흔들림 수정·횡단보도 b 0.655 유지
 - dev 합침 (빵판 LED #58: Pi 본체에서 `car/car_comm/host/led_gpio_server.py` 먼저 켜기), 새 모델 `traffic_signs_d_rf1` (`model:=`)
-- 16:24 주행: 횡단보도 ✅, 선에 가까움·바닥 우회전 벽 앞 멈칫·주차 섬 밟음 ❌ → `LANE_SETPOINT_X` 60, `STEER_GAIN_EXP` 0.5, 주차 값 14:18 로 (실기 미시험)
+- 16:24 주행: 횡단보도 ✅, 선에 가까움·바닥 우회전 벽 앞 멈칫·주차 섬 밟음 ❌ → `LANE_SETPOINT_X` 60, 주차 값 14:18 로
+- 바닥 우회전 원인은 모델 (원본 모델은 turn_right 를 몰라 차선 추종으로 돌았음) → 화살표는 LED 점멸만, 회전은 차선 추종 (`ARROW_MANEUVER = False`, 사용자 결정). 조향 게인 EXP 는 0 유지 (실기 미시험)
 
 자세한 현재 상태(환경, 원본 분석, 구현 내용, 실기 결과, 할 일, 커밋 기록)는 **`PROGRESS.md`** 에 있다. 작업을 시작할 때 먼저 읽는다.
 
