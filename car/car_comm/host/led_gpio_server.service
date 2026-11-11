@@ -1,0 +1,21 @@
+# 빵판 LED 서버 자동 실행 설정 (D 성완)
+# Pi 전원을 켜면 led_gpio_server.py가 저절로 켜지고, 죽으면 2초 뒤 다시 켜진다.
+# 경기 중 사람이 Pi에 접속해서 켤 필요가 없게 하려는 것 (규정 "로봇 2": 원격 조종 금지)
+#
+# 직접 복사하지 말고 install_led_service.sh로 설치한다 (@SERVER@ 자리에 실제 경로가 들어감)
+
+[Unit]
+Description=Breadboard RGB LED server (car_comm, D)
+After=multi-user.target
+
+[Service]
+Type=simple
+User=pi
+Group=gpio
+ExecStart=/usr/bin/python3 -u @SERVER@
+Restart=on-failure
+RestartSec=2
+KillSignal=SIGTERM
+
+[Install]
+WantedBy=multi-user.target
