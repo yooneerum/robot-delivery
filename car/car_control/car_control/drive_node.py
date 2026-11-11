@@ -234,6 +234,10 @@ class DriveNode(Node):
         """차선 조향(rad/s)에 곱할 값: 차선 속도 ÷ SPEED_REF. 속도가 달라도 커브 반지름이 같게 (0.1 이면 1)."""
         return self.lane_speed() / C.SPEED_REF if C.STEER_SCALE_WITH_SPEED else 1.0
 
+    def steer_gain(self):
+        """차선 PID 게인에 곱할 값: (속도 ÷ SPEED_REF) ** STEER_GAIN_EXP. 한계(steer_scale)보다 덜 키움 (15:02 주행 흔들림)."""
+        return (self.lane_speed() / C.SPEED_REF) ** C.STEER_GAIN_EXP if C.STEER_SCALE_WITH_SPEED else 1.0
+
     def start_maneuver(self, steps, after=DRIVE, led=None, no_left_after=0.0, kind=None):
         self.clear_curve_led()            # 표지판·화살표 깜빡이가 커브 깜빡이보다 우선
         if led:
@@ -1084,7 +1088,9 @@ class DriveNode(Node):
             else:
                 twist.angular.z = C.TURN_RIGHT_ANGULAR
         else:
-            twist.angular.z = k * clamp(self.pid.update(lane_x), -C.PID_OUTPUT_LIMIT, C.PID_OUTPUT_LIMIT)
+            # 게인은 덜 키우고(steer_gain) 한계만 속도에 비례(k) → 흔들림 줄이고 가장 급한 커브 반지름은 그대로
+            twist.angular.z = clamp(self.steer_gain() * self.pid.update(lane_x),
+                                    -k * C.PID_OUTPUT_LIMIT, k * C.PID_OUTPUT_LIMIT)
         hold_x = C.LANE_SETPOINT_X + C.RIGHT_CURVE_HOLD_MARGIN
         self.curve_hold_count = self.curve_hold_count + 1 if lane_x > hold_x else 0
         if C.LANE_RIGHT_TURN and C.RIGHT_CURVE_SPIN and not no_left and lane_x > hold_x:
