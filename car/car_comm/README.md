@@ -60,7 +60,7 @@ ros2 launch car_comm car_comm.launch.py
 ```text
 [컨테이너] led_node (ROS)  ──UDP 쪽지 127.0.0.1:15015──▶  [Pi 본체] host/led_gpio_server.py ──GPIO──▶ 빵판 RGB LED 2개
   /controller/cmd_vel, /led_cmd를 보고                          받은 색으로 켬
-  왼쪽·오른쪽 색을 정함 {"left":[R,G,B], "right":[R,G,B]}       2초간 소식 없으면 둘 다 빨강
+  왼쪽·오른쪽 색을 정함 {"left":[R,G,B], "right":[R,G,B]}       끝나면 LED 끔 (갑자기 죽으면 2초 뒤 빨강)
 ```
 
 배선도
@@ -85,13 +85,14 @@ ros2 launch car_comm car_comm.launch.py
 ```bash
 # 1) Pi 본체 (컨테이너 밖) · 배선 확인: 빨강→초록→파랑→노랑→왼쪽만→오른쪽만
 python3 ~/docker/shared/d_ws/src/car_comm/host/led_gpio_server.py --test
-# 2) Pi 본체 · 서버 켜 두기 (둘 다 빨강이면 정상)
+# 2) Pi 본체 · 서버 켜 두기 (led_node를 켜기 전에는 꺼져 있음)
 python3 ~/docker/shared/d_ws/src/car_comm/host/led_gpio_server.py
 # 3) 컨테이너 · led_node 켜기 (기본 output:=gpio)
 ros2 launch car_comm car_comm.launch.py cmd_vel_topic:=/test_cmd_vel
 # 확장보드 LED로 되돌릴 때: output:=board, 둘 다: output:=both
 ```
 
+- 꺼지는 규칙 (11-11 실기 확인): led_node가 정상 종료(Ctrl+C)하면 `"bye"` 쪽지를 보내 **LED를 끔**. 쪽지 없이 2초 동안 소식이 끊기면(갑자기 죽음) 둘 다 빨강. 서버를 끄면(Ctrl+C·kill) LED를 끄고 핀을 "전기 안 거는 상태"(`pinctrl set ... ip pn`)로 돌려 놓음 — GPIO 5·6은 Pi 기본값이 풀업이라 그냥 두면 오른쪽 LED가 희미하게 켜질 수 있음
 - 보안: 서버는 `127.0.0.1`(Pi 안쪽)에서만 받는다. 같은 와이파이의 노트북은 보낼 수 없다 (원격 조종 금지 규정과도 맞음). 형식이 틀린 쪽지는 버린다.
 
 ## 상차 통신

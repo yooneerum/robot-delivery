@@ -15,7 +15,9 @@
 
 import argparse
 import json
+import signal
 import socket
+import subprocess
 import time
 
 from gpiozero import RGBLED
@@ -48,9 +50,20 @@ def show(left_led, right_led, left, right):
     right_led.color = to_gpiozero(right)
 
 
+def release_pins():
+    # 프로그램이 끝난 뒤에도 LED가 희미하게 켜지지 않게, 핀을 "아무 전기도 안 거는" 상태로 둔다.
+    # (GPIO 5·6은 Pi 기본값이 약한 3.3V(풀업)라서 그냥 두면 오른쪽 LED가 희미하게 켜질 수 있음, 11-11 확인)
+    pins = ",".join(str(p) for p in (*LEFT_PINS.values(), *RIGHT_PINS.values()))
+    try:
+        subprocess.run(["pinctrl", "set", pins, "ip", "pn"], check=True, timeout=3)  # ip=입력, pn=끌어당김 없음
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"핀 정리 실패 (LED가 희미하게 남을 수 있음): {e}")
+
+
 def parse(data):
     # 받은 쪽지 예: {"left": [0, 255, 0], "right": [255, 200, 0]}
-    # 형식이 틀리면 None을 돌려줘서 무시한다.
+    #             {"left": [0, 0, 0], "right": [0, 0, 0], "bye": true}  ← led_node가 정상 종료할 때
+    # 돌려주는 값: (왼쪽 색, 오른쪽 색, 종료 여부). 형식이 틀리면 None → 무시한다.
     if len(data) > 200:                       # 너무 긴 쪽지는 무시
         return None
     try:
@@ -61,8 +74,8 @@ def parse(data):
             if len(c) != 3 or not all(isinstance(v, int) and 0 <= v <= 255 for v in c):
                 return None
             colors.append(tuple(c))
-        return colors
-    except (UnicodeDecodeError, ValueError, KeyError, TypeError):
+        return colors[0], colors[1], msg.get("bye") is True
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
@@ -88,6 +101,12 @@ def main():
     parser.add_argument("--test", action="store_true", help="색을 차례로 켜서 배선 확인")
     args = parser.parse_args()
 
+    # Ctrl+C뿐 아니라 "종료" 신호(kill, 자동 실행 끄기)를 받아도 LED를 끄고 끝나게 한다
+    def stop(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
     # active_high=False 이면 공통 양극 LED (켤 때 핀을 0V로 내림)
     left_led = RGBLED(**LEFT_PINS, active_high=not COMMON_ANODE)
     right_led = RGBLED(**RIGHT_PINS, active_high=not COMMON_ANODE)
@@ -103,17 +122,28 @@ def main():
 
         last_rx = 0.0                     # 마지막으로 쪽지를 받은 시각
         lost = None                       # 끊김 상태를 한 번만 알리려고
-        show(left_led, right_led, RED, RED)   # 처음엔 멈춤 = 빨강 (주행 4)
+        ended = True                      # led_node가 아직 안 켜졌거나 정상 종료함 → LED 꺼 둠
+        show(left_led, right_led, OFF, OFF)
+        print("led_node를 기다리는 중 (LED 꺼짐)")
         while True:
             try:
                 data, _ = sock.recvfrom(256)
-                colors = parse(data)
-                if colors is not None:
-                    show(left_led, right_led, *colors)
-                    last_rx = time.monotonic()
+                got = parse(data)
+                if got is not None:
+                    left, right, bye = got
+                    if bye:                               # led_node가 정상 종료 → 끔
+                        show(left_led, right_led, OFF, OFF)
+                        ended, lost = True, None
+                        print("led_node 종료 → LED 끔")
+                    else:
+                        show(left_led, right_led, left, right)
+                        ended = False
+                        last_rx = time.monotonic()
             except socket.timeout:
                 pass
-            # led_node가 꺼졌으면 마지막 모습(예: 초록)으로 남지 않게 둘 다 빨강
+            if ended:
+                continue                                  # 꺼진 상태 유지
+            # led_node가 갑자기 죽었으면(정상 종료 아님) 초록으로 남지 않게 둘 다 빨강 (주행 4)
             is_lost = time.monotonic() - last_rx > TIMEOUT_SEC
             if is_lost:
                 show(left_led, right_led, RED, RED)
@@ -126,7 +156,8 @@ def main():
         show(left_led, right_led, OFF, OFF)   # Ctrl+C로 끌 때 LED 끄기 (CLAUDE.md 11-4 안전 종료)
         left_led.close()
         right_led.close()
-        print("빵판 LED 서버 종료")
+        release_pins()                        # 끝난 뒤에도 희미하게 켜지지 않게 핀 정리
+        print("빵판 LED 서버 종료 (LED 꺼짐)")
 
 
 if __name__ == "__main__":

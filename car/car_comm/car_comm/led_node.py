@@ -127,9 +127,12 @@ class LedMotionNode(Node):
             self.last_color = color
             self.last_send_time = now
 
-    def send_gpio(self, left, right):
+    def send_gpio(self, left, right, bye=False):
         # 예: {"left": [0, 255, 0], "right": [255, 200, 0]} 를 Pi 본체의 빵판 LED 서버로 보냄
+        # bye=True: "정상 종료"라는 표시 → 서버가 빨강 대신 LED를 끈 채로 둔다
         msg = {"left": list(left), "right": list(right)}
+        if bye:
+            msg["bye"] = True
         try:
             self.udp.sendto(json.dumps(msg).encode("utf-8"), (GPIO_HOST, GPIO_PORT))
         except OSError as e:
@@ -147,7 +150,8 @@ class LedMotionNode(Node):
         if self.use_board:
             self.set_leds(OFF, OFF)
         if self.use_gpio:
-            self.send_gpio(OFF, OFF)
+            for _ in range(3):              # UDP 쪽지는 가끔 빠질 수 있어 3번 보냄
+                self.send_gpio(OFF, OFF, bye=True)
 
 
 def main():
