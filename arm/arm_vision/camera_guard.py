@@ -1,0 +1,85 @@
+# arm/arm_vision/camera_guard.py  ← B 담당
+# 카메라 끊김 감시: 대회용 자동 실행(arm-auto)에서 카메라 사진이 오래 안 오면 프로그램을 끝낸다.
+#
+# 왜 필요한가
+#   - Docker의 restart: unless-stopped 는 "프로그램이 끝났을 때"만 다시 켜 준다.
+#   - 그런데 USB가 잠깐 빠지면 run_mission 은 사진을 영원히 다시 기다리며 멈춘 채 서 있다
+#     → Docker가 보기엔 "살아 있음"이라 다시 켜 주지 않는다.
+#   - 이 부품이 "N초 동안 사진 없음"을 보고 프로그램을 끝내면, Docker가 컨테이너를 다시 켜고
+#     다시 켜질 때 카메라를 새로 연다.
+#
+# 쓰는 법 (A의 run_mission.py 에 넣을 2줄 — 연주님 담당 파일이라 B가 직접 넣지 않음):
+#   guard = CameraGuard()                  # 시작할 때 한 번
+#   frame = guard.check(eye.frame())       # eye.frame() 대신 이렇게. 사진이 오래 안 오면 여기서 끝남
+#
+# 프로그램을 끝낼 때는 SystemExit 를 쓴다 → run_mission 의 finally(대기 자세 → 토크 끄기)가 그대로 실행된다.
+#
+# Pi 시험 (카메라만, 로봇팔 안 움직임):
+#   python3 camera_guard.py        ← 실행 중 카메라 USB를 뽑으면 CAMERA_GIVE_UP_SEC 뒤 끝나야 한다
+
+import time
+
+import color_config as cfg   # CAMERA_GIVE_UP_SEC (몇 초 동안 사진이 없으면 끝낼지)
+
+EXIT_CODE = 3   # 끝날 때 남기는 번호. docker logs·docker inspect 에서 "카메라 때문에 끝남"을 알아보게 (1·0과 구분)
+
+
+class CameraLost(SystemExit):
+    """카메라 끊김으로 프로그램을 끝낼 때 쓰는 신호.
+    SystemExit 의 한 종류라서 except KeyboardInterrupt 로는 잡히지 않고, finally 는 실행된다."""
+
+
+class CameraGuard:
+    def __init__(self, give_up_sec=None, clock=time.monotonic):
+        self.give_up_sec = cfg.CAMERA_GIVE_UP_SEC if give_up_sec is None else give_up_sec
+        self.clock = clock          # 지금 시각을 알려 주는 함수 (시험할 때 가짜 시계로 바꿀 수 있게)
+        self.lost_since = None      # 사진이 처음 안 오기 시작한 시각 (None = 지금은 잘 오는 중)
+
+    def check(self, frame):
+        """사진 한 장을 받아 그대로 돌려준다. 사진이 없으면(None) 끊긴 시간을 잰다.
+        끊긴 지 give_up_sec 를 넘으면 CameraLost 를 일으켜 프로그램을 끝낸다."""
+        now = self.clock()
+        if frame is not None:
+            if self.lost_since is not None:                    # 끊겼다가 돌아옴 → 알려 주고 다시 0부터
+                print(f"카메라 사진이 다시 와요 ({now - self.lost_since:.1f}초 끊겼음)", flush=True)
+            self.lost_since = None
+            return frame
+        if self.lost_since is None:                            # 방금 처음 끊김 → 시각만 적어 둠
+            self.lost_since = now
+            print("카메라 사진이 안 와요. 기다려 봅니다 (USB 연결 확인)", flush=True)
+        elif now - self.lost_since >= self.give_up_sec:        # 너무 오래 끊김 → 끝냄
+            print(f"카메라 사진이 {now - self.lost_since:.0f}초 넘게 안 와요 → 프로그램을 끝냅니다 "
+                  f"(Docker가 다시 켜면 카메라를 새로 엽니다)", flush=True)
+            raise CameraLost(EXIT_CODE)
+        return None
+
+
+def _camera_test():
+    """Pi 시험: 카메라만 열어 사진을 계속 읽는다. USB를 뽑으면 끝나는지 본다."""
+    from color_detect import open_camera, skip_warmup   # 시험 때만 필요 (위에서 가져오면 PC 시험에 cv2가 필요해짐)
+    cap = open_camera()
+    if not cap.isOpened():
+        print("카메라를 열 수 없음 (USB 연결 확인)", flush=True)
+        raise CameraLost(EXIT_CODE)                      # 처음부터 못 열어도 끝냄 → Docker가 다시 시도
+    guard = CameraGuard()
+    print(f"[{time.strftime('%H:%M:%S')}] 카메라 열림. 사진을 읽는 중 (USB를 뽑아 보세요, Ctrl+C로 종료)", flush=True)
+    skip_warmup(cap)
+    count, next_print = 0, time.monotonic() + 2.0
+    try:
+        while True:
+            ok, frame = cap.read()                       # 사진 한 장 읽기 (못 읽으면 ok=False)
+            if guard.check(frame if ok else None) is None:
+                time.sleep(cfg.CAMERA_RETRY_SEC)         # 못 읽었으면 잠깐 쉬고 다시 (CPU 아끼기)
+                continue
+            count += 1
+            if time.monotonic() >= next_print:           # 2초마다 "잘 읽는 중" 표시
+                print(f"사진 {count}장 읽음", flush=True)
+                next_print += 2.0
+    except KeyboardInterrupt:
+        print("종료", flush=True)
+    finally:
+        cap.release()                                    # 카메라 놓아 주기
+
+
+if __name__ == "__main__":
+    _camera_test()
