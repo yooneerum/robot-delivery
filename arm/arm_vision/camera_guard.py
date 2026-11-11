@@ -11,6 +11,7 @@
 # 쓰는 법 (A의 run_mission.py 에 넣을 2줄 — 연주님 담당 파일이라 B가 직접 넣지 않음):
 #   guard = CameraGuard()                  # 시작할 때 한 번
 #   frame = guard.check(eye.frame())       # eye.frame() 대신 이렇게. 사진이 오래 안 오면 여기서 끝남
+#   (선택) startup_notice("run_mission")   # 시작할 때 한 번. Docker가 다시 켰으면 기록에 크게 표시
 #
 # 프로그램을 끝낼 때는 SystemExit 를 쓴다 → run_mission 의 finally(대기 자세 → 토크 끄기)가 그대로 실행된다.
 #
@@ -22,6 +23,34 @@ import time
 import color_config as cfg   # CAMERA_GIVE_UP_SEC (몇 초 동안 사진이 없으면 끝낼지)
 
 EXIT_CODE = 3   # 끝날 때 남기는 번호. docker logs·docker inspect 에서 "카메라 때문에 끝남"을 알아보게 (1·0과 구분)
+
+# 몇 번째 시작인지 적어 두는 파일. 컨테이너 안(/tmp)에 두면 Docker가 같은 컨테이너를 다시 켜도 남아 있고,
+# 컨테이너를 새로 만들면(docker run, compose up 다시 만들기) 사라져서 1번째부터 다시 센다.
+# 저장소 폴더에 두지 않는 이유: Pi 폴더에 남아 git 에 섞이지 않게
+START_COUNT_FILE = "/tmp/camera_guard_starts.txt"
+
+
+def startup_notice(name="프로그램"):
+    """시작할 때 한 번 부른다. 몇 번째 시작인지 세고, 2번째부터는 '다시 켜졌다'고 눈에 띄게 알린다.
+    돌려주는 값: 몇 번째 시작인지 (1 = 처음)"""
+    try:
+        with open(START_COUNT_FILE) as f:
+            count = int(f.read().strip() or 0) + 1   # 지난번 숫자 + 1
+    except (OSError, ValueError):
+        count = 1                                    # 파일이 없거나 이상하면 처음으로 본다
+    try:
+        with open(START_COUNT_FILE, "w") as f:
+            f.write(str(count))
+    except OSError:
+        pass                                         # 적지 못해도 프로그램은 계속 (알림만 못 함)
+    now = time.strftime("%H:%M:%S")
+    if count == 1:
+        print(f"[{now}] {name} 시작", flush=True)
+    else:
+        print("=" * 50, flush=True)
+        print(f"[{now}] {name}이 다시 켜졌어요 ({count}번째 시작, 지난번엔 카메라 끊김 등으로 꺼짐)", flush=True)
+        print("=" * 50, flush=True)
+    return count
 
 
 class CameraLost(SystemExit):
@@ -57,6 +86,7 @@ class CameraGuard:
 def _camera_test():
     """Pi 시험: 카메라만 열어 사진을 계속 읽는다. USB를 뽑으면 끝나는지 본다."""
     from color_detect import open_camera, skip_warmup   # 시험 때만 필요 (위에서 가져오면 PC 시험에 cv2가 필요해짐)
+    startup_notice("카메라 시험")                       # 2번째부터 "다시 켜졌어요" 크게 표시
     cap = open_camera()
     if not cap.isOpened():
         print("카메라를 열 수 없음 (USB 연결 확인)", flush=True)
