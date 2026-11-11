@@ -11,6 +11,8 @@
 2. 덩어리가 둥글어야 한다 (원형도). 사각 표지판 테두리·글자 배경 등을 거른다.
 3. 신호등 몸통: 빨간불이면 불빛 바로 아래(노랑·초록 자리), 초록불이면 바로 위(빨강·노랑 자리)가 어두워야 한다.
    벽·천장의 빨간 물건, 상차 구역 빨간 공(몸통 없음)을 거른다.
+4. 스스로 빛남 (2026-11-11 10:03 추가): 덩어리 안에 거의 하얀(밝기 TL_CORE_V 이상) 부분이 TL_CORE_FRAC 이상.
+   검은 옷 앞의 손을 빨간 불빛으로 본 일이 있어서. 화면 위쪽(사람 손 높이)도 ROI 에서 뺐다.
 
 숫자는 모두 config.py 의 TL_ 로 시작하는 값. 영상 캡처로만 맞춘 값이라 실기에서 로그를 보고 조정한다.
 """
@@ -68,6 +70,13 @@ def find_lamp(rgb, color):
         if yb - ya < 2 or xb - xa < 2:
             continue                       # 몸통 자리가 화면 밖이면 확인 못 함 → 버림
         if float(np.median(gray_v[ya:yb, xa:xb])) > C.TL_HOUSING_MAX_V:
+            continue
+        # 스스로 빛나는지: 켜진 불빛은 가운데가 거의 하얗게 날아감 (영상: 밝기 230 이상이 15~27%).
+        # 2026-11-11 10:03: 검은 옷 앞의 손을 빨간 불빛으로 봄 → 손·피부는 빛을 받기만 해서 이렇게 밝은 부분이 거의 없음
+        fill = np.zeros((h, w), np.uint8)
+        cv2.drawContours(fill, [c + np.array([x0, y0])], -1, 255, -1)
+        inside = gray_v[fill > 0]
+        if inside.size == 0 or np.mean(inside >= C.TL_CORE_V) < C.TL_CORE_FRAC:
             continue
         if best is None or area > best[3]:
             best = (cx / w, cy / h, d, area)
