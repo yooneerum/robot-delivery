@@ -19,13 +19,13 @@
         (이미 그보다 가까우면 바로 TRAFFIC_STOP)
   DRIVE --(/car/arrow RIGHT)--> MANEUVER(ARROW_LEAD_M 직진해 화살표 위로 → 제자리 90°) --> DRIVE
   /car/sign RIGHT (DRIVE·횡단보도 다가가기·정지·신호 대기 중) → 기억 → 횡단보도(신호) 정지가 끝나 출발할 때
-        MANEUVER(RIGHT_SIGN_AFTER_STOP_M 47cm 직진 → 제자리 SIGN_SPIN_ANGLE 85°) --> DRIVE   (2026-11-11 사용자 결정)
-        (기억한 뒤 횡단보도 다가가기 없이 SIGN_LEAD_M 만큼 가면 예전처럼 그 자리에서 85°)
+        MANEUVER(RIGHT_SIGN_AFTER_STOP_M 47cm 직진 → 제자리 SIGN_SPIN_ANGLE 90°) --> DRIVE   (2026-11-11 사용자 결정)
+        (기억한 뒤 횡단보도 다가가기 없이 SIGN_LEAD_M 만큼 가면 예전처럼 그 자리에서 90°)
   신호등: yolov5 /car/traffic + 카메라 사진의 불빛 색 검출(traffic_light_color, 2026-11-11). 빨간 불빛을 사진에서 보면 RED 와 같게,
         yolov5 RED 는 사진에 빨간 불빛이 있을 때만 믿음 (벽 오인식), 빨간 불빛이 보이는 동안 GREEN 무시
   DRIVE --(/car/sign STRAIGHT)--> MANEUVER(STRAIGHT_THROUGH_M 직진) --> DRIVE
         (우회전 표지판으로 돈 뒤 AFTER_RIGHT_NO_LEFT_M 거리 동안은 왼쪽으로 꺾지 않음)
-  DRIVE --(우회전 표지판 뒤 park 점수 ≥ 0.2, 또는 /car/sign PARKING)--> PARK_APPROACH(표지판이 충분히 커질 때까지 직진 → 45cm 더)
+  DRIVE --(우회전 표지판 뒤 park 점수 ≥ 0.2, 또는 /car/sign PARKING)--> PARK_APPROACH(표지판이 충분히 커질 때까지 노란 선 따라감 → 45cm 직진)
         --> PARK_STRAFE(오른쪽 옆이동, park 상자가 화면 왼쪽 x ≤ 0.24 또는 약 45cm 면 정지) --> PARKED (/led_cmd PARKED)
         (둘 다 차선·다른 표지판·횡단보도·신호등을 무시)
 
@@ -399,7 +399,7 @@ class DriveNode(Node):
         elif self.state == DRIVE and now < self.no_left_until:
             state = 'DRIVE(NO LEFT)'
         if self.right_sign_pending is not None and self.state != MANEUVER:
-            state += ' +RIGHT'            # 우회전 표지판 기억 중 (횡단보도 정지 뒤 47cm → 85°)
+            state += ' +RIGHT'            # 우회전 표지판 기억 중 (횡단보도 정지 뒤 47cm → 90°)
         if self.cmd_conflict:
             # 다른 노드도 모터 명령을 보내는 중: 화면의 상태와 차 움직임이 다를 수 있음
             warn = f'CMD_VEL x{len(self.cmd_conflict) + 1}!'
@@ -600,7 +600,7 @@ class DriveNode(Node):
         if sign == 'RIGHT':
             # 2026-11-11 영상(175~187초): 표지판은 잘 인식했지만 CROSSWALK_APPROACH·STOP 중에 와서 무시 → 그냥 지나침.
             # → 다가가는·서 있는 중에도 받아서 기억해 두고, 횡단보도(신호)에서 선 뒤 출발할 때
-            #   RIGHT_SIGN_AFTER_STOP_M(47cm) 직진 → 제자리 SIGN_SPIN_ANGLE(85°) (사용자 결정, 처음 30cm·90°)
+            #   RIGHT_SIGN_AFTER_STOP_M(47cm) 직진 → 제자리 SIGN_SPIN_ANGLE(90°) (사용자 결정, 처음 30cm·90°)
             if (self.state in (DRIVE, CROSSWALK_APPROACH, CROSSWALK_STOP, TRAFFIC_STOP)
                     and self.right_sign_pending is None and self._sign_ready('sign:' + sign)):
                 self.right_sign_pending = now
@@ -627,7 +627,7 @@ class DriveNode(Node):
             self.get_logger().warn(f'알 수 없는 sign: {msg.data!r}')
 
     def start_sign_right(self, lead_m):
-        """우회전 표지판 동작: lead_m 직진 → 제자리 SIGN_SPIN_ANGLE(85°) 오른쪽. 오른쪽 노랑 점멸 (끝나면 TURN OFF)."""
+        """우회전 표지판 동작: lead_m 직진 → 제자리 SIGN_SPIN_ANGLE(90°) 오른쪽. 오른쪽 노랑 점멸 (끝나면 TURN OFF)."""
         self.right_sign_pending = None
         self.right_sign_stopped = False
         self.right_sign_cw = False
@@ -639,7 +639,7 @@ class DriveNode(Node):
         self.park_seek_hits = 0
 
     def after_stop(self, now):
-        """횡단보도·신호 정지(또는 다가가기)가 끝나 DRIVE 로 돌아온 직후. 기억한 우회전 표지판이 있으면 47cm 직진 → 85°."""
+        """횡단보도·신호 정지(또는 다가가기)가 끝나 DRIVE 로 돌아온 직후. 기억한 우회전 표지판이 있으면 47cm 직진 → 90°."""
         if self.state != DRIVE:
             return                        # 빨간불로 신호 대기에 들어감 → 초록 뒤 go_green 에서 다시 부름
         self.last_stop_end_t = now
@@ -665,7 +665,7 @@ class DriveNode(Node):
 
     def start_park_approach(self):
         """PARK_APPROACH: 차선을 안 보고 똑바로, park 상자가 충분히 커지면(PARK_NEAR_H) 그 자리에서 PARK_FORWARD_M 더 → PARK_STRAFE."""
-        self.no_left_until = 0.0
+        # no_left_until 은 그대로 둠: 다가가는 동안 노란 선을 따라가므로 우회전 뒤 왼쪽 갈림길로 빠지지 않게
         self.right_sign_pending = None    # 주차가 우선
         self.park_seek = False
         self.park_near = False
@@ -696,6 +696,18 @@ class DriveNode(Node):
             self.park_strafe_seen = None
             self.set_state(PARK_STRAFE)
             return Twist()
+        if self.park_lane_view():
+            # 다가가기 시작 직후 PARK_APPROACH_LANE_M 만큼만 노란 선을 따라가 길과 나란히 맞춤 (기운 채 직진하지 않게).
+            # 노란 선이 중간에 끊기므로 그 뒤로는 그 방향 그대로 직진 (2026-11-11 사용자)
+            follow = self.lane_follow(now)
+            t = Twist()
+            t.linear.x = C.PARK_APPROACH_SPEED
+            if self.lane_lost:
+                # 선을 놓쳐도 서지 않고 직진 (주차 표지판 쪽으로는 가야 함)
+                self.get_logger().warn('주차 다가가기 중 차선 놓침 → 직진', throttle_duration_sec=1.0)
+            else:
+                t.angular.z = follow.angular.z   # 조향만 씀 (lane_follow 의 마지막 명령 객체는 그대로 둠)
+            return t
         t = Twist()
         t.linear.x = C.PARK_APPROACH_SPEED
         return t
@@ -766,7 +778,7 @@ class DriveNode(Node):
         if (self.state == DRIVE and self.right_sign_pending is not None and not self.right_sign_cw
                 and now - self.right_sign_pending >= sec_for(C.SIGN_LEAD_M, C.NORMAL_SPEED)):
             # 우회전 표지판 뒤 횡단보도 정지가 없었음: 예전처럼 SIGN_LEAD_M 만큼 간 자리에서 돎
-            self.get_logger().warn(f'우회전 표지판 뒤 횡단보도 정지 없이 {C.SIGN_LEAD_M:.2f}m → 제자리 85°')
+            self.get_logger().warn(f'우회전 표지판 뒤 횡단보도 정지 없이 {C.SIGN_LEAD_M:.2f}m → 제자리 90°')
             self.start_sign_right(0.0)
 
         if self.state == WAIT_START:
@@ -864,7 +876,7 @@ class DriveNode(Node):
                     self.get_logger().warn(f'횡단보도 두 개가 함께 안 보임 → 서지 않고 주행 (가까운 b={near})')
                     self.crosswalk_ignore_until = now + C.CROSSWALK_COOLDOWN_SEC
                     self.set_state(DRIVE)
-                    self.after_stop(now)   # 우회전 표지판을 기억 중이면 여기서 47cm → 85°
+                    self.after_stop(now)   # 우회전 표지판을 기억 중이면 여기서 47cm → 90°
 
         elif self.state == CROSSWALK_STOP:
             if self.elapsed() >= C.CROSSWALK_STOP_SEC:
@@ -904,11 +916,16 @@ class DriveNode(Node):
         elif self.state == PARKED:
             pass
 
-        if self.state not in (DRIVE, CROSSWALK_APPROACH):
+        if self.state not in (DRIVE, CROSSWALK_APPROACH) and not self.park_lane_view():
             # 차선 추종이 안 도는 상태에서도 결과 영상(상태 글)을 계속 보냄
             # 2026-11-10: 서 있거나 회전 중이면 영상이 마지막 DRIVE 장면에서 멈춰 상태가 항상 DRIVE 로 보였음
             self.publish_view(now)
         self.publish_cmd(twist)
+
+    def park_lane_view(self):
+        """PARK_APPROACH 에서 차선을 따라가는 중이면 lane_follow 가 결과 영상을 보내므로 publish_view 는 안 함."""
+        return (self.state == PARK_APPROACH and not self.park_near and C.PARK_APPROACH_LANE
+                and self.odom_m - self.park_start_odom < C.PARK_APPROACH_LANE_M)
 
     def publish_view(self, now):
         """차선 계산 없이 카메라 영상에 상태·인식 상자·배터리만 그려 보냄 (구독자 있을 때, 새 프레임만)."""
