@@ -19,7 +19,7 @@
         (이미 그보다 가까우면 바로 TRAFFIC_STOP)
   DRIVE --(/car/arrow RIGHT)--> MANEUVER(ARROW_LEAD_M 직진해 화살표 위로 → 제자리 90°) --> DRIVE
   /car/sign RIGHT (DRIVE·횡단보도 다가가기·정지·신호 대기 중) → 기억 → 횡단보도(신호) 정지가 끝나 출발할 때
-        MANEUVER(RIGHT_SIGN_AFTER_STOP_M 55cm 직진 → 제자리 SIGN_SPIN_ANGLE 85°) --> DRIVE   (2026-11-11 사용자 결정)
+        MANEUVER(RIGHT_SIGN_AFTER_STOP_M 47cm 직진 → 제자리 SIGN_SPIN_ANGLE 85°) --> DRIVE   (2026-11-11 사용자 결정)
         (기억한 뒤 횡단보도 다가가기 없이 SIGN_LEAD_M 만큼 가면 예전처럼 그 자리에서 85°)
   신호등: yolov5 /car/traffic + 카메라 사진의 불빛 색 검출(traffic_light_color, 2026-11-11). 빨간 불빛을 사진에서 보면 RED 와 같게,
         yolov5 RED 는 사진에 빨간 불빛이 있을 때만 믿음 (벽 오인식), 빨간 불빛이 보이는 동안 GREEN 무시
@@ -399,7 +399,7 @@ class DriveNode(Node):
         elif self.state == DRIVE and now < self.no_left_until:
             state = 'DRIVE(NO LEFT)'
         if self.right_sign_pending is not None and self.state != MANEUVER:
-            state += ' +RIGHT'            # 우회전 표지판 기억 중 (횡단보도 정지 뒤 55cm → 85°)
+            state += ' +RIGHT'            # 우회전 표지판 기억 중 (횡단보도 정지 뒤 47cm → 85°)
         if self.cmd_conflict:
             # 다른 노드도 모터 명령을 보내는 중: 화면의 상태와 차 움직임이 다를 수 있음
             warn = f'CMD_VEL x{len(self.cmd_conflict) + 1}!'
@@ -600,7 +600,7 @@ class DriveNode(Node):
         if sign == 'RIGHT':
             # 2026-11-11 영상(175~187초): 표지판은 잘 인식했지만 CROSSWALK_APPROACH·STOP 중에 와서 무시 → 그냥 지나침.
             # → 다가가는·서 있는 중에도 받아서 기억해 두고, 횡단보도(신호)에서 선 뒤 출발할 때
-            #   RIGHT_SIGN_AFTER_STOP_M(55cm) 직진 → 제자리 SIGN_SPIN_ANGLE(85°) (사용자 결정, 처음 30cm·90°)
+            #   RIGHT_SIGN_AFTER_STOP_M(47cm) 직진 → 제자리 SIGN_SPIN_ANGLE(85°) (사용자 결정, 처음 30cm·90°)
             if (self.state in (DRIVE, CROSSWALK_APPROACH, CROSSWALK_STOP, TRAFFIC_STOP)
                     and self.right_sign_pending is None and self._sign_ready('sign:' + sign)):
                 self.right_sign_pending = now
@@ -639,7 +639,7 @@ class DriveNode(Node):
         self.park_seek_hits = 0
 
     def after_stop(self, now):
-        """횡단보도·신호 정지(또는 다가가기)가 끝나 DRIVE 로 돌아온 직후. 기억한 우회전 표지판이 있으면 55cm 직진 → 85°."""
+        """횡단보도·신호 정지(또는 다가가기)가 끝나 DRIVE 로 돌아온 직후. 기억한 우회전 표지판이 있으면 47cm 직진 → 85°."""
         if self.state != DRIVE:
             return                        # 빨간불로 신호 대기에 들어감 → 초록 뒤 go_green 에서 다시 부름
         self.last_stop_end_t = now
@@ -864,7 +864,7 @@ class DriveNode(Node):
                     self.get_logger().warn(f'횡단보도 두 개가 함께 안 보임 → 서지 않고 주행 (가까운 b={near})')
                     self.crosswalk_ignore_until = now + C.CROSSWALK_COOLDOWN_SEC
                     self.set_state(DRIVE)
-                    self.after_stop(now)   # 우회전 표지판을 기억 중이면 여기서 55cm → 85°
+                    self.after_stop(now)   # 우회전 표지판을 기억 중이면 여기서 47cm → 85°
 
         elif self.state == CROSSWALK_STOP:
             if self.elapsed() >= C.CROSSWALK_STOP_SEC:
