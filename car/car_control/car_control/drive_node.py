@@ -122,6 +122,8 @@ class DriveNode(Node):
         self.park_seek = False            # 우회전 표지판으로 돈 뒤: 화면 어디서든 주차 표지판을 찾아 그쪽으로 (PARK_SEEK_AFTER_RIGHT)
         self.park_seek_hits = 0           # 연속으로 본 인식 프레임 수
         self.park_seek_t = -1e9           # 마지막으로 센 인식 프레임 시각
+        self.odom_m = 0.0                 # 지금까지 앞으로 간 거리 (publish_cmd 에서 명령 속도로 셈)
+        self.park_mark_odom = None        # 주차 시작 자리 크기의 park 상자를 처음 본 때의 odom_m
         self.last_light_seen = 0.0       # red/green 상자를 마지막으로 받은 시각 (신호 대기 중 신호등이 화면에 있는지)
         self.traffic_backed = 0.0         # 이번 신호 대기에서 뒤로 간 시간 합
         self.viewed_image = None          # 서 있을 때 결과 영상으로 마지막에 보낸 프레임
@@ -283,8 +285,9 @@ class DriveNode(Node):
             if obj.class_name in ('red', 'green') and obj.score >= C.TRAFFIC_LIGHT_MIN_SCORE:
                 self.last_light_seen = now
             if obj.class_name == 'park' and obj.score >= C.PARK_MIN_SCORE and self.state == PARK_APPROACH:
+                self.mark_park_start(obj, now)
                 self.track_park(obj, now)
-            elif obj.class_name == 'park' and self.park_seek and self.state == DRIVE:
+            elif obj.class_name == 'park' and self.park_seek and self.state in (DRIVE, CROSSWALK_APPROACH):
                 self.seek_park(obj, now)
             if obj.class_name == 'crosswalk' and obj.score >= C.CROSSWALK_B_MIN_SCORE:
                 img_h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
@@ -340,6 +343,22 @@ class DriveNode(Node):
         self.park_best = d
         self.last_park = (now, xr, hr)
 
+    @staticmethod
+    def at_park_start(xr, hr):
+        """park 상자가 주차 시작 자리에서 보이는 크기·위치인지 (사용자가 손으로 놓고 찍은 x 0.85·h 0.073 기준)."""
+        return hr >= C.PARK_ARRIVE_H and abs(xr - C.PARK_TARGET_X) <= C.PARK_ARRIVE_X_TOL
+
+    def mark_park_start(self, obj, now):
+        """다가가는 중 park 상자가 처음으로 시작 자리 크기·위치에 들어온 순간의 주행 거리를 기억.
+        주차 동작의 직진 거리에서 그 뒤 더 간 만큼 뺀다 (인식이 띄엄띄엄 와서 도착 판정이 늦어도 같은 자리에 서게)."""
+        if self.park_mark_odom is not None or obj.score < C.PARK_SEEK_MIN_SCORE:
+            return
+        w = getattr(obj, 'width', 0) or C.SB_IMAGE_WIDTH
+        h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
+        x1, y1, x2, y2 = obj.box
+        if self.at_park_start((x1 + x2) / 2.0 / w, (y2 - y1) / h):
+            self.park_mark_odom = self.odom_m
+
     def seek_park(self, obj, now):
         """우회전 표지판 뒤: 화면 어디에 있든 주차 표지판이 PARK_SEEK_CONFIRM 번 연속 보이면 그 상자부터 따라가며 다가감.
         2026-11-10 17:53 주행: 돈 뒤 표지판이 화면 왼쪽 끝(x≈0.1)에 잡혔는데 브리지는 오른쪽(0.72~0.90)만 받아 그냥 지나침."""
@@ -348,6 +367,15 @@ class DriveNode(Node):
         x1, y1, x2, y2 = obj.box
         xr, hr = (x1 + x2) / 2.0 / w, (y2 - y1) / h
         if obj.score < C.PARK_SEEK_MIN_SCORE or hr < C.PARK_SEEK_MIN_H:
+            return
+        if self.at_park_start(xr, hr):
+            # 이미 주차 시작 자리 (2026-11-11 10:44 영상 203.4초: x≈0.88·h≈0.07 인데 2번째 인식이 2.4초 뒤에야 와서
+            # 다가가기 → 도착까지 약 35cm 더 간 뒤 66cm 직진 → 칸을 지나침). 한 번만 보여도 그 자리에서 바로 주차 동작
+            self.get_logger().warn(f'우회전 뒤 주차 표지판이 시작 자리에 보임 (x={xr:.2f}, h={hr:.2f}, '
+                                   f'점수 {obj.score:.2f}) → 바로 주차 동작')
+            self.park_seek = False
+            self.park_mark_odom = self.odom_m
+            self.start_park_maneuver()
             return
         if now - self.park_seek_t <= 0.05:
             return                        # 같은 인식 프레임의 두 번째 상자 (yolov5 는 물체마다 따로 보냄)
@@ -662,12 +690,22 @@ class DriveNode(Node):
         self.no_left_until = 0.0
         self.right_sign_pending = None    # 주차가 우선
         self.last_park = None             # 다가가기 전에 본 상자(배경 오인식 포함)는 버리고 새로 따라감
+        self.park_mark_odom = None
         self.set_state(PARK_APPROACH)
 
     def start_park_maneuver(self):
         steps = []
-        if C.PARK_FORWARD_M > 0:
-            steps.append((C.PARK_FORWARD_SPEED, 0.0, 0.0, sec_for(C.PARK_FORWARD_M, C.PARK_FORWARD_SPEED)))
+        forward = C.PARK_FORWARD_M
+        if self.park_mark_odom is not None:
+            # 시작 자리를 본 뒤 이미 간 만큼 뺌 (명령 속도로 센 거리)
+            past = self.odom_m - self.park_mark_odom
+            forward = max(0.0, C.PARK_FORWARD_M - past)
+            self.get_logger().warn(f'주차 동작: 시작 자리를 본 뒤 {past:.2f}m 더 감 → 직진 {forward:.2f}m 후 옆이동')
+        else:
+            self.get_logger().warn(f'주차 동작: 직진 {forward:.2f}m 후 옆이동 (시작 자리 상자는 못 봄)')
+        self.park_mark_odom = None
+        if forward > 0:
+            steps.append((C.PARK_FORWARD_SPEED, 0.0, 0.0, sec_for(forward, C.PARK_FORWARD_SPEED)))
         steps.append((0.0, C.PARK_STRAFE_Y, 0.0, sec_for(C.PARK_STRAFE_M, C.PARK_STRAFE_Y)))
         self.start_maneuver(steps, after=PARKED)
 
@@ -1020,6 +1058,7 @@ class DriveNode(Node):
         twist.linear.x = clamp(twist.linear.x, -C.MAX_LINEAR, C.MAX_LINEAR)  # 음수 = 뒤로 (신호등 다시 보기)
         twist.linear.y = clamp(twist.linear.y, -C.MAX_LINEAR, C.MAX_LINEAR)
         twist.angular.z = clamp(twist.angular.z, -C.MAX_ANGULAR, C.MAX_ANGULAR)
+        self.odom_m += max(0.0, twist.linear.x) / C.CONTROL_HZ   # 앞으로 간 거리(m, 명령 속도 기준). 주차 직진 거리 보정용
         self.cmd_pub.publish(twist)
 
     def stop_robot(self):
