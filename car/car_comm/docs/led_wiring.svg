@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="900" viewBox="0 0 960 900">
 <rect width="960" height="900" fill="#ffffff"/>
 <text x="30" y="36" font-family="Malgun Gothic, Noto Sans KR, Apple SD Gothic Neo, sans-serif" font-size="22" font-weight="bold" fill="#222">빵판 삼색(RGB) LED 2개 배선도 — 자동차 Pi (car_comm)</text>
-<text x="30" y="58" font-family="Malgun Gothic, Noto Sans KR, Apple SD Gothic Neo, sans-serif" font-size="13" fill="#555">위에서 내려다본 모습 · 핀 번호는 host/led_gpio_server.py의 LEFT_PINS / RIGHT_PINS와 같음</text>
+<text x="30" y="58" font-family="Malgun Gothic, Noto Sans KR, Apple SD Gothic Neo, sans-serif" font-size="13" fill="#555">차 앞에서 바라본 모습 (좌우가 거울처럼 반대) · 코드: LEFT_PINS=5·6·13, RIGHT_PINS=17·27·22</text>
 <rect x="282" y="92" width="66" height="492" rx="6" fill="#1f2d3d"/>
 <text x="315.0" y="84" font-family="Malgun Gothic, Noto Sans KR, Apple SD Gothic Neo, sans-serif" font-size="13" text-anchor="middle" fill="#222" font-weight="bold">Pi 40핀</text>
 <rect x="294" y="104" width="12" height="12" fill="#ffffff"/>
@@ -218,7 +218,7 @@
 <line x1="559.0" y1="122" x2="572" y2="160" stroke="#999" stroke-width="2"/>
 <line x1="567.0" y1="122" x2="606" y2="160" stroke="#999" stroke-width="2"/>
 <path d="M535.0,124 L535.0,98 A20,20 0 0 1 575.0,98 L575.0,124 Z" fill="#eef1ff" stroke="#99a"/>
-<text x="583.0" y="106" font-family="Malgun Gothic, Noto Sans KR, Apple SD Gothic Neo, sans-serif" font-size="14" font-weight="bold" fill="#222">왼쪽 LED</text>
+<text x="583.0" y="106" font-family="Malgun Gothic, Noto Sans KR, Apple SD Gothic Neo, sans-serif" font-size="14" font-weight="bold" fill="#222">차 오른쪽 LED</text>
 <text x="510" y="212" font-family="Malgun Gothic, Noto Sans KR, Apple SD Gothic Neo, sans-serif" font-size="10" fill="#e53935" font-weight="bold">R</text>
 <text x="544" y="212" font-family="Malgun Gothic, Noto Sans KR, Apple SD Gothic Neo, sans-serif" font-size="10" fill="#000" font-weight="bold">공통</text>
 <text x="578" y="212" font-family="Malgun Gothic, Noto Sans KR, Apple SD Gothic Neo, sans-serif" font-size="10" fill="#2e7d32" font-weight="bold">G</text>
@@ -249,7 +249,7 @@
 <line x1="763.0" y1="122" x2="776" y2="160" stroke="#999" stroke-width="2"/>
 <line x1="771.0" y1="122" x2="810" y2="160" stroke="#999" stroke-width="2"/>
 <path d="M739.0,124 L739.0,98 A20,20 0 0 1 779.0,98 L779.0,124 Z" fill="#eef1ff" stroke="#99a"/>
-<text x="787.0" y="106" font-family="Malgun Gothic, Noto Sans KR, Apple SD Gothic Neo, sans-serif" font-size="14" font-weight="bold" fill="#222">오른쪽 LED</text>
+<text x="787.0" y="106" font-family="Malgun Gothic, Noto Sans KR, Apple SD Gothic Neo, sans-serif" font-size="14" font-weight="bold" fill="#222">차 왼쪽 LED</text>
 <text x="714" y="212" font-family="Malgun Gothic, Noto Sans KR, Apple SD Gothic Neo, sans-serif" font-size="10" fill="#e53935" font-weight="bold">R</text>
 <text x="748" y="212" font-family="Malgun Gothic, Noto Sans KR, Apple SD Gothic Neo, sans-serif" font-size="10" fill="#000" font-weight="bold">공통</text>
 <text x="782" y="212" font-family="Malgun Gothic, Noto Sans KR, Apple SD Gothic Neo, sans-serif" font-size="10" fill="#2e7d32" font-weight="bold">G</text>

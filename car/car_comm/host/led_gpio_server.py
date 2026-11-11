@@ -26,8 +26,10 @@ from gpiozero import RGBLED
 
 # ===== 핀 번호 (BCM 번호 = "GPIO 몇 번". 괄호 안은 Pi 다리의 물리 번호) =====
 # 11-11 chocopi에서 `pinctrl get`으로 아래 핀이 모두 비어 있는 것 확인.
-LEFT_PINS = dict(red=17, green=27, blue=22)    # 왼쪽 LED: 물리 11, 13, 15번 / GND 물리 9 또는 14번
-RIGHT_PINS = dict(red=5, green=6, blue=13)     # 오른쪽 LED: 물리 29, 31, 33번 / GND 물리 30 또는 34번
+# 왼쪽·오른쪽은 "차에 탔을 때(차 뒤에서 앞을 볼 때)" 기준.
+# 11-11 실주행: 우회전(TURN RIGHT)인데 왼쪽이 깜빡임 → 5·6·13번 LED가 차의 왼쪽에 달려 있음 → 서로 바꿈
+LEFT_PINS = dict(red=5, green=6, blue=13)      # 차 왼쪽 LED: 물리 29, 31, 33번
+RIGHT_PINS = dict(red=17, green=27, blue=22)   # 차 오른쪽 LED: 물리 11, 13, 15번
 
 # LED 종류: 가장 긴 다리를 GND(-)에 꽂으면 "공통 음극"(False), 3.3V(+)에 꽂으면 "공통 양극"(True)
 # --test로 켰을 때 색이 반대로(꺼져야 할 때 켜짐) 나오면 True로 바꾼다.
