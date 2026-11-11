@@ -341,6 +341,13 @@ PARK_APPROACH_SPEED = 0.1
 #     노란 선이 중간에 끊기므로 끝까지 따라가지 않음. 선을 놓치면 서지 않고 직진
 PARK_APPROACH_LANE = True
 PARK_APPROACH_LANE_M = 0.30    # TODO: 실측 — 나란히 되기 전에 직진으로 바뀌면 ↑, 선 끊긴 곳까지 따라가 꺾이면 ↓
+# 노란 선은 '평행 확인'용 (사용자: 선 쪽으로 붙으면 안 됨). 선과의 거리(LANE_SETPOINT_X)는 안 보고,
+#   화면 속 선 위치 lane_x 가 변하는 속도(px/초)를 0 으로 만드는 조향만 한다 (나란히 가면 lane_x 가 안 변함)
+#   lane_x 가 커짐(선이 오른쪽으로 옴) = 차가 선 쪽(왼쪽)으로 기움 → 오른쪽으로 꺾음
+PARK_ALIGN_WINDOW_SEC = 0.8    # 이 시간 동안의 lane_x 로 변하는 속도를 구함 (짧으면 흔들림, 길면 늦음)
+PARK_ALIGN_MIN_SAMPLES = 4
+PARK_ALIGN_K = 0.02            # (rad/s) / (px/s). 10° 기울면 대략 8px/s → 0.16 rad/s 어림. 덜 펴지면 ↑, 흔들리면 ↓. TODO: 실측
+PARK_ALIGN_LIMIT = 0.3         # rad/s
 PARK_TRACK_MIN_SCORE = 0.2     # 다가가는 중 이 점수 이상 park 상자 중 가장 큰 것을 봄
 # 도착: 상자 높이 비율 ≥ 이 값 (사진 3 표지판 판 높이 ≈ 0.145, 인식 늦음 감안해 조금 낮춤). TODO: 실측 — 로그 '[주차 다가가기] park h='
 #   너무 일찍 서면 ↑, 지나치면 ↓

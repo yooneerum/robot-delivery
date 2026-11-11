@@ -153,6 +153,7 @@ class DriveNode(Node):
         self.last_follow_twist = Twist()
         self.last_lane_twist = Twist()
         self.last_lane_time = 0.0
+        self.lane_x_hist = []             # [(시각, lane_x)] 최근 차선 위치. 주차 다가가기 평행 맞추기용
 
         # ----- state -----
         self.state = WAIT_START
@@ -670,6 +671,7 @@ class DriveNode(Node):
         self.park_seek = False
         self.park_near = False
         self.park_seen = None
+        self.lane_x_hist = []             # 우회전 전 차선 위치는 버림 (평행 확인은 새로)
         self.park_start_odom = self.odom_m
         self.set_state(PARK_APPROACH)
 
@@ -699,18 +701,33 @@ class DriveNode(Node):
         if self.park_lane_view():
             # 다가가기 시작 직후 PARK_APPROACH_LANE_M 만큼만 노란 선을 따라가 길과 나란히 맞춤 (기운 채 직진하지 않게).
             # 노란 선이 중간에 끊기므로 그 뒤로는 그 방향 그대로 직진 (2026-11-11 사용자)
-            follow = self.lane_follow(now)
+            # 노란 선은 평행 확인용: 선과의 거리는 안 보고 선 위치가 변하는 속도만 0 으로 (선 쪽으로 붙지 않게)
+            self.lane_follow(now)         # 선 검출·결과 영상만 씀. 돌려주는 명령(거리 맞추는 PID)은 안 씀
             t = Twist()
             t.linear.x = C.PARK_APPROACH_SPEED
-            if self.lane_lost:
-                # 선을 놓쳐도 서지 않고 직진 (주차 표지판 쪽으로는 가야 함)
-                self.get_logger().warn('주차 다가가기 중 차선 놓침 → 직진', throttle_duration_sec=1.0)
+            rate = self.lane_x_rate(now)
+            if rate is None:
+                self.get_logger().warn('주차 다가가기: 노란 선이 부족해 평행 확인 못 함 → 직진', throttle_duration_sec=1.0)
             else:
-                t.angular.z = follow.angular.z   # 조향만 씀 (lane_follow 의 마지막 명령 객체는 그대로 둠)
+                t.angular.z = clamp(-C.PARK_ALIGN_K * rate, -C.PARK_ALIGN_LIMIT, C.PARK_ALIGN_LIMIT)
+                self.get_logger().info(f'[주차 평행] 선 위치 변화 {rate:+.1f}px/s → 조향 {t.angular.z:+.2f}',
+                                       throttle_duration_sec=0.5)
             return t
         t = Twist()
         t.linear.x = C.PARK_APPROACH_SPEED
         return t
+
+    def lane_x_rate(self, now):
+        """최근 PARK_ALIGN_WINDOW_SEC 동안 lane_x 의 변하는 속도(px/초, 최소제곱 기울기). 표본이 적으면 None."""
+        pts = [p for p in self.lane_x_hist if now - p[0] <= C.PARK_ALIGN_WINDOW_SEC]
+        if len(pts) < C.PARK_ALIGN_MIN_SAMPLES:
+            return None
+        mt = sum(p[0] for p in pts) / len(pts)
+        mx = sum(p[1] for p in pts) / len(pts)
+        den = sum((p[0] - mt) ** 2 for p in pts)
+        if den <= 1e-6:
+            return None
+        return sum((p[0] - mt) * (p[1] - mx) for p in pts) / den
 
     def park_strafe(self, now):
         """오른쪽 옆이동: 가까운 park 상자 가운데가 PARK_STRAFE_STOP_X 이하(화면 왼쪽)가 되면 정지 → PARKED.
@@ -987,6 +1004,8 @@ class DriveNode(Node):
             self.get_logger().info('빛반사 기준으로 노란 선 찾음', throttle_duration_sec=1.0)
         if lane_x >= 0:
             self.lane_found_since_start = True
+            self.lane_x_hist.append((now, float(lane_x)))
+        self.lane_x_hist = [p for p in self.lane_x_hist if now - p[0] <= C.PARK_ALIGN_WINDOW_SEC]
 
         if self.result_pub.get_subscription_count() > 0:
             self.draw_battery(result, now)
