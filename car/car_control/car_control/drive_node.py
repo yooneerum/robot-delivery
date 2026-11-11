@@ -25,7 +25,7 @@
         yolov5 RED 는 사진에 빨간 불빛이 있을 때만 믿음 (벽 오인식), 빨간 불빛이 보이는 동안 GREEN 무시
   DRIVE --(/car/sign STRAIGHT)--> MANEUVER(STRAIGHT_THROUGH_M 직진) --> DRIVE
         (우회전 표지판으로 돈 뒤 AFTER_RIGHT_NO_LEFT_M 거리 동안은 왼쪽으로 꺾지 않음)
-  DRIVE --(우회전 표지판 뒤 park 점수 ≥ 0.2, 또는 /car/sign PARKING)--> PARK_APPROACH(표지판이 충분히 커질 때까지 노란 선 따라감 → 45cm 직진)
+  DRIVE --(우회전 표지판 뒤 park 점수 ≥ 0.2, 또는 /car/sign PARKING)--> PARK_APPROACH(표지판 옆을 지나가는 방향으로 표지판이 충분히 커질 때까지 → 45cm 직진)
         --> PARK_STRAFE(오른쪽 옆이동, park 상자가 화면 왼쪽 x ≤ 0.24 또는 약 45cm 면 정지) --> PARKED (/led_cmd PARKED)
         (둘 다 차선·다른 표지판·횡단보도·신호등을 무시)
 
@@ -153,7 +153,6 @@ class DriveNode(Node):
         self.last_follow_twist = Twist()
         self.last_lane_twist = Twist()
         self.last_lane_time = 0.0
-        self.lane_x_hist = []             # [(시각, lane_x)] 최근 차선 위치. 주차 다가가기 평행 맞추기용
 
         # ----- state -----
         self.state = WAIT_START
@@ -411,6 +410,10 @@ class DriveNode(Node):
             # park 상자 가운데가 이 세로선 왼쪽으로 가면 옆이동 정지
             tx = int(C.PARK_STRAFE_STOP_X * img.shape[1])
             cv2.line(img, (tx, 0), (tx, img.shape[0]), OVERLAY_PARK_LINE, 1)
+        elif self.state == PARK_APPROACH and not self.park_near and self.park_seen is not None:
+            # 주차 다가가기: 표지판을 둘 목표 가로 위치 (표지판 크기로 정함)
+            tx = int(self.park_target_x(self.park_seen[2]) * img.shape[1])
+            cv2.line(img, (tx, 0), (tx, img.shape[0]), OVERLAY_PARK_LINE, 1)
         if self.state == CROSSWALK_APPROACH:
             # 횡단보도 상자 아래 끝이 이 가로선에 오면 정지 (빨간불이면 위쪽 선)
             stop_b = C.CROSSWALK_RED_STOP_B if self.red_recent(now) else C.CROSSWALK_STOP_B
@@ -666,12 +669,11 @@ class DriveNode(Node):
 
     def start_park_approach(self):
         """PARK_APPROACH: 차선을 안 보고 똑바로, park 상자가 충분히 커지면(PARK_NEAR_H) 그 자리에서 PARK_FORWARD_M 더 → PARK_STRAFE."""
-        # no_left_until 은 그대로 둠: 다가가는 동안 노란 선을 따라가므로 우회전 뒤 왼쪽 갈림길로 빠지지 않게
+        self.no_left_until = 0.0
         self.right_sign_pending = None    # 주차가 우선
         self.park_seek = False
         self.park_near = False
         self.park_seen = None
-        self.lane_x_hist = []             # 우회전 전 차선 위치는 버림 (평행 확인은 새로)
         self.park_start_odom = self.odom_m
         self.set_state(PARK_APPROACH)
 
@@ -698,36 +700,26 @@ class DriveNode(Node):
             self.park_strafe_seen = None
             self.set_state(PARK_STRAFE)
             return Twist()
-        if self.park_lane_view():
-            # 다가가기 시작 직후 PARK_APPROACH_LANE_M 만큼만 노란 선을 따라가 길과 나란히 맞춤 (기운 채 직진하지 않게).
-            # 노란 선이 중간에 끊기므로 그 뒤로는 그 방향 그대로 직진 (2026-11-11 사용자)
-            # 노란 선은 평행 확인용: 선과의 거리는 안 보고 선 위치가 변하는 속도만 0 으로 (선 쪽으로 붙지 않게)
-            self.lane_follow(now)         # 선 검출·결과 영상만 씀. 돌려주는 명령(거리 맞추는 PID)은 안 씀
-            t = Twist()
-            t.linear.x = C.PARK_APPROACH_SPEED
-            rate = self.lane_x_rate(now)
-            if rate is None:
-                self.get_logger().warn('주차 다가가기: 노란 선이 부족해 평행 확인 못 함 → 직진', throttle_duration_sec=1.0)
-            else:
-                t.angular.z = clamp(-C.PARK_ALIGN_K * rate, -C.PARK_ALIGN_LIMIT, C.PARK_ALIGN_LIMIT)
-                self.get_logger().info(f'[주차 평행] 선 위치 변화 {rate:+.1f}px/s → 조향 {t.angular.z:+.2f}',
-                                       throttle_duration_sec=0.5)
-            return t
         t = Twist()
         t.linear.x = C.PARK_APPROACH_SPEED
+        seen = self.park_seen
+        if not self.park_near and seen is not None and now - seen[0] <= C.PARK_STEER_SEEN_SEC:
+            # 표지판 옆을 일직선으로 지나가는 길: 표지판 크기(h)로 정한 목표 x 에 표지판을 둠 (들이받지 않게)
+            target = self.park_target_x(seen[2])
+            t.angular.z = clamp(-C.PARK_STEER_K * (seen[1] - target), -C.PARK_STEER_LIMIT, C.PARK_STEER_LIMIT)
+            self.get_logger().info(f'[주차 방향] park x={seen[1]:.2f} h={seen[2]:.3f} 목표 x={target:.2f} '
+                                   f'→ 조향 {t.angular.z:+.2f}', throttle_duration_sec=0.5)
         return t
 
-    def lane_x_rate(self, now):
-        """최근 PARK_ALIGN_WINDOW_SEC 동안 lane_x 의 변하는 속도(px/초, 최소제곱 기울기). 표본이 적으면 None."""
-        pts = [p for p in self.lane_x_hist if now - p[0] <= C.PARK_ALIGN_WINDOW_SEC]
-        if len(pts) < C.PARK_ALIGN_MIN_SAMPLES:
-            return None
-        mt = sum(p[0] for p in pts) / len(pts)
-        mx = sum(p[1] for p in pts) / len(pts)
-        den = sum((p[0] - mt) ** 2 for p in pts)
-        if den <= 1e-6:
-            return None
-        return sum((p[0] - mt) * (p[1] - mx) for p in pts) / den
+    @staticmethod
+    def park_target_x(h):
+        """표지판 높이 → 화면에서 둘 가로 위치 (PARK_TARGET_BY_H 두 점 사이 비례)."""
+        (h0, x0), (h1, x1) = C.PARK_TARGET_BY_H
+        if h <= h0:
+            return x0
+        if h >= h1:
+            return x1
+        return x0 + (x1 - x0) * (h - h0) / (h1 - h0)
 
     def park_strafe(self, now):
         """오른쪽 옆이동: 가까운 park 상자 가운데가 PARK_STRAFE_STOP_X 이하(화면 왼쪽)가 되면 정지 → PARKED.
@@ -933,16 +925,11 @@ class DriveNode(Node):
         elif self.state == PARKED:
             pass
 
-        if self.state not in (DRIVE, CROSSWALK_APPROACH) and not self.park_lane_view():
+        if self.state not in (DRIVE, CROSSWALK_APPROACH):
             # 차선 추종이 안 도는 상태에서도 결과 영상(상태 글)을 계속 보냄
             # 2026-11-10: 서 있거나 회전 중이면 영상이 마지막 DRIVE 장면에서 멈춰 상태가 항상 DRIVE 로 보였음
             self.publish_view(now)
         self.publish_cmd(twist)
-
-    def park_lane_view(self):
-        """PARK_APPROACH 에서 차선을 따라가는 중이면 lane_follow 가 결과 영상을 보내므로 publish_view 는 안 함."""
-        return (self.state == PARK_APPROACH and not self.park_near and C.PARK_APPROACH_LANE
-                and self.odom_m - self.park_start_odom < C.PARK_APPROACH_LANE_M)
 
     def publish_view(self, now):
         """차선 계산 없이 카메라 영상에 상태·인식 상자·배터리만 그려 보냄 (구독자 있을 때, 새 프레임만)."""
@@ -1004,8 +991,6 @@ class DriveNode(Node):
             self.get_logger().info('빛반사 기준으로 노란 선 찾음', throttle_duration_sec=1.0)
         if lane_x >= 0:
             self.lane_found_since_start = True
-            self.lane_x_hist.append((now, float(lane_x)))
-        self.lane_x_hist = [p for p in self.lane_x_hist if now - p[0] <= C.PARK_ALIGN_WINDOW_SEC]
 
         if self.result_pub.get_subscription_count() > 0:
             self.draw_battery(result, now)
