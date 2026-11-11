@@ -226,6 +226,14 @@ class DriveNode(Node):
     def elapsed(self):
         return time.monotonic() - self.state_since
 
+    def lane_speed(self):
+        """차선 따라 달리는 속도 (DRIVE). 상차 전/뒤 따로 (상차 전은 로봇팔 정지 자리 때문에 느리게)."""
+        return C.LANE_SPEED_AFTER_LOAD if self.loaded_done else C.LANE_SPEED_BEFORE_LOAD
+
+    def steer_scale(self):
+        """차선 조향(rad/s)에 곱할 값: 차선 속도 ÷ SPEED_REF. 속도가 달라도 커브 반지름이 같게 (0.1 이면 1)."""
+        return self.lane_speed() / C.SPEED_REF if C.STEER_SCALE_WITH_SPEED else 1.0
+
     def start_maneuver(self, steps, after=DRIVE, led=None, no_left_after=0.0, kind=None):
         self.clear_curve_led()            # 표지판·화살표 깜빡이가 커브 깜빡이보다 우선
         if led:
@@ -250,7 +258,7 @@ class DriveNode(Node):
 
     def update_curve_led(self, twist, now):
         """차선 따라 꺾는 중이면 그 방향 깜빡이. 잠깐 흔들린 조향에는 안 켜고, 펴진 뒤 조금 있다 끈다."""
-        az = twist.angular.z
+        az = twist.angular.z / self.steer_scale()   # 속도에 맞춰 키운 조향을 0.1 기준으로 되돌려 비교 (같은 커브에서 같게 켜짐)
         if twist.linear.x <= 0.0:
             want = None                   # 서 있으면 깜빡이 안 켬
         elif az <= -C.CURVE_LED_ANGULAR:
@@ -624,7 +632,7 @@ class DriveNode(Node):
                 late = now - self.last_stop_end_t
                 if self.state == DRIVE and late <= C.RIGHT_SIGN_LATE_SEC:
                     # 횡단보도에서 막 출발한 뒤에 확정됨 (표지판이 화면 왼쪽 끝으로 빠질 때): 이미 간 만큼 빼고 바로 돈다
-                    lead = max(0.0, C.RIGHT_SIGN_AFTER_STOP_M - late * C.NORMAL_SPEED)
+                    lead = max(0.0, C.RIGHT_SIGN_AFTER_STOP_M - late * self.lane_speed())   # 출발 뒤 차선 속도로 온 거리
                     self.get_logger().warn(f'우회전 표지판 (횡단보도 출발 {late:.1f}초 뒤 확정) → {lead:.2f}m 직진 후 90°')
                     self.start_sign_right(lead)
                 else:
@@ -649,7 +657,8 @@ class DriveNode(Node):
         self.right_sign_cw = False
         steps = self.straight_then_spin(lead_m, -1.0, C.SIGN_SPIN_ANGLE)
         # 돈 뒤 왼쪽 선이 왼쪽 갈림길로 휘어도 따라 들어가지 않게 (2026-11-10 실기)
-        self.start_maneuver(steps, led='TURN RIGHT', no_left_after=sec_for(C.AFTER_RIGHT_NO_LEFT_M, C.NORMAL_SPEED))
+        # 왼쪽 금지 구간은 회전 뒤 차선 주행(DRIVE) 동안이라 차선 속도로 시간 환산
+        self.start_maneuver(steps, led='TURN RIGHT', no_left_after=sec_for(C.AFTER_RIGHT_NO_LEFT_M, self.lane_speed()))
         # 돈 뒤(DRIVE 로 돌아온 뒤)부터 화면 어디서든 주차 표지판을 찾음 (seek_park)
         self.park_seek = C.PARK_SEEK_AFTER_RIGHT
         self.park_seek_hits = 0
@@ -769,9 +778,11 @@ class DriveNode(Node):
             self.get_logger().warn(f'알 수 없는 arrow: {msg.data!r}')
             return
         # 2026-11-10 밤 (사용자 결정): 화살표 위로 직진 → 제자리 ARROW_SPIN_ANGLE(45°) (예전: 0.15m 뒤 반지름 0.13m 로 52° 돌기)
-        self.get_logger().warn(f'바닥 화살표 {arrow} → {C.ARROW_LEAD_M:.2f}m 직진(화살표 위) 후 제자리 '
-                               f'{C.ARROW_SPIN_ANGLE * 57.3:.0f}° 회전')
-        self.start_maneuver(self.straight_then_spin(C.ARROW_LEAD_M, sign, C.ARROW_SPIN_ANGLE), led=led)
+        # 속도 올리기 (2026-11-11): /car/arrow 가 늦게 오는 동안 차선 속도로 더 간 만큼 직진에서 뺌 (0.1 이면 그대로 0.70m)
+        lead = max(0.0, C.ARROW_LEAD_M - (self.lane_speed() - C.SPEED_REF) * C.ARROW_LATENCY_SEC)
+        self.get_logger().warn(f'바닥 화살표 {arrow} → {lead:.2f}m 직진(화살표 위) 후 제자리 '
+                               f'{C.ARROW_SPIN_ANGLE * 57.3:.0f}° 회전 (차선 속도 {self.lane_speed():.2f})')
+        self.start_maneuver(self.straight_then_spin(lead, sign, C.ARROW_SPIN_ANGLE), led=led)
 
     @staticmethod
     def straight_then_spin(lead_m, sign, angle=None):
@@ -797,7 +808,7 @@ class DriveNode(Node):
             self.update_lamps(now)
 
         if (self.state == DRIVE and self.right_sign_pending is not None and not self.right_sign_cw
-                and now - self.right_sign_pending >= sec_for(C.SIGN_LEAD_M, C.NORMAL_SPEED)):
+                and now - self.right_sign_pending >= sec_for(C.SIGN_LEAD_M, self.lane_speed())):   # 그동안 차선 속도로 감
             # 우회전 표지판 뒤 횡단보도 정지가 없었음: 예전처럼 SIGN_LEAD_M 만큼 간 자리에서 돎
             self.get_logger().warn(f'우회전 표지판 뒤 횡단보도 정지 없이 {C.SIGN_LEAD_M:.2f}m → 제자리 90°')
             self.start_sign_right(0.0)
@@ -1020,7 +1031,7 @@ class DriveNode(Node):
                 # 우회전 뒤 갈림길 앞: 왼쪽 선이 끊겨 있으므로 서지 않고 직진 (AFTER_RIGHT_NO_LEFT_M 안에서만)
                 self.get_logger().warn('우회전 뒤 차선 놓침 → 직진', throttle_duration_sec=1.0)
                 t = Twist()
-                t.linear.x = C.NORMAL_SPEED
+                t.linear.x = self.lane_speed()
                 return t
             if (not self.lane_found_since_start and self.drive_start_t is not None
                     and now - self.drive_start_t < sec_for(C.LANE_START_BLIND_M, C.SLOW_SPEED)):
@@ -1047,7 +1058,8 @@ class DriveNode(Node):
             return Twist()
 
         twist = Twist()
-        twist.linear.x = C.NORMAL_SPEED
+        twist.linear.x = self.lane_speed()
+        k = self.steer_scale()   # 조향을 곡률로: 0.1 에서 맞춘 rad/s × (속도 ÷ 0.1) → 같은 반지름 (0.1 이면 1)
         self.turn_right_count = self.turn_right_count + 1 if lane_x > C.LANE_TURN_RIGHT_X else 0
         if C.LANE_RIGHT_TURN and self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT:
             # 오른쪽 커브: 연속으로 확인됐을 때만 강한 우회전 (한두 프레임 잘못 잡힌 선에 끌려가지 않게)
@@ -1056,17 +1068,17 @@ class DriveNode(Node):
             else:
                 twist.angular.z = C.TURN_RIGHT_ANGULAR
         else:
-            twist.angular.z = clamp(self.pid.update(lane_x), -C.PID_OUTPUT_LIMIT, C.PID_OUTPUT_LIMIT)
+            twist.angular.z = k * clamp(self.pid.update(lane_x), -C.PID_OUTPUT_LIMIT, C.PID_OUTPUT_LIMIT)
         hold_x = C.LANE_SETPOINT_X + C.RIGHT_CURVE_HOLD_MARGIN
         self.curve_hold_count = self.curve_hold_count + 1 if lane_x > hold_x else 0
         if C.LANE_RIGHT_TURN and C.RIGHT_CURVE_SPIN and not no_left and lane_x > hold_x:
             # 오른쪽 커브 앞: 미리 꺾지 않고 직진 → 기준에 닿으면 DRIVE 에서 '더 직진 → 제자리 90°' (2026-11-10 저녁 주행)
             twist.angular.z = 0.0
-            twist.linear.x = C.NORMAL_SPEED
+            twist.linear.x = self.lane_speed()
         if no_left:
             # 우회전 뒤: 왼쪽 선이 갈림길로 휘어 들어가도 따라 꺾지 않음.
             # 오른쪽도 약하게만: 표지판 회전 뒤 강한 우회전이 이어져 거의 유턴했음 (2026-11-10 14:47 주행)
-            twist.angular.z = clamp(twist.angular.z, -C.AFTER_RIGHT_MAX_RIGHT, C.AFTER_RIGHT_MAX_LEFT)
+            twist.angular.z = clamp(twist.angular.z, -k * C.AFTER_RIGHT_MAX_RIGHT, k * C.AFTER_RIGHT_MAX_LEFT)
 
         self.last_lane_twist = twist
         self.last_lane_time = now
