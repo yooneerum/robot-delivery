@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <!-- ROS가 이 폴더를 "car_vision 패키지"로 알아보게 하는 신분증 -->
+  <name>car_vision</name>
+  <version>0.1.0</version>
+  <description>자동차 인식 (D 담당): 횡단보도, 노면 화살표, 교차로 표지판, 신호등</description>
+  <maintainer email="sungwan0520@users.noreply.github.com">sungwan0520</maintainer>
+  <license>Proprietary</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>cv_bridge</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>interfaces</exec_depend>  <!-- 컨테이너 원본 AI 결과 메시지 ObjectsInfo -->
+  <exec_depend>car_comm</exec_depend>  <!-- 팀 토픽 이름 읽기 (D의 car_comm) -->
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

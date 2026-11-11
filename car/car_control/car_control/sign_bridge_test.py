@@ -6,8 +6,10 @@
 같은 일을 하는 노드(D의 yolo_bridge_node 등)와 같이 켜지 않는다 (/car/* 가 두 군데서 나옴).
 
 입력  /yolov5_ros2/object_detect (interfaces/ObjectsInfo). 물체 하나마다 메시지가 따로 온다 (11-09 실기)
-      클래스: go, right, park, red, green, crosswalk  (바닥 화살표 클래스는 원본 모델에 없음)
+      클래스: go, right, park, red, green, crosswalk (+ D 모델 d_v4·d_v6 의 turn_right = 바닥 우회전 표시)
 출력  /car/sign      "STRAIGHT"(go) | "RIGHT"(right) | "PARKING"(park)
+      /car/arrow     "RIGHT"(turn_right, 상자 아래 끝 b ≥ SB_ARROW_NEAR_B). 2026-11-10 밤부터.
+                     D 의 car_vision arrow 노드(색으로 찾음)와 같이 켜지 않는다 (같은 화살표에 두 번, 다른 시점에 옴)
       /car/crosswalk True (교차로 앞 횡단보도가 가까움, 한 쌍에 한 번)
       /car/traffic   "RED" | "GREEN" (색이 바뀔 때만)
 
@@ -15,6 +17,7 @@
   ① 클래스별 최소 점수 이상  ② 가까움: 표지판·신호등은 상자 높이 비율, 횡단보도는 상자 아래 끝 위치
   ③ 연속 SB_CONFIRM 번 (메시지가 물체마다 따로 오므로 순서가 아니라 시간으로 연속 판단)
   ④ 같은 것은 SB_COOLDOWN_SEC 동안 다시 안 보냄
+  ⑤ 화면 위치: 빨간불은 오른쪽(x ≥ SB_TRAFFIC_MIN_X)만 (초록은 어디든), 주차 표지판은 SB_PARK_X_RANGE·SB_PARK_H_RANGE 안만 (2026-11-10)
 횡단보도는 교차로 앞 것만 보낸다 (규정 6): 교차로 앞에서는 횡단보도 두 개(앞 + 건너편)가 같이 보이고,
 지나면 하나만 보인다. 최근 SB_PAIR_MEMORY_SEC 안에 둘이 같이 보였을 때만 보내고, 보낸 뒤에는
 횡단보도가 SB_CROSSWALK_CLEAR_SEC 동안 안 보일 때까지(건너편까지 다 지날 때까지) 다시 안 보낸다.
@@ -37,6 +40,7 @@ from car_control.topics import T
 
 SIGN_MAP = {'go': 'STRAIGHT', 'right': 'RIGHT', 'park': 'PARKING'}   # AI 이름표 → 팀 약속 값
 TRAFFIC_MAP = {'red': 'RED', 'green': 'GREEN'}
+ARROW_MAP = {'turn_right': 'RIGHT'}   # 바닥 화살표 (D 모델). 왼쪽 화살표 이름표는 아직 없음
 
 
 def box_center(box):
@@ -49,6 +53,7 @@ class SignBridgeTest(Node):
         self.sign_pub = self.create_publisher(String, T['TOPIC_SIGN'], 10)
         self.crosswalk_pub = self.create_publisher(Bool, T['TOPIC_CROSSWALK'], 10)
         self.traffic_pub = self.create_publisher(String, T['TOPIC_TRAFFIC'], 10)
+        self.arrow_pub = self.create_publisher(String, T['TOPIC_ARROW'], 10)
         self.create_subscription(ObjectsInfo, C.SB_DETECT_TOPIC, self.on_objects, 1)
 
         # 원본 self_driving 은 시작할 때 /yolov5/start 를 불러야 인식이 돈다
@@ -86,12 +91,30 @@ class SignBridgeTest(Node):
                                    throttle_duration_sec=5.0)
 
     def is_near(self, obj):
-        """가까운지: 표지판·신호등은 상자 높이 비율, 횡단보도는 상자 아래 끝 위치 (성완님 기준)."""
+        """가까운지: 표지판·신호등은 상자 높이 비율, 횡단보도는 상자 아래 끝 위치 (성완님 기준).
+        주차 표지판은 높이 범위 SB_PARK_H_RANGE 안일 때."""
         x1, y1, x2, y2 = obj.box
         h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
         if obj.class_name == 'crosswalk':
             return y2 / h > C.SB_CROSSWALK_NEAR_Y
-        return (y2 - y1) / h >= C.SB_MIN_BOX_HEIGHT.get(obj.class_name, 1.1)
+        if obj.class_name in ARROW_MAP:
+            # 바닥 화살표: 상자 아래 끝이 차 앞 가까이 왔을 때 (뒤 ARROW_LEAD_M 직진으로 화살표 위까지 감)
+            return y2 / h >= C.SB_ARROW_NEAR_B
+        hr = (y2 - y1) / h
+        if obj.class_name == 'park':
+            return C.SB_PARK_H_RANGE[0] <= hr <= C.SB_PARK_H_RANGE[1]
+        return hr >= C.SB_MIN_BOX_HEIGHT.get(obj.class_name, 1.1)
+
+    @staticmethod
+    def in_zone(name, xr):
+        """화면 가로 위치 조건. 신호등은 오른쪽만, 주차 표지판은 SB_PARK_X_RANGE 안만 (2026-11-10)."""
+        if name == 'red':
+            return xr >= C.SB_TRAFFIC_MIN_X
+        # 초록은 위치 상관없이 받음: 서 있는 동안 신호등이 화면 왼쪽으로 가 있으면 영영 출발 못 함
+        # (2026-11-10 11:06 영상 81~86초: green 0.87 이 x≈0.45 에 보였지만 무시돼 계속 TRAFFIC_STOP)
+        if name == 'park':
+            return C.SB_PARK_X_RANGE[0] <= xr <= C.SB_PARK_X_RANGE[1]
+        return True
 
     def hit(self, name, now):
         """연속 횟수 +1. 같은 클래스가 SB_STREAK_GAP_SEC 넘게 안 잡혔으면 처음부터."""
@@ -113,20 +136,21 @@ class SignBridgeTest(Node):
         for obj in msg.objects:
             name = obj.class_name
             cx, cy = box_center(obj.box)
-            ok = obj.score >= C.SB_MIN_SCORE_BY_CLASS.get(name, C.SB_MIN_SCORE)
-            near = ok and self.is_near(obj)
-            mark = '가까움' if near else ('' if ok else '낮음')
             # 기준값 정하는 데 쓰는 숫자: h=상자 높이 비율, x=중심 가로 위치 비율, b=아래 끝 세로 위치 비율 (모두 0~1)
             img_h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
             img_w = getattr(obj, 'width', 0) or C.SB_IMAGE_WIDTH
             hr, xr, br = (obj.box[3] - obj.box[1]) / img_h, cx / img_w, obj.box[3] / img_h
+            ok = obj.score >= C.SB_MIN_SCORE_BY_CLASS.get(name, C.SB_MIN_SCORE)
+            zone = self.in_zone(name, xr)
+            near = ok and zone and self.is_near(obj)
+            mark = '가까움' if near else ('낮음' if not ok else ('' if zone else '위치밖'))
             seen.append(f'{name}(s={obj.score:.2f} h={hr:.3f} x={xr:.2f} b={br:.2f} {mark})')
             if not ok:
                 continue
             if name == 'crosswalk':
                 self.cw_last_any = now
                 self.cw_recent.append((now, cy))
-            if near and self.hit(name, now) >= C.SB_CONFIRM:
+            if near and self.hit(name, now) >= C.SB_CONFIRM_BY_CLASS.get(name, C.SB_CONFIRM):
                 confirmed.append(name)
         if seen:
             self.get_logger().info('[인식] ' + ' '.join(seen))
@@ -153,7 +177,11 @@ class SignBridgeTest(Node):
                 continue
             if now - self.sent_at.get(name, -1e9) < C.SB_COOLDOWN_SEC:
                 continue
-            if name in SIGN_MAP:
+            if name in ARROW_MAP:
+                self.sent_at[name] = now
+                self.arrow_pub.publish(String(data=ARROW_MAP[name]))
+                self.get_logger().warn(f'→ /car/arrow {ARROW_MAP[name]} (AI: {name})')
+            elif name in SIGN_MAP:
                 self.sent_at[name] = now
                 self.sign_pub.publish(String(data=SIGN_MAP[name]))
                 self.get_logger().warn(f'→ /car/sign {SIGN_MAP[name]} (AI: {name})')

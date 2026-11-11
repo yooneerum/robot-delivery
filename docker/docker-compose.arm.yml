@@ -17,7 +17,9 @@ x-arm-common: &arm-common
   build:
     context: ..                      # 저장소 맨 위 폴더
     dockerfile: docker/Dockerfile.arm
-  image: team/arm:v1.0               # latest 대신 버전 번호 (문제 생기면 이전 버전으로)
+  # latest 대신 버전 번호 (문제 생기면 이전 버전으로: v1.0 은 지우지 않고 Pi 에 남겨 둠)
+  # v1.0 (11-09) 첫 이미지 / v1.1 (11-10 17:15) dev fe8406a = PR #36 상차 안정화 + #37 7% 감지 + #38 통신 + #41 같은 차 두 번 안 싣기 + #42
+  image: team/arm:v1.1
   network_mode: host                 # 자동차 Pi의 ROS 2 노드와 통신하려면 필요
   ipc: host
   environment:

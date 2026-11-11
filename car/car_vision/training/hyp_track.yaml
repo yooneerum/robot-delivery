@@ -1,0 +1,30 @@
+# 학습 설정 (YOLOv5 v7.0 hyp.scratch-low 기반, 트랙용으로 바꾼 곳에 ★)
+lr0: 0.01
+lrf: 0.01
+momentum: 0.937
+weight_decay: 0.0005
+warmup_epochs: 3.0
+warmup_momentum: 0.8
+warmup_bias_lr: 0.1
+box: 0.05
+cls: 0.5
+cls_pw: 1.0
+obj: 1.0
+obj_pw: 1.0
+iou_t: 0.20
+anchor_t: 4.0
+fl_gamma: 0.0
+# ----- 사진 변형(augmentation): 학습 때 사진을 조금씩 바꿔 보여 줌 -----
+hsv_h: 0.01      # ★ 색 종류 흔들기는 작게 (크게 하면 빨간불/초록불이 헷갈림)
+hsv_s: 0.7       # 색 진하기
+hsv_v: 0.6       # ★ 밝기 흔들기 크게 (0.4→0.6, 어두운 카메라·다른 조명 대비)
+degrees: 5.0     # ★ 차가 기울어 찍힌 장면 대비 (0→5도)
+translate: 0.1
+scale: 0.5
+shear: 0.0
+perspective: 0.0
+flipud: 0.0
+fliplr: 0.0      # ★ 좌우 뒤집기 끔 (0.5→0). 우회전 표지판을 뒤집으면 좌회전이 돼서 틀리게 배움
+mosaic: 1.0
+mixup: 0.0
+copy_paste: 0.0

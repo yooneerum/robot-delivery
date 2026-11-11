@@ -44,7 +44,7 @@
 # A(연주)의 run_mission.py에서 쓰는 법 (카메라는 A의 BallEye가 이미 열어 둔 것을 같이 쓴다):
 #   detector = CarDetector()
 #   detector.learn(eye.frames(LEARN_FRAMES))     ← 대기 자세 + 자동차 없을 때 빈 도로 기억
-#   detector.update(eye.frame())[0]              ← 도착했는지 (1.5초 확인 포함, 한 번 True면 reset() 전까지 True)
+#   detector.update(eye.frame())[0]              ← 도착했는지 (CONFIRM_SEC 확인 포함, 한 번 True면 reset() 전까지 True)
 #   detector.present(eye.frame())                ← 지금 자동차가 있는지 (떠났는지 볼 때)
 #   detector.reset()                             ← 자동차가 떠난 뒤 다음 자동차를 기다리기 전에
 
@@ -55,7 +55,8 @@ import cv2
 import numpy as np
 
 import color_config as color_cfg   # 공 색 범위 (색 인식과 같은 기준)
-from color_detect import BLUE, RED, color_mask, open_camera, save_snapshot, skip_warmup  # 카메라 열기·사진 저장은 색 인식과 같이 쓴다
+from color_detect import (BLUE, RED, color_mask, open_camera, read_frame,  # 카메라 열기·읽기·사진 저장은 색 인식과 같이 쓴다
+                          save_snapshot, skip_warmup)
 
 # ===== 자동차 감지 설정 (실측해서 바꿀 값) =====
 LEARN_FRAMES = 20          # 빈 도로 기준 사진을 만들 때 모을 장수
@@ -66,7 +67,9 @@ CONFIRM_SEC = 0.5          # "자동차 같음"이 이 시간(초) 동안 계속
                            # 너무 길면 자동차가 그만큼 더 지나가서 멈춤 → C의 APPROACH 속도와 맞춰 조정  # TODO: 실기 확인 필요
 BG_UPDATE_RATE = 0.02      # 자동차가 없을 때 기준 사진을 새 사진 쪽으로 얼마나 섞을지 (조명 변화 따라가기)
 BG_UPDATE_MAX_RATIO = 0.03 # 달라진 비율이 이보다 작을 때만 섞음 (자동차가 들어오는 중 5~25%일 때 섞으면 자동차가 빈 도로에 묻힘)
-CAR_ROI = (0.0, 0.0, 1.0, 1.0)  # 감지 영역 (왼쪽, 위, 오른쪽, 아래 비율). 자동차가 들어오는 도로 부분  # TODO: 실기 확인 필요
+CAR_ROI = (0.0, 0.0, 1.0, 0.65)  # 감지 영역 (왼쪽, 위, 오른쪽, 아래 비율). 자동차가 지나가는 도로 부분만
+                           # 2026-11-10 실기: 화면 아래 35%(팔 쪽 바닥 끝·집게)가 그림자/흔들림으로 가로 띠처럼 바뀌어
+                           # 앞쪽 끝이 0px로 나옴 → 아래쪽을 뺌. 자동차는 화면 위쪽 절반으로 지나감  # TODO: 대회장 자리에서 확인
 
 # ===== 반쪽 공 확인 설정 (자동차가 들어오면 바구니 안 반쪽 공이 카메라에 보임) =====
 CAR_SAT_MAX = 70           # 진하기(S)가 이보다 작으면 "색 없는 점"(검정·회색·은색) → 자동차 모습으로 셈 (손 S 96~117은 빠짐)  # TODO: 실기 확인 필요
@@ -92,8 +95,11 @@ CAR_EDGE_MAX_ASPECT = 5.0
 # → "크게 바뀌었는데 공은 없고, 화면이 가만히 있는" 상태가 RELEARN_SEC 동안 계속되면 지금 화면을 빈 도로로 다시 기억
 RELEARN_SEC = 3.0          # 이만큼(초) 가만히 있으면 다시 기억  # TODO: 실기 확인 필요
 STILL_MOTION = 2.0         # 앞 사진과의 평균 밝기 차이가 이보다 작으면 "가만히 있음" (움직이는 자동차·손은 큼)
-CAMERA_MOVE_MOTION = 12.0  # 앞 사진과의 평균 밝기 차이가 이보다 크면 "팔(카메라)이 움직이는 중"  # TODO: --debug로 실측 (자동차 들어올 때 / 팔 움직일 때)
-CAMERA_SETTLE_SEC = 1.0    # 팔이 멈추고 이만큼 가만히 있으면 다시 판단 시작
+# 팔(카메라)이 움직이는지는 화면 변화로 짐작하지 않고, 팔 프로그램이 set_arm_moving()으로 직접 알려 준다.
+#   예전(~11-10)에는 "앞 사진과 차이 > 12면 팔이 움직이는 중"으로 짐작했는데, 자동차가 들어올 때도
+#   화면이 크게 바뀌어서 팔이 가만히 있는데도 감지를 1초 넘게 쉬었다 → 정지 요청이 늦어 자동차가 지나감.
+#   연주님 run_mission은 팔이 대기 자세에 멈춰 있을 때만 update()를 부르므로 따로 알려 줄 것도 없다.
+CAMERA_SETTLE_SEC = 1.0    # 팔이 "멈췄다"고 알려 준 뒤 흔들림이 가라앉을 때까지 기다리는 시간
 PRINT_INTERVAL_SEC = 0.5   # 카메라 시험 때 상태를 몇 초마다 보여 줄지
 LOAD_SIM_SEC = 3.0         # --result 시험: 자동차가 멈춘 뒤 결과를 보내기까지 기다리는 시간 (상차하는 척)
 
@@ -101,7 +107,8 @@ LOAD_SIM_SEC = 3.0         # --result 시험: 자동차가 멈춘 뒤 결과를 
 # 자동차는 화면 오른쪽 → 왼쪽으로 들어온다. 앞쪽 끝(왼쪽 끝)이 STOP_LINE_X보다 왼쪽에 와야 도착 자리로 본다.
 # 재는 법: 대기 자세에서 자동차를 "여기서 멈추면 좋겠다"는 자리보다 조금 앞에 두고(멈추는 데 밀리는 거리만큼),
 #          --camera 화면/터미널의 "앞쪽 끝 x" 값을 여기에 넣는다.
-STOP_LINE_X = None         # 정지선 x 픽셀. None이면 끔 (예전처럼 자동차 모습 넓이만 봄)  # TODO: 대기 자세에서 실측
+STOP_LINE_X = 287          # 정지선 x 픽셀 (None이면 끔). 2026-11-10 실측: 팔 정면 좋은 자리에서 앞쪽 끝 267px
+                           # + 밀리는 거리 임시 20px. 자동차가 달릴 수 있게 되면 --stop의 slid 값으로 다시 정함  # TODO: slid 실측
 # ===== 오른쪽 진입 확인 (2026-11-10 추가): 그림자 거르기 =====
 ENTRY_CHECK = True         # True면 화면 오른쪽에서 들어온 덩어리만 자동차로 봄. 문제 생기면 False로 끄면 예전과 같음
 ENTRY_RIGHT_FRAC = 0.8     # 감지 영역의 오른쪽 20% 띠 = 자동차가 들어오는 입구  # TODO: 팔 실제 자리에서 확인
@@ -199,14 +206,15 @@ class CarDetector:
         self.prev_gray = None       # 바로 앞 사진 (가만히 있는지 보려고)
         self.still_since = None     # "바뀌었는데 공 없음 + 가만히"가 시작된 시각
         self.relearned = 0          # 빈 도로를 다시 기억한 횟수 (화면 표시용)
-        self.camera_moving = False  # 팔(카메라)이 움직이는 중이라 판단을 멈췄는지
-        self.settle_since = None    # 팔이 멈춘 뒤 가만히 있기 시작한 시각
+        self.camera_moving = False  # 팔(카메라)이 움직이는 중이라 판단을 멈췄는지 (set_arm_moving으로만 바뀜)
+        self.settle_since = None    # 팔이 "멈췄다"고 알려 준 시각 (CAMERA_SETTLE_SEC 뒤 판단 다시 시작)
         self.motion = 0.0           # 앞 사진과의 평균 밝기 차이 (--debug 표시용)
         self.all_ratio = 0.0        # 색 상관없이 달라진 비율 (--debug 표시용)
         self.front_x = None         # 자동차 앞쪽 끝(왼쪽 끝) x 픽셀 (정지선 판단·화면 표시용)
         self.right_ratio = 0.0      # 오른쪽 입구 띠에서 자동차 모습 비율
         self.entered = False        # 오른쪽에서 들어온 덩어리가 있는지 (그림자 거르기)
         self.comm_note = ""         # --stop 시험: 통신 상태 글자 (화면 표시용)
+        self.stop_sent_x = None     # --stop 시험: 정지 요청을 보낸 순간의 앞쪽 끝 x
         self.right_empty = True     # 바로 앞 사진에서 오른쪽 입구 띠가 비어 있었는지
 
     def learn(self, frames):
@@ -273,21 +281,16 @@ class CarDetector:
         motion = float(np.mean(cv2.absdiff(gray, self.prev_gray))) if self.prev_gray is not None else 0.0
         self.prev_gray = gray
         self.motion = motion
-        # 팔(카메라)이 움직이는 중이면 판단만 멈춘다 (화면 전체가 흔들려서 엉뚱하게 "자동차"로 볼 수 있음).
+        # 팔 프로그램이 "움직이는 중"이라고 알려 줬으면 판단만 멈춘다 (화면 전체가 흔들려서 엉뚱하게 "자동차"로 볼 수 있음).
+        # "멈췄다"고 알려 준 뒤에는 CAMERA_SETTLE_SEC만 기다렸다가 다시 판단한다.
         # 멈춘 뒤 다시 기억하지는 않는다: 빨리 들어온 자동차까지 빈 도로로 기억해 버릴 수 있어서.
         # 팔 자리가 옮겨진 경우는 아래 "공도 자동차 모습도 없이 RELEARN_SEC 멈춰 있음" 규칙이 다시 기억한다.
-        if not self.arrived and motion > CAMERA_MOVE_MOTION:
-            self.camera_moving, self.settle_since = True, None
         if self.camera_moving and not self.arrived:
             self.streak, self.since, self.ball = 0, None, None
-            if motion < STILL_MOTION:
-                if self.settle_since is None:
-                    self.settle_since = now
-                elif now - self.settle_since >= CAMERA_SETTLE_SEC:
-                    self.camera_moving, self.settle_since = False, None   # 다시 판단 시작
+            if self.settle_since is not None and now - self.settle_since >= CAMERA_SETTLE_SEC:
+                self.camera_moving, self.settle_since = False, None   # 다시 판단 시작 (이번 사진부터)
             else:
-                self.settle_since = None
-            return self.arrived, 0.0
+                return self.arrived, 0.0
         # 정지선은 여기서 보지 않는다: "자동차 같음" 확인(CONFIRM_SEC)은 정지선 전에 미리 끝내 두고,
         # 앞쪽 끝이 정지선을 넘는 "그 순간" 바로 도착 → 확인하는 동안 자동차가 더 가 버리지 않음 (빠른 차일수록 더 감)
         car_like, car, self.ball = self._car_like(frame, ratio, mask, use_line=False,
@@ -333,6 +336,17 @@ class CarDetector:
         ratio, mask = self.changed_ratio(frame)
         return self._car_like(frame, ratio, mask, use_line=False, keep=True)[0]   # 이미 와 있는 자동차라 낮춘 기준
 
+    def set_arm_moving(self, moving, now=None):
+        """팔 프로그램이 팔(카메라)이 움직이기 시작/멈춘 것을 직접 알려 준다.
+        moving=True  : 지금부터 판단을 쉰다 (화면이 흔들려서 엉뚱하게 "자동차"로 볼 수 있음)
+        moving=False : CAMERA_SETTLE_SEC 뒤부터 다시 판단한다 (멈춘 직후 흔들림이 가라앉을 때까지)
+        팔이 대기 자세에 멈춰 있을 때만 update()를 부른다면 이 함수는 안 불러도 된다 (기본은 "멈춰 있음")."""
+        now = time.time() if now is None else now
+        if moving:
+            self.camera_moving, self.settle_since = True, None
+        elif self.camera_moving and self.settle_since is None:
+            self.settle_since = now
+
     def reset(self):
         """자동차가 떠난 뒤 다음 자동차를 기다릴 때 쓴다 (기준 사진은 그대로)."""
         self.streak, self.since, self.arrived = 0, None, False
@@ -374,6 +388,8 @@ def draw_status(frame, det, ratio, arrived, now):
                 + ("  ARM MOVING" if det.camera_moving else ""), (10, 52),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
     front = "-" if det.front_x is None else f"{det.front_x}px"
+    if det.stop_sent_x is not None and det.front_x is not None:   # 밀리는 거리 = 정지 요청 때 x - 지금 x
+        front += f" (sent {det.stop_sent_x}, slid {det.stop_sent_x - det.front_x}px)"
     line_txt = "off (STOP_LINE_X = None)" if STOP_LINE_X is None else f"{STOP_LINE_X}px"
     entry = "" if not ENTRY_CHECK else ("   from right: yes" if det.entered else "   from right: no")
     cv2.putText(out, f"car front x: {front}   stop line: {line_txt}{entry}", (10, 78),
@@ -393,6 +409,8 @@ def stop_car(comm, det, result=None):
     """[--stop] 카메라가 자동차를 봤을 때만 부른다: 정지 요청 → "멈췄음" 기다림(1초마다 재전송)
     → result가 있으면 LOAD_SIM_SEC 뒤 결과 전송(ACK까지 재전송) → 자동차 출발."""
     det.comm_note = "STOP SENT"
+    det.stop_sent_x = det.front_x                   # 정지 요청 순간의 앞쪽 끝 (멈춘 뒤 위치와 비교 → 밀리는 거리)
+    print(f"정지 요청 순간 자동차 앞쪽 끝 x = {det.front_x if det.front_x is not None else '-'}px (멈춘 뒤 아래 '앞쪽 끝 x'와의 차이 = 밀리는 거리)")
     comm.request_stop()
     if not comm.wait_car_stopped():                 # 10초 안에 "멈췄음"이 안 오면
         det.comm_note = "NO STOP REPLY"
@@ -431,11 +449,12 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None, result=No
         print(f"빈 도로 기억 중... 카메라 아래에 자동차·손이 없게 해 주세요 ({LEARN_FRAMES}장)")
         frames = []
         while len(frames) < LEARN_FRAMES:
-            ok, f = cap.read()
-            if ok:
-                frames.append(f)
-                if view is not None:
-                    view.update(f)
+            f = read_frame(cap)
+            if f is None:
+                return                              # 카메라 끊김 → 끝냄 (finally에서 정리)
+            frames.append(f)
+            if view is not None:
+                view.update(f)
         det = CarDetector()
         det.learn(frames)
         print("기억 완료. 자동차를 기다립니다 (Ctrl+C로 종료)")
@@ -447,9 +466,9 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None, result=No
         relearn_seen = 0    # 다시 기억한 횟수 (바뀌면 알림)
         gone = 0            # --view: 자동차가 안 보인 장 수 (떠났는지 판단)
         while True:
-            ok, frame = cap.read()
-            if not ok:
-                continue
+            frame = read_frame(cap)
+            if frame is None:
+                break                               # 카메라 끊김 → 끝냄 (finally에서 정리)
             if comm is not None:
                 import rclpy
                 rclpy.spin_once(comm, timeout_sec=0.0)   # 기다리는 동안에도 통신 메시지 처리 (자동차와 계속 서로 보이게)
@@ -502,7 +521,7 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None, result=No
                 if gone >= 15:
                     print("자동차가 떠났어요. 다시 기다립니다")
                     det.reset()
-                    det.comm_note = ""
+                    det.comm_note, det.stop_sent_x = "", None
                     announced, gone = False, 0
     except KeyboardInterrupt:
         print("\nCtrl+C: 종료합니다")
