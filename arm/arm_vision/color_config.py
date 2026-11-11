@@ -47,6 +47,10 @@ CAMERA_RETRY_SEC = 0.01 # 사진을 못 읽었을 때 다시 읽기 전에 쉬�
 CAMERA_GIVE_UP_SEC = 10.0  # [camera_guard] 대회용 자동 실행에서 사진이 이 시간(초) 넘게 계속 안 오면 프로그램을 끝낸다
                            # → Docker(restart: unless-stopped)가 컨테이너를 다시 켜고, 카메라를 새로 연다
                            # 너무 짧으면 잠깐 버벅인 것도 끊김으로 봄, 너무 길면 상차가 늦어짐  # TODO: 실기 확인 필요
+                           # 주의(11-11 실기): USB가 빠진 채로 끝나면 Docker가 다시 켜기에 실패하고 그 뒤로 포기한다
+                           #   → 끄는 대신 아래 "다시 열기"를 먼저 시험 중
+CAMERA_REOPEN_SEC = 2.0    # [camera_guard --reopen] 사진이 이 시간(초) 안 오면 카메라를 닫고 다시 열어 본다
+CAMERA_REOPEN_RETRY_SEC = 1.0  # 다시 열기에 실패하면 이 간격(초)으로 계속 다시 시도한다
 
 # ===== 카메라 사진·측정 기록 저장 위치 (--save, measure_color.py) =====
 # 이 파일과 같은 폴더의 snapshots/ (= arm/arm_vision/snapshots/)

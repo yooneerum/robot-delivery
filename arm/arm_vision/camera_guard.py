@@ -16,7 +16,8 @@
 # 프로그램을 끝낼 때는 SystemExit 를 쓴다 → run_mission 의 finally(대기 자세 → 토크 끄기)가 그대로 실행된다.
 #
 # Pi 시험 (카메라만, 로봇팔 안 움직임):
-#   python3 camera_guard.py        ← 실행 중 카메라 USB를 뽑으면 CAMERA_GIVE_UP_SEC 뒤 끝나야 한다
+#   python3 camera_guard.py            ← 실행 중 카메라 USB를 뽑으면 CAMERA_GIVE_UP_SEC 뒤 끝나야 한다
+#   python3 camera_guard.py --reopen   ← 끄지 않고 카메라만 다시 열기 (USB 다시 꽂으면 이어져야 한다)
 
 import time
 
@@ -83,22 +84,53 @@ class CameraGuard:
         return None
 
 
-def _camera_test():
-    """Pi 시험: 카메라만 열어 사진을 계속 읽는다. USB를 뽑으면 끝나는지 본다."""
+def reopen_camera(cap):
+    """카메라를 닫고, 사진 한 장을 읽을 수 있을 때까지 CAMERA_REOPEN_RETRY_SEC 마다 다시 연다.
+    프로그램은 끄지 않는다 (USB가 빠진 채로 끄면 Docker가 다시 켜기에 실패하고 포기하기 때문, 11-11 실기).
+    돌려주는 값: 새로 연 카메라"""
+    from color_detect import open_camera
+    tries = 0
+    while True:
+        if cap is not None:
+            cap.release()                                # 끊긴 옛 연결은 놓아 준다
+        tries += 1
+        cap = open_camera()
+        if cap.isOpened():
+            ok, _ = cap.read()                           # 열리기만 하고 사진이 안 올 수도 있어서 한 장 읽어 본다
+            if ok:
+                print(f"[{time.strftime('%H:%M:%S')}] >>> 카메라 다시 열림 ({tries}번째 시도)", flush=True)
+                return cap
+        if tries == 1 or tries % 10 == 0:                # 10번마다 한 번만 알림 (기록이 넘치지 않게)
+            print(f"카메라 다시 열기 실패 ({tries}번째). 계속 시도합니다 (USB 연결 확인)", flush=True)
+        time.sleep(cfg.CAMERA_REOPEN_RETRY_SEC)
+
+
+def _camera_test(reopen=False):
+    """Pi 시험: 카메라만 열어 사진을 계속 읽는다.
+    reopen=False: USB를 뽑으면 프로그램이 끝나는지 본다 (Docker 재시작 시험)
+    reopen=True : 프로그램은 안 끄고, 카메라만 다시 열어서 이어지는지 본다"""
     from color_detect import open_camera, skip_warmup   # 시험 때만 필요 (위에서 가져오면 PC 시험에 cv2가 필요해짐)
     startup_notice("카메라 시험")                       # 2번째부터 "다시 켜졌어요" 크게 표시
     cap = open_camera()
     if not cap.isOpened():
         print("카메라를 열 수 없음 (USB 연결 확인)", flush=True)
-        raise CameraLost(EXIT_CODE)                      # 처음부터 못 열어도 끝냄 → Docker가 다시 시도
-    guard = CameraGuard()
-    print(f"[{time.strftime('%H:%M:%S')}] 카메라 열림. 사진을 읽는 중 (USB를 뽑아 보세요, Ctrl+C로 종료)", flush=True)
+        if not reopen:
+            raise CameraLost(EXIT_CODE)                  # 처음부터 못 열어도 끝냄 → Docker가 다시 시도
+        cap = reopen_camera(cap)
+    # reopen 모드: CAMERA_REOPEN_SEC 만 기다리고 다시 열기, 끄지는 않음 (give_up 을 아주 길게)
+    guard = CameraGuard(give_up_sec=float("inf")) if reopen else CameraGuard()
+    mode = "다시 열기 모드" if reopen else "끄고 다시 켜기 모드"
+    print(f"[{time.strftime('%H:%M:%S')}] 카메라 열림 ({mode}). 사진을 읽는 중 (USB를 뽑아 보세요, Ctrl+C로 종료)", flush=True)
     skip_warmup(cap)
     count, next_print = 0, time.monotonic() + 2.0
     try:
         while True:
             ok, frame = cap.read()                       # 사진 한 장 읽기 (못 읽으면 ok=False)
             if guard.check(frame if ok else None) is None:
+                if reopen and time.monotonic() - guard.lost_since >= cfg.CAMERA_REOPEN_SEC:
+                    cap = reopen_camera(cap)             # 오래 끊김 → 카메라만 다시 열기
+                    guard.lost_since = None              # 다시 0부터 잰다
+                    continue
                 time.sleep(cfg.CAMERA_RETRY_SEC)         # 못 읽었으면 잠깐 쉬고 다시 (CPU 아끼기)
                 continue
             count += 1
@@ -112,4 +144,5 @@ def _camera_test():
 
 
 if __name__ == "__main__":
-    _camera_test()
+    import sys
+    _camera_test(reopen="--reopen" in sys.argv)
