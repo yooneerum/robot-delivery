@@ -16,8 +16,12 @@ from launch_ros.actions import Node
 def generate_launch_description():
     # 시험할 때는 cmd_vel_topic:=/test_cmd_vel 로 바꿔서 바퀴가 안 움직이게 한다
     cmd_vel_topic = LaunchConfiguration('cmd_vel_topic')
+    # LED를 어디에 켤지: gpio(빵판, 기본) / board(확장보드 내장) / both
+    # gpio는 Pi 본체에서 host/led_gpio_server.py가 먼저 켜져 있어야 한다
+    led_output = LaunchConfiguration('output')
     return LaunchDescription([
         DeclareLaunchArgument('cmd_vel_topic', default_value='/controller/cmd_vel'),
+        DeclareLaunchArgument('output', default_value='gpio'),
         Node(package='car_comm', executable='led_node', output='screen',
-             parameters=[{'cmd_vel_topic': cmd_vel_topic}]),
+             parameters=[{'cmd_vel_topic': cmd_vel_topic, 'output': led_output}]),
     ])
