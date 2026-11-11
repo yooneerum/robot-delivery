@@ -169,6 +169,8 @@ class DriveNode(Node):
         self.maneuver_steps = []          # [(linear_x, linear_y, angular_z, sec), ...]
         self.maneuver_step_start = 0.0
         self.maneuver_after = DRIVE
+        self.maneuver_kind = None         # 'STRAIGHT' = 직진 표지판 동작 (횡단보도 신호를 기억함)
+        self.crosswalk_pending = False    # 직진 표지판 동작 중 받은 횡단보도 신호 → 끝나면 CROSSWALK_APPROACH
         self.maneuver_led_off = False
         self.maneuver_no_left_sec = 0.0   # 이 동작이 끝난 뒤 왼쪽으로 안 꺾을 시간
         self.no_left_until = 0.0          # 이 시각까지 왼쪽 조향 제한 (우회전 표지판 뒤)
@@ -224,7 +226,7 @@ class DriveNode(Node):
     def elapsed(self):
         return time.monotonic() - self.state_since
 
-    def start_maneuver(self, steps, after=DRIVE, led=None, no_left_after=0.0):
+    def start_maneuver(self, steps, after=DRIVE, led=None, no_left_after=0.0, kind=None):
         self.clear_curve_led()            # 표지판·화살표 깜빡이가 커브 깜빡이보다 우선
         if led:
             self.send_led(led)
@@ -233,6 +235,8 @@ class DriveNode(Node):
         self.maneuver_steps = list(steps)
         self.maneuver_step_start = time.monotonic()
         self.maneuver_after = after
+        self.maneuver_kind = kind
+        self.crosswalk_pending = False
         self.set_state(MANEUVER)
 
     def send_led(self, cmd):
@@ -484,6 +488,13 @@ class DriveNode(Node):
 
     def on_crosswalk(self, msg):
         # 규정 6: 교차로 앞 횡단보도만 True 로 온다고 보고 멈춘다 (구분은 인식 쪽 담당)
+        if (msg.data and self.state == MANEUVER and self.maneuver_kind == 'STRAIGHT'
+                and time.monotonic() > self.crosswalk_ignore_until):
+            # 2026-11-11 12:44 영상: 직진 표지판 0.15m 동작 중에 횡단보도 신호가 와서 무시됨 → 안 서고 지나감
+            # (브리지는 같은 횡단보도를 다시 보내지 않음). 기억했다가 동작이 끝나면 다가가 선다
+            self.get_logger().warn('직진 표지판 동작 중 횡단보도 → 끝나면 다가가 정지')
+            self.crosswalk_pending = True
+            return
         if msg.data and self.state == DRIVE and time.monotonic() > self.crosswalk_ignore_until:
             # 인식된 자리는 횡단보도에서 멀어서, 천천히 더 다가간 뒤 선다 (상자 b 기준, 상한 CROSSWALK_APPROACH_MAX_M)
             self.set_state(CROSSWALK_APPROACH if C.CROSSWALK_APPROACH_MAX_M > 0 else CROSSWALK_STOP)
@@ -624,7 +635,8 @@ class DriveNode(Node):
             return
         # TODO: 표지판을 본 즉시가 아니라 교차로에 도착했을 때 동작해야 함 (트랙 보고 결정)
         if sign == 'STRAIGHT':
-            self.start_maneuver([(C.NORMAL_SPEED, 0.0, 0.0, sec_for(C.STRAIGHT_THROUGH_M, C.NORMAL_SPEED))])
+            self.start_maneuver([(C.NORMAL_SPEED, 0.0, 0.0, sec_for(C.STRAIGHT_THROUGH_M, C.NORMAL_SPEED))],
+                                kind='STRAIGHT')
         elif sign == 'STOP':
             self.set_state(SIGN_STOP)
         else:
@@ -967,6 +979,10 @@ class DriveNode(Node):
             self.get_logger().info(f'우회전 끝 → {self.maneuver_no_left_sec:.1f}초 동안 왼쪽으로 안 꺾음')
         if self.maneuver_after == PARKED:
             self.send_led('PARKED')  # 규정 11: D 가 전체 LED 점멸
+        if self.crosswalk_pending and self.maneuver_after == DRIVE:
+            self.crosswalk_pending = False
+            self.set_state(CROSSWALK_APPROACH if C.CROSSWALK_APPROACH_MAX_M > 0 else CROSSWALK_STOP)
+            return Twist()
         self.set_state(self.maneuver_after)
         return Twist()
 
