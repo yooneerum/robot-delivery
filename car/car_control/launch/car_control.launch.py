@@ -14,9 +14,11 @@
   ros2 launch car_control car_control.launch.py signs:=true video:=true
   → yolov5 노드(원본과 같은 설정) + sign_bridge_test(인식 결과 → /car/sign 등) 를 같이 켠다.
   D 의 인식 노드를 켤 때는 signs:=false (기본값) 로 둔다.
-  D 가 학습한 모델로 바꾸기: ... signs:=true model:=traffic_signs_d_v4 (기본은 원본 traffic_signs_640s_7_0)
-  11-12 추천 (빠른 인식): ... signs:=true model:=traffic_signs_d_rf4_416 img_size:=416 queue_depth:=1
-    → Pi yolo_detect 패치(car/car_vision/pi_patch/patch_yolo_detect.py) 뒤에만 효과. 실기 미시험
+  기본값 (11-13, D 성완님 추천): model traffic_signs_d_rf4_416 · img_size 416 · queue_depth 1
+    → Pi yolo_detect 패치(car/car_vision/pi_patch/patch_yolo_detect.py)와 모델 파일이 있어야 함. 실기 미시험
+  문제가 생기면 되돌리기: ... signs:=true model:=traffic_signs_d_rf3 img_size:=640 queue_depth:=10
+    (640 은 640 으로 학습한 모델과 함께. d_rf4 640 판은 저장소에 없음 → d_rf3)
+  원본 모델: model:=traffic_signs_640s_7_0 img_size:=640
 
 조종 기록 (사람이 조종기로 운전하며 인식 값을 남김, 기준값 정하기용)
   ros2 launch car_control car_control.launch.py record:=true signs:=true video:=true
@@ -60,10 +62,9 @@ def _sign_nodes(context):
         Node(package='yolov5_ros2', executable='yolo_detect', output='screen',
              parameters=[{'classes': SIGN_CLASSES},
                          {'device': 'cpu',
-                          # model:=traffic_signs_d_v4 (D 성완님 모델, PR #44) 처럼 바꿔 시험. 기본은 원본 모델
+                          # 기본 traffic_signs_d_rf4_416 (D 성완님 11-12 추천). model:= 로 바꿔 시험
                           # 파일은 yolov5_ros2 의 config/ 에 <이름>.pt 로 있어야 함 (car/car_vision/models/README.md)
                           'model': LaunchConfiguration('model').perform(context),
-                          # D 성완님 11-12 추천: img_size:=416 queue_depth:=1 model:=traffic_signs_d_rf4_416
                           # 두 값은 Pi 의 yolo_detect 에 car/car_vision/pi_patch/patch_yolo_detect.py 를 적용해야 생김
                           # (패치 전에는 노드가 이 값을 선언하지 않아 무시됨 → 원래처럼 640·10 으로 동작)
                           # 640 으로 학습한 모델을 416 으로 돌리면 주차 점수가 떨어짐 → 416 은 d_rf4_416 과 함께만
@@ -95,11 +96,12 @@ def generate_launch_description():
                               description='true 면 web_video_server 를 켜서 브라우저로 카메라 화면을 본다'),
         DeclareLaunchArgument('signs', default_value='false',
                               description='[시험용] true 면 원본 yolov5 + sign_bridge_test 를 켠다'),
-        DeclareLaunchArgument('model', default_value='traffic_signs_640s_7_0',
-                              description='signs:=true 일 때 yolov5 모델 이름 (예: traffic_signs_d_rf4_416)'),
-        DeclareLaunchArgument('img_size', default_value='640',
-                              description='yolov5 에 넣는 사진 크기 (640 = 원래, 416 = 약 2배 빠름, d_rf4_416 과 함께)'),
-        DeclareLaunchArgument('queue_depth', default_value='10',
+        # 11-13 기본값을 D 추천으로 (이전: traffic_signs_640s_7_0 · 640 · 10). 되돌리기는 맨 위 설명
+        DeclareLaunchArgument('model', default_value='traffic_signs_d_rf4_416',
+                              description='signs:=true 일 때 yolov5 모델 이름 (되돌리기: traffic_signs_d_rf3)'),
+        DeclareLaunchArgument('img_size', default_value='416',
+                              description='yolov5 에 넣는 사진 크기 (416 = d_rf4_416 전용, 640 = 640 학습 모델)'),
+        DeclareLaunchArgument('queue_depth', default_value='1',
                               description='카메라 사진 대기 줄 (10 = 원래, 1 = 늘 가장 새 사진만)'),
         DeclareLaunchArgument('record', default_value='false',
                               description='true 면 drive_node 대신 drive_recorder (조종 기록, 모터 명령 안 보냄)'),
