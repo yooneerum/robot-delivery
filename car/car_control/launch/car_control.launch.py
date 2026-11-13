@@ -17,7 +17,8 @@
   기본값 (11-13, D 성완님 추천): model traffic_signs_d_rf4_416 · img_size 416 · queue_depth 1
     → Pi yolo_detect 패치(car/car_vision/pi_patch/patch_yolo_detect.py)와 모델 파일이 있어야 함. 실기 미시험
   문제가 생기면 되돌리기: ... signs:=true model:=traffic_signs_d_rf3 img_size:=640 queue_depth:=10
-    (640 은 640 으로 학습한 모델과 함께. d_rf4 640 판은 저장소에 없음 → d_rf3)
+    (640 은 640 으로 학습한 모델과 함께. 성완님 안내는 d_rf4 @640 인데 그 파일은 저장소에 없음
+     → Pi config/ 에 traffic_signs_d_rf4.pt 가 있으면 model:=traffic_signs_d_rf4, 없으면 d_rf3. TODO: 실기 확인 필요)
   원본 모델: model:=traffic_signs_640s_7_0 img_size:=640
 
 조종 기록 (사람이 조종기로 운전하며 인식 값을 남김, 기준값 정하기용)
