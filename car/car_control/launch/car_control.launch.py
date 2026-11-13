@@ -15,6 +15,8 @@
   → yolov5 노드(원본과 같은 설정) + sign_bridge_test(인식 결과 → /car/sign 등) 를 같이 켠다.
   D 의 인식 노드를 켤 때는 signs:=false (기본값) 로 둔다.
   D 가 학습한 모델로 바꾸기: ... signs:=true model:=traffic_signs_d_v4 (기본은 원본 traffic_signs_640s_7_0)
+  11-12 추천 (빠른 인식): ... signs:=true model:=traffic_signs_d_rf4_416 img_size:=416 queue_depth:=1
+    → Pi yolo_detect 패치(car/car_vision/pi_patch/patch_yolo_detect.py) 뒤에만 효과. 실기 미시험
 
 조종 기록 (사람이 조종기로 운전하며 인식 값을 남김, 기준값 정하기용)
   ros2 launch car_control car_control.launch.py record:=true signs:=true video:=true
@@ -61,6 +63,12 @@ def _sign_nodes(context):
                           # model:=traffic_signs_d_v4 (D 성완님 모델, PR #44) 처럼 바꿔 시험. 기본은 원본 모델
                           # 파일은 yolov5_ros2 의 config/ 에 <이름>.pt 로 있어야 함 (car/car_vision/models/README.md)
                           'model': LaunchConfiguration('model').perform(context),
+                          # D 성완님 11-12 추천: img_size:=416 queue_depth:=1 model:=traffic_signs_d_rf4_416
+                          # 두 값은 Pi 의 yolo_detect 에 car/car_vision/pi_patch/patch_yolo_detect.py 를 적용해야 생김
+                          # (패치 전에는 노드가 이 값을 선언하지 않아 무시됨 → 원래처럼 640·10 으로 동작)
+                          # 640 으로 학습한 모델을 416 으로 돌리면 주차 점수가 떨어짐 → 416 은 d_rf4_416 과 함께만
+                          'img_size': int(LaunchConfiguration('img_size').perform(context)),
+                          'queue_depth': int(LaunchConfiguration('queue_depth').perform(context)),
                           'image_topic': '/ascamera/camera_publisher/rgb0/image',
                           'camera_info_topic': '/camera/camera_info',
                           'camera_info_file': f'{yolo_share}/config/camera_info.yaml',
@@ -88,7 +96,11 @@ def generate_launch_description():
         DeclareLaunchArgument('signs', default_value='false',
                               description='[시험용] true 면 원본 yolov5 + sign_bridge_test 를 켠다'),
         DeclareLaunchArgument('model', default_value='traffic_signs_640s_7_0',
-                              description='signs:=true 일 때 yolov5 모델 이름 (예: traffic_signs_d_v4)'),
+                              description='signs:=true 일 때 yolov5 모델 이름 (예: traffic_signs_d_rf4_416)'),
+        DeclareLaunchArgument('img_size', default_value='640',
+                              description='yolov5 에 넣는 사진 크기 (640 = 원래, 416 = 약 2배 빠름, d_rf4_416 과 함께)'),
+        DeclareLaunchArgument('queue_depth', default_value='10',
+                              description='카메라 사진 대기 줄 (10 = 원래, 1 = 늘 가장 새 사진만)'),
         DeclareLaunchArgument('record', default_value='false',
                               description='true 면 drive_node 대신 drive_recorder (조종 기록, 모터 명령 안 보냄)'),
         DeclareLaunchArgument('led', default_value='false',
