@@ -156,6 +156,10 @@ ros2 launch car_control car_control.launch.py video:=true
 ### 2026-11-13
 - 성완님 추천 반영: launch 기본값 모델 `traffic_signs_d_rf4_416` · `img_size` 416 · `queue_depth` 1 (Pi 모델 파일 + yolo_detect 패치 필요, 실기 미시험). 되돌리기 `model:=traffic_signs_d_rf3 img_size:=640 queue_depth:=10`
 - 성완님 분석: 주차 "오른쪽 끝 안 보임" 도착은 인식 끊김 → `PARK_TOTAL_M` 1.8 방식과 맞음. 확인할 것: 빨간불 정지, 주차 칸 정확도, 가짜 인식
+- Pi 확인: d_rf4_416 파일·SHA256·yolo_detect 패치 모두 있음 (install 이 src 를 링크 → 다시 빌드 불필요). d_rf4 640 판은 없음
+- `~/.stop_ros.sh` 는 컨테이너에서 'ros' 들어간 프로세스를 모두 kill -9 → 명령을 한 줄로 이으면 그 셸도 죽음. 따로 실행
+- 빵판 LED 서버 자동 실행이 부팅 때 0.2초 만에 끝남 (작업 폴더 '/' → lgpio 알림 파일 실패) → 성완님 동의로 `WorkingDirectory=/tmp`·`Restart=always` (재설치 필요, 실기 미확인)
+- d_rf4_416 주행: 운행 상태 나쁘지 않음 (사용자 보고) → `feature/C-drive-tune` → `dev` PR (리뷰어 D)
 
 자세한 현재 상태(환경, 원본 분석, 구현 내용, 실기 결과, 할 일, 커밋 기록)는 **`PROGRESS.md`** 에 있다. 작업을 시작할 때 먼저 읽는다.
 
