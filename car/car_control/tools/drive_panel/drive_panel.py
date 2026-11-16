@@ -205,8 +205,31 @@ def step(job, title, argv, ok_codes=(0,), timeout=600, cwd=None):
     return code
 
 
+# GitHub 받기: Pi 터미널은 VS Code 원격 접속(GIT_ASKPASS)이 로그인을 대신 넘겨줘서 되지만,
+# 서비스로 도는 패널에는 그게 없다 (11-16 'could not read Username' 실패).
+# → 이 저장소 읽기 전용 "배포 키"가 있으면 패널의 git 만 SSH 로 받는다. 터미널 설정은 그대로.
+DEPLOY_KEY = HOME / '.ssh/drive_panel_deploy'
+os.environ['GIT_TERMINAL_PROMPT'] = '0'           # 물어볼 터미널이 없으니 바로 실패
+if DEPLOY_KEY.exists():
+    os.environ['GIT_SSH_COMMAND'] = f'ssh -i {DEPLOY_KEY} -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new'
+
+
 def git(*args):
-    return ['git', '-C', str(REPO), *args]
+    via = ['-c', 'url.git@github.com:.insteadOf=https://github.com/'] if DEPLOY_KEY.exists() else []
+    return ['git', *via, '-C', str(REPO), *args]
+
+
+def git_net(job, title, argv):
+    """GitHub 에서 받는 단계. 실패하면 배포 키 안내를 붙인다."""
+    try:
+        step(job, title, argv, timeout=120)
+    except RuntimeError:
+        if not DEPLOY_KEY.exists():
+            job.say('💡 패널은 GitHub 로그인이 없어서 못 받아요. README "배포 키 만들기"를 한 번 해 주세요.')
+            job.say('   그 전에는 Pi 터미널에서 git pull 한 뒤 "코드 받기·빌드 건너뛰기"로 주행하세요.')
+        else:
+            job.say(f'💡 배포 키({DEPLOY_KEY})로도 실패했어요. GitHub 저장소 Settings → Deploy keys 에 공개 키가 있는지 보세요.')
+        raise
 
 
 def git_state():
@@ -323,9 +346,9 @@ def do_go(job, opts):
             step(job, '지난번 임시 합치기 되돌리기', git('merge', '--abort'))
         if base and base != git_state()['branch']:
             step(job, f'{base} 브랜치로 바꾸기', git('checkout', base))
-        step(job, '최신 코드 받기', git('pull'), timeout=120)
+        git_net(job, '최신 코드 받기', git('pull'))
         if test:
-            step(job, f'{test} 받기', git('fetch', 'origin', test), timeout=120)
+            git_net(job, f'{test} 받기', git('fetch', 'origin', test))
             step(job, f'{test} 임시로 합치기 (커밋 안 함)', git('merge', '--no-commit', '--no-ff', f'origin/{test}'))
         step(job, '지금 코드', git('log', '--oneline', '-1'))
         step(job, '빌드 (컨테이너)', ctr_argv(

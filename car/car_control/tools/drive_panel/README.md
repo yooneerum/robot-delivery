@@ -21,6 +21,27 @@ cd ~/docker/shared/team_ws/src/robot-delivery && git pull && bash car/car_contro
 
 패널 코드를 고친 뒤에는 같은 명령을 다시 실행하면 새 코드로 다시 켜진다.
 
+## 배포 키 만들기 (처음 한 번, 패널이 GitHub 에서 받으려면)
+
+Pi 터미널의 `git pull` 은 VS Code 원격 접속이 GitHub 로그인을 대신 넘겨줘서 된다 (`GIT_ASKPASS`).
+서비스로 도는 패널에는 그게 없어서 `could not read Username` 으로 실패한다.
+그래서 **이 저장소만 읽을 수 있는 Pi 전용 열쇠(배포 키)** 를 만들어 패널만 쓰게 한다. 푸시는 못 하는 열쇠다.
+
+1. 🍓 Pi 본체: 열쇠 만들고 공개 키 보기
+
+   ```bash
+   ssh-keygen -t ed25519 -N "" -f ~/.ssh/drive_panel_deploy -C "chocopi drive_panel read-only" && cat ~/.ssh/drive_panel_deploy.pub
+   ```
+
+2. GitHub 저장소 → Settings → Deploy keys → Add deploy key
+   - Title: `chocopi drive_panel`
+   - Key: 위에서 나온 `ssh-ed25519 …` 한 줄 (공개 키만. `.pub` 아닌 파일은 절대 붙이지 않는다)
+   - **Allow write access 는 체크하지 않는다**
+3. 🍓 Pi 본체: 패널 다시 켜기 (`bash install.sh`). 패널은 켜질 때 열쇠가 있는지 본다.
+
+패널의 git 만 SSH 로 받고, Pi 터미널의 git 설정은 바뀌지 않는다.
+열쇠를 없애려면 GitHub 의 Deploy keys 에서 지우고 Pi 의 `~/.ssh/drive_panel_deploy*` 를 지운다.
+
 ## 처음 켰을 때 확인
 
 패널의 **점검** 버튼을 누르면 아래를 보여 준다.
