@@ -940,8 +940,9 @@ class DriveNode(Node):
             reason = None
             if seen is not None and seen[2] >= C.PARK_NEAR_H and seen[1] >= C.PARK_NEAR_MIN_X:
                 reason = f'표지판 h={seen[2]:.3f} x={seen[1]:.2f}'
-            elif seen is not None and seen[1] >= C.PARK_LOST_EDGE_X and self.odom_m - self.park_seen_m > C.PARK_LOST_M:
-                reason = f'오른쪽 끝(x={seen[1]:.2f})에서 {self.odom_m - self.park_seen_m:.2f}m 안 보임'
+            elif (seen is not None and seen[1] >= C.PARK_LOST_EDGE_X and seen[2] >= C.PARK_LOST_MIN_H
+                  and self.odom_m - self.park_seen_m > C.PARK_LOST_M):
+                reason = f'오른쪽 끝(x={seen[1]:.2f}, h={seen[2]:.3f})에서 {self.odom_m - self.park_seen_m:.2f}m 안 보임'
             elif moved >= C.PARK_APPROACH_MAX_M:
                 reason = f'상한 {C.PARK_APPROACH_MAX_M:.2f}m'
             if reason is not None:
