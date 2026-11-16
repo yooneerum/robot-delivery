@@ -776,7 +776,9 @@ class DriveNode(Node):
             return
         # TODO: 표지판을 본 즉시가 아니라 교차로에 도착했을 때 동작해야 함 (트랙 보고 결정)
         if sign == 'STRAIGHT':
-            self.start_maneuver([Step(C.NORMAL_SPEED, 0.0, 0.0, 'x', C.STRAIGHT_THROUGH_M)], kind='STRAIGHT')
+            # 2026-11-16 1단계 주행: 끝에서 감속하면 횡단보도 뒤 '멈칫' → 끝난 뒤 바로 차선 주행이라 감속 없이
+            self.start_maneuver([Step(C.NORMAL_SPEED, 0.0, 0.0, 'x', C.STRAIGHT_THROUGH_M, stop_at_end=False)],
+                                kind='STRAIGHT')
         elif sign == 'STOP':
             self.set_state(SIGN_STOP)
         else:

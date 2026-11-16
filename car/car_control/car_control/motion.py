@@ -62,11 +62,13 @@ class Odometry:
 
 # 정해진 동작 한 단계. kind: 'x' 앞(뒤)으로 goal m / 'y' 옆으로 goal m / 'yaw' 제자리 goal rad (크기)
 class Step:
-    __slots__ = ('vx', 'vy', 'wz', 'kind', 'goal', 'start', 't0')
+    __slots__ = ('vx', 'vy', 'wz', 'kind', 'goal', 'start', 't0', 'stop_at_end')
 
-    def __init__(self, vx, vy, wz, kind, goal):
+    def __init__(self, vx, vy, wz, kind, goal, stop_at_end=True):
         self.vx, self.vy, self.wz = float(vx), float(vy), float(wz)
         self.kind, self.goal = kind, abs(float(goal))
+        # False: 끝에서 감속하지 않음 (끝난 뒤 같은 속도로 계속 달릴 때. 2026-11-16 직진 표지판 끝 '멈칫')
+        self.stop_at_end = stop_at_end
         self.start = None                 # 시작할 때의 odometry 값
         self.t0 = None
 
@@ -110,7 +112,9 @@ def step_command(step, odom, now, brake_lin, brake_ang, min_lin, min_ang, timeou
         return (0.0, 0.0, 0.0), True, 'zero speed'
     if now - step.t0 > step.goal / sp * timeout_factor + timeout_extra:
         return (0.0, 0.0, 0.0), True, f'timeout ({done_m:.2f}/{step.goal:.2f})'
-    if step.kind == 'yaw':
+    if not step.stop_at_end:
+        k = 1.0
+    elif step.kind == 'yaw':
         k = taper(sp, remaining, brake_ang, min_ang) / sp
     else:
         k = taper(sp, remaining, brake_lin, min_lin) / sp
