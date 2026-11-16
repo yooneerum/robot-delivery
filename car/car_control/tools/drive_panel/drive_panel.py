@@ -55,12 +55,30 @@ IMPORTANT = re.compile(r'ERROR|WARN| -> |횡단보도|화살표|LOADING|상차|�
 
 # ===== 컨테이너 찾기 =====
 def find_container():
-    """exec_ros.sh 의 `docker exec ... <이름> <셸>` 줄에서 이름·사용자·셸을 꺼낸다."""
+    """exec_ros.sh 와 똑같이 컨테이너에 들어가도록 이름·사용자·작업 폴더·셸을 꺼낸다.
+
+    11-16 실기: exec_ros.sh 는 변수(USER_NAME="ubuntu" 등)와 줄 이음(역슬래시)으로 쓰여 있고,
+    컨테이너는 `docker ps -q --filter ancestor=ros:humble-export` 로 찾는다.
+    이걸 못 읽으면 root 로 들어가 ros2·~/.stop_ros.sh 를 못 찾았다.
+    """
     info = {'name': '', 'opts': [], 'shell': 'zsh', 'source': ''}
     try:
         text = EXEC_ROS.read_text()
     except OSError:
         text = ''
+    text = re.sub(r'\\[ \t]*\n', ' ', text)           # 줄 끝 역슬래시로 이어진 줄 합치기
+    var = {}
+    for m in re.finditer(r'^\s*([A-Za-z_]\w*)=(["\']?)([^"\'\n`]*)\2\s*$', text, re.M):
+        if '$(' not in m.group(3):                      # 단순한 VAR="값" 만 (명령 결과 $(...) 는 뺌)
+            var[m.group(1)] = m.group(3)
+
+    def expand(s):
+        for _ in range(3):                              # HOME_DIR="/home/${USER_NAME}" 처럼 겹친 것까지
+            for name, value in var.items():
+                s = s.replace('${%s}' % name, value).replace('$' + name, value)
+        return s
+    var = {k: expand(v) for k, v in var.items()}
+    text = expand(text)
     for line in text.splitlines():
         if 'docker' not in line or ' exec' not in line or line.strip().startswith('#'):
             continue
@@ -79,17 +97,23 @@ def find_container():
                     opts += [o, rest[i + 1]]
                 i += 2
                 continue
-            if o.startswith(('--user=', '--workdir=', '--env=', '-e')) and o not in ('-e',):
+            if o.startswith(('--user=', '--workdir=', '--env=')):
                 opts.append(o)
             i += 1   # -it, -i, -t, --privileged 등은 버림 (터미널이 없으니까)
-        if i < len(rest) and not rest[i].startswith('$'):
-            info['name'] = rest[i]
-            shell = rest[i + 1] if i + 1 < len(rest) else ''
-            if 'bash' in shell:
-                info['shell'] = 'bash'
-            info['opts'] = opts
-            info['source'] = 'exec_ros.sh'
-            break
+        if i >= len(rest):
+            continue
+        shell = rest[i + 1] if i + 1 < len(rest) else ''
+        info['shell'] = 'bash' if 'bash' in shell else 'zsh'
+        info['opts'] = opts
+        if not rest[i].startswith('$'):
+            info['name'], info['source'] = rest[i], 'exec_ros.sh'
+        elif var.get('IMAGE_NAME'):
+            # exec_ros.sh 처럼 이미지로 켜진 컨테이너를 찾는다
+            out = run_quiet(['docker', 'ps', '--filter', f'ancestor={var["IMAGE_NAME"]}', '--format', '{{.Names}}'])
+            names = [] if out.startswith('(') else out.split()
+            if names:
+                info['name'], info['source'] = names[0], f'exec_ros.sh (이미지 {var["IMAGE_NAME"]})'
+        break
     if CONTAINER_OVERRIDE:
         info['name'], info['source'] = CONTAINER_OVERRIDE, 'DRIVE_PANEL_CONTAINER'
     if not info['name']:
@@ -97,6 +121,9 @@ def find_container():
         names = [] if out.startswith('(') else [n for n in out.split() if n]
         if len(names) == 1:
             info['name'], info['source'] = names[0], 'docker ps (켜진 컨테이너가 하나뿐)'
+    if not any(o in ('-u', '--user') or o.startswith('--user=') for o in info['opts']):
+        # 사용자를 못 찾으면 root 로 들어가 ROS 환경이 없다 → MentorPi 이미지 기본 사용자
+        info['opts'] += ['-u', 'ubuntu', '-w', '/home/ubuntu', '-e', 'HOME=/home/ubuntu']   # TODO: 실기 확인 필요
     return info
 
 
