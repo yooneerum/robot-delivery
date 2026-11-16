@@ -95,6 +95,7 @@ ros2 launch car_control car_control.launch.py signs:=true video:=true led:=true 
   (카메라 원본: `topic=/ascamera/camera_publisher/rgb0/image`)
 - 배터리 전압만 보기 (🐳 컨테이너, 보드 노드가 켜져 있을 때): `ros2 topic echo /ros_robot_controller/battery --once` → mV 단위
   - 2026-11-09 실측 6422 mV(6.42V) = 충전 필요. 보드 노드를 따로 두 번 켜면 시리얼 충돌(`multiple access on port`)이 나므로 주행 launch와 같이 켜지 않는다
+- **주행 시험 패널** (2026-11-16, 실기 미시험): 위 명령을 브라우저 버튼으로 한다. Pi 본체에 `tools/drive_panel/install.sh` 로 한 번 설치 → 노트북 `http://192.168.0.137:8090`. 카메라 화면을 패널 안에서 보고, 주행 중 장면을 0.5초마다 저장해 `drive_….json` 하나로 받아 Claude 분석 페이지에 넣는다. 연습용이고 경기 중에는 쓰지 않는다 (자세한 것은 `tools/drive_panel/README.md`)
 
 ---
 

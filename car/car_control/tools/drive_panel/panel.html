@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>주행 시험 패널</title>
+<style>
+/* 주행 시험 패널 (C) — drive_panel.py 가 Pi 에서 보내 주는 페이지. 인터넷 없이도 열리게 글꼴·라이브러리를 안 씀 */
+:root{
+  --bg:#f1f2ee; --surface:#fff; --sunk:#e8eae4; --ink:#1c2024; --muted:#5d646b; --line:#d6d9d1;
+  --lane:#e2ad00; --lane-ink:#7a5c00; --ok:#2f7d4a; --ok-soft:#dff0e4; --warn:#b2541a; --warn-soft:#fbe9dd;
+  --stop:#c0392b; --code-bg:#1d2125; --code-ink:#e9ece6; --code-dim:#8e969d;
+  --f-body:system-ui,"Malgun Gothic","Apple SD Gothic Neo",sans-serif; --f-mono:ui-monospace,Consolas,"D2Coding",monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#14171a; --surface:#1c2024; --sunk:#111416; --ink:#e7e9e4; --muted:#9aa1a7; --line:#2e343a;
+  --lane:#f0c23a; --lane-ink:#f0c23a; --ok:#6cc68c; --ok-soft:#1b3324; --warn:#f0a06a; --warn-soft:#3a2516;
+  --stop:#ef6b5d; --code-bg:#0d0f11; color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--f-body)}
+header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--surface)}
+h1{font-size:18px;margin:0;font-weight:700}
+.pills{display:flex;gap:6px;flex-wrap:wrap;font-size:13px}
+.pill{border:1px solid var(--line);border-radius:999px;padding:1px 10px;background:var(--sunk);font-family:var(--f-mono);font-size:12.5px}
+.pill.warn{background:var(--warn-soft);color:var(--warn);border-color:transparent;font-family:var(--f-body)}
+.pill.ok{background:var(--ok-soft);color:var(--ok);border-color:transparent;font-family:var(--f-body)}
+main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:16px;padding:16px;max-width:1400px;margin:0 auto}
+@media (max-width:860px){main{grid-template-columns:1fr}}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.cam{position:relative;background:#000;border-radius:8px;aspect-ratio:4/3;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.cam img{width:100%;height:100%;object-fit:contain;display:block}
+.cam .ph{position:absolute;color:#aab;font-size:14px;text-align:center;padding:16px}
+.cam .rec{position:absolute;top:10px;right:10px;background:rgba(0,0,0,.65);color:#fff;font:600 13px var(--f-mono);padding:3px 10px;border-radius:999px;display:flex;gap:6px;align-items:center}
+.cam .rec i{width:9px;height:9px;border-radius:50%;background:#e74c3c;animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.25}}
+.big{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+button,.btn{font:inherit;font-weight:600;border-radius:8px;padding:9px 14px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;text-decoration:none;text-align:center}
+button:hover,.btn:hover{border-color:var(--ink)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,.btn:focus-visible{outline:2px solid var(--lane);outline-offset:2px}
+.go{background:var(--lane);border-color:var(--lane);color:#1c1a12;font-size:17px;padding:14px}
+.stop{background:var(--stop);border-color:var(--stop);color:#fff;font-size:17px;padding:14px}
+.small{display:flex;gap:8px;flex-wrap:wrap}
+.small button{font-weight:500;font-size:13.5px;padding:6px 12px}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600}
+select,input[type=text],input[type=password]{font:inherit;font-weight:400;width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--sunk);color:var(--ink)}
+.checks{display:flex;gap:14px;flex-wrap:wrap;font-size:14px}
+.checks label{display:flex;gap:6px;align-items:center;cursor:pointer}
+details summary{cursor:pointer;font-size:14px;font-weight:600}
+.opts{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.hint{font-size:13px;color:var(--muted);margin:0}
+.after{border:1px solid var(--ok);background:var(--ok-soft);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.after .row{display:flex;gap:8px;flex-wrap:wrap}
+.console{background:var(--code-bg);color:var(--code-ink);font:12.5px/1.5 var(--f-mono);border-radius:8px;padding:10px 12px;height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.console .t{color:var(--code-dim)}
+.console .s{color:#ffd34d;font-weight:600}
+.console .e{color:#ff8a7a}
+.console .k{color:#8fd19e}
+.head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+h2{font-size:15px;margin:0}
+.full{grid-column:1/-1}
+.runs{display:flex;gap:6px;flex-wrap:wrap}
+.runs a{font:12.5px var(--f-mono);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:3px 8px;text-decoration:none}
+.runs a:hover{border-color:var(--lane)}
+#login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:16px}
+#login form{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:24px;display:flex;flex-direction:column;gap:12px;width:min(340px,100%)}
+.err{color:var(--warn);font-size:13.5px;min-height:1.2em;margin:0}
+</style>
+</head>
+<body>
+<header>
+  <h1>주행 시험 패널</h1>
+  <div class="pills" id="pills"></div>
+</header>
+
+<main>
+  <section class="card">
+    <div class="cam">
+      <img id="cam" alt="주행 카메라 화면 (상태 글자와 인식 상자 포함)">
+      <div class="ph" id="camPh">주행 프로그램이 켜지면 화면이 여기에 나와요</div>
+      <div class="rec" id="rec" hidden><i></i><span id="recTxt">기록 중</span></div>
+    </div>
+    <p class="hint">화면 왼쪽 위 글자가 주행 상태예요. "대기 중"이면 차의 <b>KEY1</b> 버튼을 눌러 출발하세요. 주행 중 장면은 0.5초마다 Pi에 저장돼서 따로 녹화하지 않아도 돼요.</p>
+  </section>
+
+  <section class="card">
+    <div class="big">
+      <button class="go" id="goBtn" type="button">▶ 주행 시작</button>
+      <button class="stop" id="stopBtn" type="button">■ 멈추기</button>
+    </div>
+    <p class="hint" id="goHint">코드 받기 → 빌드 → 자동 실행 앱 끄기 → 주행 프로그램 켜기를 차례로 해요 (1~2분).</p>
+
+    <div class="after" id="after" hidden>
+      <b id="afterTitle">주행 기록이 준비됐어요</b>
+      <div class="row">
+        <a class="btn go" id="bundleLink" href="#" style="font-size:15px;padding:9px 14px">분석 묶음 받기</a>
+        <a class="btn" href="https://claude.ai/artifact/4kVgdsy236hvW9recvwrqX" target="_blank" rel="noopener">Claude 분석 페이지 열기</a>
+      </div>
+      <p class="hint">받은 <code>drive_….json</code> 파일을 분석 페이지에 끌어다 놓고 [Claude로 분석]을 누르세요.</p>
+    </div>
+
+    <details id="optBox">
+      <summary>주행 설정</summary>
+      <div class="opts">
+        <label class="f">Pi 브랜치
+          <select id="base"></select></label>
+        <label class="f">같이 시험할 브랜치 (커밋하지 않고 잠깐 합침)
+          <select id="test"><option value="">없음</option></select></label>
+        <div class="checks">
+          <label><input type="checkbox" id="signs" checked> 표지판 (signs)</label>
+          <label><input type="checkbox" id="led" checked> LED·부저 (led)</label>
+          <label><input type="checkbox" id="video" checked disabled> 화면 (video)</label>
+        </div>
+        <label class="f">추가 옵션 (예: <code>status:=false model:=traffic_signs_d_rf3</code>)
+          <input type="text" id="extra" spellcheck="false" autocomplete="off"></label>
+        <div class="checks"><label><input type="checkbox" id="skip"> 코드 받기·빌드 건너뛰기 (같은 코드로 다시 주행)</label></div>
+      </div>
+    </details>
+
+    <div class="small">
+      <button id="restoreBtn" type="button">임시 합치기 되돌리기</button>
+      <button id="cmdvelBtn" type="button">모터 명령 보기</button>
+      <button id="checkBtn" type="button">점검</button>
+    </div>
+
+    <div class="head"><h2 id="jobTitle">작업 기록</h2><span class="pill" id="jobState" hidden></span></div>
+    <div class="console" id="jobLog" aria-live="polite"></div>
+  </section>
+
+  <section class="card full">
+    <div class="head">
+      <h2>주행 로그 <span class="hint" id="logInfo"></span></h2>
+      <div class="checks"><label><input type="checkbox" id="onlyImp"> 중요한 줄만</label><label><input type="checkbox" id="follow" checked> 맨 아래 따라가기</label></div>
+    </div>
+    <div class="console" id="driveLog" style="height:320px"></div>
+    <div class="head"><h2>지난 주행 기록</h2></div>
+    <div class="runs" id="runs"><span class="hint">아직 없어요</span></div>
+  </section>
+</main>
+
+<div id="login" hidden>
+  <form id="loginForm">
+    <h1>접속 번호</h1>
+    <p class="hint">Pi 본체에서 <code>cat ~/.drive_panel_pin</code> 으로 볼 수 있어요. 한 번 넣으면 이 브라우저는 7일 동안 기억해요.</p>
+    <input type="password" id="pin" inputmode="numeric" autocomplete="off" placeholder="6자리 번호">
+    <button class="go" type="submit">들어가기</button>
+    <p class="err" id="loginErr"></p>
+  </form>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const IMPORTANT = /ERROR|WARN| -> |횡단보도|화살표|LOADING|상차|주차|출발|KEY1|process has died|로봇팔/;
+const st = { jobId: null, jobOff: 0, runId: null, logOff: 0, logLines: [], run: null, job: null };
+const ls = { get(k, d) { try { const v = localStorage.getItem('dp:' + k); return v == null ? d : v; } catch { return d; } },
+             set(k, v) { try { localStorage.setItem('dp:' + k, v); } catch {} } };
+const esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const hhmmss = t => new Date(t * 1000).toTimeString().slice(0, 8);
+const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (r.status === 401) { $('login').hidden = false; throw new Error('pin'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+
+/* ---- 로그인 ---- */
+$('loginForm').onsubmit = async e => {
+  e.preventDefault();
+  try { await api('/api/login', { pin: $('pin').value }); $('login').hidden = true; $('loginErr').textContent = ''; boot(); }
+  catch (err) { $('loginErr').textContent = err.message === 'pin' ? '번호가 달라요' : err.message; }
+};
+
+/* ---- 설정 기억 ---- */
+['signs', 'led', 'skip'].forEach(id => { $(id).checked = ls.get(id, $(id).checked ? '1' : '0') === '1'; $(id).onchange = () => ls.set(id, $(id).checked ? '1' : '0'); });
+$('extra').value = ls.get('extra', ''); $('extra').oninput = () => ls.set('extra', $('extra').value);
+$('onlyImp').checked = ls.get('onlyImp', '0') === '1';
+$('onlyImp').onchange = () => { ls.set('onlyImp', $('onlyImp').checked ? '1' : '0'); redrawLog(); };
+
+async function loadBranches() {
+  try {
+    const { branches, current } = await api('/api/branches');
+    $('base').innerHTML = branches.map(b => `<option${b === current ? ' selected' : ''}>${esc(b)}</option>`).join('');
+    if (!branches.includes(current)) $('base').insertAdjacentHTML('afterbegin', `<option selected>${esc(current)}</option>`);
+    const keep = ls.get('test', '');
+    $('test').innerHTML = '<option value="">없음</option>' + branches.filter(b => b !== current).map(b => `<option${b === keep ? ' selected' : ''}>${esc(b)}</option>`).join('');
+  } catch {}
+}
+$('test').onchange = () => ls.set('test', $('test').value);
+
+/* ---- 버튼 ---- */
+async function act(name, body = {}) {
+  try { await api('/api/' + name, body); poll(); }
+  catch (e) { if (e.message !== 'pin') jobAppend([[Date.now() / 1000, '❌ ' + e.message]]); }
+}
+$('goBtn').onclick = () => act('go', { base: $('base').value, test: $('test').value, signs: $('signs').checked, led: $('led').checked, video: true, extra: $('extra').value, skip_build: $('skip').checked });
+$('stopBtn').onclick = () => act('stop');
+$('restoreBtn').onclick = () => act('restore');
+$('cmdvelBtn').onclick = () => act('cmdvel');
+$('checkBtn').onclick = () => act('check');
+
+/* ---- 카메라 ---- */
+let camRetry = null;
+function camStart() {
+  clearTimeout(camRetry);
+  $('cam').src = '/stream?ts=' + Date.now();
+}
+$('cam').onload = () => { $('camPh').hidden = true; };
+$('cam').onerror = () => { $('camPh').hidden = false; clearTimeout(camRetry); camRetry = setTimeout(camStart, 2000); };
+
+/* ---- 화면 갱신 ---- */
+function lineClass(t) { return /^▶/.test(t) ? 's' : /^❌|ERROR|실패/.test(t) ? 'e' : /^✅/.test(t) ? 'k' : ''; }
+function jobAppend(lines) {
+  const el = $('jobLog');
+  const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
+  el.insertAdjacentHTML('beforeend', lines.map(([t, x]) => `<div class="${lineClass(x)}"><span class="t">${hhmmss(t)}</span> ${esc(x)}</div>`).join(''));
+  if (atEnd) el.scrollTop = el.scrollHeight;
+}
+function logHtml(items) {
+  const only = $('onlyImp').checked;
+  return items.filter(([, x]) => !only || IMPORTANT.test(x))
+    .map(([t, x]) => `<div class="${/ERROR|process has died/.test(x) ? 'e' : /WARN/.test(x) ? 's' : ''}"><span class="t">${st.run ? '+' + mmss(t - st.run.start) : hhmmss(t)}</span> ${esc(x)}</div>`).join('');
+}
+function redrawLog() { $('driveLog').innerHTML = logHtml(st.logLines); if ($('follow').checked) $('driveLog').scrollTop = 1e9; }
+
+async function poll() {
+  let s;
+  try { s = await api(`/api/state?job=${st.jobOff}&log=${st.logOff}`); } catch { return; }
+  // 상단 상태
+  const g = s.git || {};
+  $('pills').innerHTML = `<span class="pill">${esc(g.branch || '?')}</span><span class="pill">${esc((g.head || '').slice(0, 60))}</span>`
+    + (g.merging ? '<span class="pill warn">임시 합치기 중</span>' : '')
+    + (s.container ? `<span class="pill">컨테이너 ${esc(s.container)}</span>` : '<span class="pill warn">컨테이너 못 찾음 → [점검]</span>')
+    + (s.run && s.run.active ? '<span class="pill ok">주행 프로그램 켜짐</span>' : '');
+  // 작업
+  const j = s.job;
+  if (j) {
+    if (j.id !== st.jobId) { st.jobId = j.id; st.jobOff = 0; $('jobLog').innerHTML = ''; if (j.lines.length !== j.n) return poll(); }
+    if (j.lines.length) { jobAppend(j.lines); st.jobOff += j.lines.length; }
+    $('jobTitle').textContent = j.title;
+    $('jobState').hidden = false;
+    $('jobState').textContent = { running: '진행 중', done: '끝', failed: '실패' }[j.state];
+    $('jobState').className = 'pill ' + (j.state === 'failed' ? 'warn' : j.state === 'done' ? 'ok' : '');
+  }
+  const busy = j && j.state === 'running';
+  $('goBtn').disabled = busy; ['restoreBtn', 'cmdvelBtn', 'checkBtn'].forEach(id => $(id).disabled = busy);
+  $('stopBtn').disabled = busy && j.title === '주행 시작';
+  // 주행 기록
+  const r = s.run; st.run = r;
+  if (r) {
+    if (r.id !== st.runId) { st.runId = r.id; st.logOff = 0; st.logLines = []; $('driveLog').innerHTML = ''; camStart(); if (r.lines.length !== r.n) return poll(); }
+    if (r.lines.length) {
+      st.logLines.push(...r.lines); st.logOff += r.lines.length;
+      $('driveLog').insertAdjacentHTML('beforeend', logHtml(r.lines));
+      if ($('follow').checked) $('driveLog').scrollTop = 1e9;
+    }
+    $('logInfo').textContent = `${r.id} · ${r.n}줄 · 장면 ${r.frames}장`;
+    $('rec').hidden = !r.active;
+    if (r.active) $('recTxt').textContent = `기록 중 ${mmss(Date.now() / 1000 - r.start)} · ${r.frames}장`;
+    $('after').hidden = r.active || !r.frames;
+    $('bundleLink').href = `/api/bundle?id=${encodeURIComponent(r.id)}`;
+    $('bundleLink').setAttribute('download', `drive_${r.id}.json`);
+    $('afterTitle').textContent = `주행 기록이 준비됐어요 (장면 ${r.frames}장, 로그 ${r.n}줄)`;
+    if (!r.active && wasActive) loadRuns();
+    wasActive = r.active;
+  }
+}
+let wasActive = false;
+
+async function loadRuns() {
+  try {
+    const runs = await api('/api/runs');
+    $('runs').innerHTML = runs.length ? runs.map(x => `<a href="/api/bundle?id=${encodeURIComponent(x.id)}" download="drive_${esc(x.id)}.json">${esc(x.id)} · ${x.frames}장</a>`).join('') : '<span class="hint">아직 없어요</span>';
+  } catch {}
+}
+
+let timer = null;
+function boot() { loadBranches(); loadRuns(); camStart(); poll(); clearInterval(timer); timer = setInterval(poll, 800); }
+boot();
+</script>
+</body>
+</html>
