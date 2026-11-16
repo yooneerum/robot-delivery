@@ -1035,8 +1035,13 @@ class DriveNode(Node):
         vx = self.park_line_vx(now, (now, 0.0))
         pl = self.park_line
         done = pl is not None and pl[1] is not None and abs(C.PARK_LINE_TARGET_Y - pl[1]) < C.PARK_LINE_DEADBAND
-        no_line = self.elapsed() >= 0.5 and (pl is None or pl[1] is None or now - pl[0] > 0.5)   # 띠가 안 보이면 기다리지 않음
-        timeout = self.elapsed() >= C.PARK_LINE_FINAL_SEC or no_line
+        no_line = pl is None or pl[1] is None or now - pl[0] > 0.5
+        if no_line and self.elapsed() >= C.PARK_LINE_BACK_WAIT_SEC and C.PARK_LINE_BACK_SPEED > 0:
+            # 2026-11-16 저녁 (사용자): 노란 띠가 안 보이면 앞으로 너무 가서 띠가 차 밑에 있는 것 → 천천히 뒤로 (거리 상한 안에서)
+            vx = -abs(C.PARK_LINE_BACK_SPEED)
+            self.park_line_moved += abs(vx) / C.CONTROL_HZ
+            self.get_logger().info('주차 마무리: 노란 띠 안 보임 → 뒤로', throttle_duration_sec=0.5)
+        timeout = self.elapsed() >= C.PARK_LINE_FINAL_SEC
         if done or timeout or self.park_line_moved >= C.PARK_LINE_MAX_M:
             why = '맞음' if done else ('시간' if timeout else '거리 상한')
             top = '없음' if pl is None or pl[1] is None else f'{pl[1]:.3f}'

@@ -653,6 +653,11 @@ PARK_LINE_ADJUST = True
 PARK_LINE_TARGET_Y = 0.94          # 띠 위 끝 (화면 높이 비율, 1 = 맨 아래)
 # 옆이동이 끝난 뒤에도 띠가 목표에 안 왔으면 그 자리에서 앞뒤로만 마저 맞춤 (15:17: 옆이동 중 선이 보인 시간이 0.8초뿐)
 PARK_LINE_FINAL_SEC = 2.0          # 최대 시간
+# 2026-11-16 저녁 (사용자): 마무리 때 노란 띠가 안 보이면(앞으로 밀려 띠가 차 밑) 이 속도로 뒤로 가며 띠를 찾음.
+#   띠가 보이면 위 목표로 맞추고, 못 찾으면 PARK_LINE_MAX_M(합 12cm)·PARK_LINE_FINAL_SEC 에서 멈춤. 0 이면 끔 (예전처럼 바로 끝)
+#   주의: 덜 가서 띠가 아래 띠(ROI) 보다 위에 있어도 '안 보임' 이라 뒤로 감 → 그럴 땐 PARK_LINE_ROI_Y 위쪽을 넓히거나 이 값 0
+PARK_LINE_BACK_SPEED = 0.08        # m/s
+PARK_LINE_BACK_WAIT_SEC = 0.3      # 마무리 시작 뒤 첫 측정을 기다리는 시간
 PARK_LINE_ROI_X = (0.0, 1.0)
 PARK_LINE_ROI_Y = (0.80, 1.0)      # 이보다 위의 노란 선(초록 구역 먼 쪽 테두리)은 안 봄
 PARK_LINE_MIN_FRAC = 0.10          # 한 줄에 노란 픽셀이 띠 폭의 이 비율 이상이어야 '선'
