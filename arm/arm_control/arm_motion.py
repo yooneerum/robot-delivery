@@ -723,7 +723,8 @@ class Arm:
         # 2) 집기: 공 자리는 고정이라 티칭 위치 그대로
         #    공 위 → 그리퍼 열기 → (필요하면 카메라로 맞추기) → 내려가기 → 닫기 → 들어 올리기
         #    공 위로 가는 동안 그리퍼를 같이 연다 (따로 기다리지 않아 시간 절약)
-        self.bot.gripper(cfg.GRIPPER_OPEN, speed=cfg.GRIPPER_SPEED)
+        # 집기 전에는 GRIPPER_PICK_OPEN 만 연다 (2026-11-16 실험: 70% 에서 닫으면 1.1초 → 덜 열어 닫는 거리를 줄임)
+        self.bot.gripper(cfg.GRIPPER_PICK_OPEN, speed=cfg.GRIPPER_SPEED)
         self.go_pose(f"above_{color}", fast, precise=False)
         # 집기 전 공 크기를 재 둔다 (들어 올린 뒤와 비교해 쥐었는지 본다)
         seen_before = None
