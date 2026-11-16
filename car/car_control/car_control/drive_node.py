@@ -1020,6 +1020,7 @@ class DriveNode(Node):
         self.park_strafe_seen = None
         self.park_strafe_start = self.odom.side_m
         self.park_line = None             # (시각, 노란 선 y) 옆이동 중 마지막으로 잰 값
+        self.park_line_valid = None       # (시각, y) 마지막으로 띠가 실제로 보인 값 (PARK_LINE_HOLD_SEC)
         self.park_line_image = None
         self.park_line_moved = 0.0        # 옆이동 중 앞뒤로 움직인 거리 합
         self.set_state(PARK_STRAFE)
@@ -1054,9 +1055,10 @@ class DriveNode(Node):
     def park_line_final(self, now):
         """옆이동 뒤: 노란 테두리 띠 위 끝이 PARK_LINE_TARGET_Y 에 오게 앞뒤만 (최대 PARK_LINE_FINAL_SEC) → PARKED."""
         vx = self.park_line_vx(now, (now, 0.0))
-        pl = self.park_line
-        done = pl is not None and pl[1] is not None and abs(C.PARK_LINE_TARGET_Y - pl[1]) < C.PARK_LINE_DEADBAND
-        no_line = pl is None or pl[1] is None or now - pl[0] > 0.5
+        pl = self.park_line_valid         # 마지막으로 실제로 본 띠 (보였다 안 보였다 해도 1초 동안은 그 값을 씀)
+        recent = pl is not None and now - pl[0] <= C.PARK_LINE_HOLD_SEC
+        done = recent and abs(C.PARK_LINE_TARGET_Y - pl[1]) < C.PARK_LINE_DEADBAND
+        no_line = not recent              # 띠를 1초 넘게 못 봤을 때만 후진
         if no_line and self.elapsed() >= C.PARK_LINE_BACK_WAIT_SEC and C.PARK_LINE_BACK_SPEED > 0:
             # 2026-11-16 저녁 (사용자): 노란 띠가 안 보이면 앞으로 너무 가서 띠가 차 밑에 있는 것 → 천천히 뒤로 (거리 상한 안에서)
             vx = -abs(C.PARK_LINE_BACK_SPEED)
@@ -1065,7 +1067,7 @@ class DriveNode(Node):
         timeout = self.elapsed() >= C.PARK_LINE_FINAL_SEC
         if done or timeout or self.park_line_moved >= C.PARK_LINE_MAX_M:
             why = '맞음' if done else ('시간' if timeout else '거리 상한')
-            top = '없음' if pl is None or pl[1] is None else f'{pl[1]:.3f}'
+            top = '없음' if pl is None else f'{pl[1]:.3f} ({now - pl[0]:.1f}초 전)'
             self.get_logger().warn(f'주차 앞뒤 마무리 끝 ({why}, 띠 위 끝 {top}, 앞뒤 {self.park_line_moved:.2f}m) → PARKED')
             self.send_led('PARKED')       # 규정 11: D 가 전체 LED 점멸
             self.set_state(PARKED)
@@ -1093,16 +1095,19 @@ class DriveNode(Node):
                 except Exception as e:  # 저장 실패는 주행에 영향 없게
                     self.get_logger().warn(f'[주차 선] 사진 저장 실패: {e}')
             self.park_line = (now, y)
+            if y is not None:
+                self.park_line_valid = (now, y)
             txt = '없음' if band is None else f'위 {band[0]:.3f} 아래 {band[1]:.3f}'
             self.get_logger().info(f'[주차 선] 띠 {txt} (목표 위 끝 {C.PARK_LINE_TARGET_Y}, '
                                    f'앞뒤 {self.park_line_moved:.2f}m, {self.state})', throttle_duration_sec=0.2)
         if seen is None or now - seen[0] > C.PARK_LINE_SIGN_SEC:
             return 0.0                    # 표지판이 보일 때만 (사용자)
-        if self.park_line is None or self.park_line[1] is None or now - self.park_line[0] > 0.5:
-            return 0.0                    # 선이 안 보임: 앞뒤 어느 쪽인지 모름
+        v = self.park_line_valid
+        if v is None or now - v[0] > C.PARK_LINE_FRESH_SEC:
+            return 0.0                    # 방금 띠를 못 봄: 앞뒤 어느 쪽인지 모름 (잠깐 안 보이면 기다림)
         if self.park_line_moved >= C.PARK_LINE_MAX_M:
             return 0.0
-        err = C.PARK_LINE_TARGET_Y - self.park_line[1]   # + = 선이 위(멀리) → 앞으로
+        err = C.PARK_LINE_TARGET_Y - v[1]   # + = 선이 위(멀리) → 앞으로
         if abs(err) < C.PARK_LINE_DEADBAND:
             return 0.0
         vx = clamp(C.PARK_LINE_K * err, -C.PARK_LINE_MAX_VX, C.PARK_LINE_MAX_VX)

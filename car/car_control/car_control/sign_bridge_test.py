@@ -153,7 +153,7 @@ class SignBridgeTest(Node):
             if near and self.hit(name, now) >= C.SB_CONFIRM_BY_CLASS.get(name, C.SB_CONFIRM):
                 confirmed.append(name)
         if seen:
-            self.get_logger().info('[인식] ' + ' '.join(seen))
+            self.get_logger().info('[인식] ' + ' '.join(seen), throttle_duration_sec=C.SB_LOG_SEC)
 
         # 횡단보도 두 개가 같이 보이는지 (최근 메시지 묶음으로 판단)
         while self.cw_recent and now - self.cw_recent[0][0] > C.SB_PAIR_WINDOW_SEC:
