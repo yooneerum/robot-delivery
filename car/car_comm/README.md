@@ -136,20 +136,21 @@ python3 $H/led_gpio_server.py --color 255 200 0   # 초록빛이면 가운데 �
 
 결과는 `docs/감점_체크리스트.md`에 기록한다.
 
-## 작은 화면·부저 상태 표시 (`status_node`, 실기 확인 전)
+## 부저 상태 알림 (`status_node`, 실기 확인 전)
 
-- 화면 1줄: `WAIT → DRIVE → LOADING → PARKED`, 2줄: 방금 인식한 것 (예: `RIGHT`, `RED`, `ARROW RIGHT`, `CROSSWALK`)
-- 부저: 새로 인식하면 "삑" (같은 것은 3초에 한 번), 주차 완료(`/led_cmd PARKED`)면 도-미-솔-도
-- 듣기만 하는 노드라 LED·주행에 영향 없음. 차 혼자 보여 주므로 로봇 2 규정과 무관
-- 메시지 형식은 11-16 컨테이너 소스에서 확인 (`OLEDState{index, text}`, `BuzzerState{freq, on_time, off_time, repeat}`)
-- 확장보드 노드(`ros_robot_controller`)가 켜져 있어야 함. 글자는 영어만 (한글 글꼴 없을 가능성)
+- 새로 인식하면 "삑" (표지판·신호등·화살표·횡단보도, 같은 것은 3초에 한 번), 주차 완료(`/led_cmd PARKED`)면 도-미-솔-도
+- 시험 주행 때 노트북을 안 보고도 인식 여부를 귀로 알 수 있게 하는 편의 기능 (점수와 무관)
+- 듣기만 하는 노드라 LED·주행에 영향 없음. 차 혼자 내는 소리라 로봇 2 규정과 무관
+- 11-16: 처음엔 작은 화면(OLED)도 썼지만 **우리 차에 화면 부품이 없어** 뺐다
+- 메시지 형식 11-16 컨테이너 소스에서 확인: `BuzzerState{freq, on_time, off_time, repeat}`
+- 확장보드 노드(`ros_robot_controller`)가 켜져 있어야 소리가 난다
 
 ```bash
 ros2 launch car_comm car_comm.launch.py status:=true      # LED와 함께 켜기
-ros2 run car_comm status_node --ros-args -p sound:=false   # 소리 없이 화면만
+ros2 run car_comm status_node                              # 부저만 따로 켜기
 ```
 
-실기에서 확인할 것: 줄 번호(1·2가 맞는지), 한 줄 글자 수(16), 부저 소리 크기, 높이 0으로 소리가 멈추는지
+실기에서 확인할 것: 부저가 실제로 있는지·소리 크기, 높이 0으로 소리가 멈추는지
 
 ## 상차 통신
 
