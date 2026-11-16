@@ -143,6 +143,11 @@ STILL_MOTION = 2.0         # 앞 사진과의 평균 밝기 차이가 이보다 
 #   진짜 자동차는 정지 요청 전까지 계속 움직이므로 앞쪽 끝이 STUCK_MOVE_PX 안에서 STUCK_SEC 동안 그대로면 빈 도로를 다시 기억
 STUCK_SEC = 4.0            # TODO: 실기 확인 필요
 STUCK_MOVE_PX = 15         # 앞쪽 끝이 이 픽셀보다 덜 움직이면 '그대로'
+# 잔상 지우기를 켜 두는 때 (2026-11-16 사용자 결정): 잔상은 빈 도로를 기억할 때(켤 때·자동차가 떠난 직후) 차가 덜 빠져서 생긴다
+#   → 빈 도로를 기억한 뒤 GHOST_WINDOW_SEC 동안만 켠다. 그 뒤에 서 있는 차(횡단보도 등)를 바닥으로 기억하지 않게.
+#   예외: 앞쪽 끝이 STOP_LINE_MIN_X 보다 왼쪽(0px 등)인 덩어리는 자동차일 수 없어 언제든 지운다
+#         (안 지우면 그 덩어리가 계속 '가장 왼쪽'이라 진짜 자동차 앞쪽 끝을 가려서 도착을 못 함)
+GHOST_WINDOW_SEC = 20.0    # TODO: 실기 확인 필요
 CAMERA_SETTLE_SEC = 1.0    # 팔이 "멈췄다"고 알려 준 뒤 흔들림이 가라앉을 때까지 기다리는 시간
 PRINT_INTERVAL_SEC = 0.5   # 카메라 시험 때 상태를 몇 초마다 보여 줄지
 LOAD_SIM_SEC = 3.0         # --result 시험: 자동차가 멈춘 뒤 결과를 보내기까지 기다리는 시간 (상차하는 척)
@@ -274,6 +279,7 @@ class CarDetector:
         self._start_frame = None    # '자동차 같음'이 처음 시작된 사진 (도착 기록용)
         self._next_big_note = 0.0
         self._next_left_note = 0.0  # '앞쪽 끝 너무 왼쪽' 글을 다음에 찍을 수 있는 시각
+        self._ghost_until = None    # 이 시각까지만 잔상 지우기 (learn() 에서 정함)
         self._stuck_x = None        # car? 동안 앞쪽 끝 기준 위치 (안 움직이면 잔상)
         self._stuck_since = None   # '사람·그림자로 보고 무시' 글을 다음에 찍을 수 있는 시각
 
@@ -292,12 +298,13 @@ class CarDetector:
             self._view_failed = True
             print(f"[car_detect] 감지 화면을 못 켰어요 ({e}). 감지는 그대로 계속합니다", flush=True)
 
-    def learn(self, frames):
-        """빈 도로 사진 여러 장의 평균을 기준 사진으로 기억한다."""
+    def learn(self, frames, now=None):
+        """빈 도로 사진 여러 장의 평균을 기준 사진으로 기억한다. now: 시험용 시각 (보통은 안 줌)."""
         grays = [to_gray(f).astype(np.float32) for f in frames]
         self.background = np.mean(grays, axis=0)
         self.streak, self.since, self.arrived = 0, None, False
         self.learned_at = time.time()
+        self._ghost_until = (time.time() if now is None else now) + GHOST_WINDOW_SEC   # 이때까지만 잔상 지우기
 
     def _gray(self, frame):
         """비교용 흑백 사진. BRIGHT_FIX면 카메라 자동 밝기로 바뀐 만큼 되돌린다 (기준 영역 밝기를 빈 도로와 맞춤)."""
@@ -435,7 +442,10 @@ class CarDetector:
         else:
             self.still_since = None
         # 잔상 지우기: car? 인데 앞쪽 끝이 STUCK_SEC 동안 그대로 → 자동차가 아님 → 지금 화면을 빈 도로로
-        if self.since is not None and not self.arrived and self.front_x is not None:
+        # 빈 도로를 기억한 직후(GHOST_WINDOW_SEC)이거나, 앞쪽 끝이 STOP_LINE_MIN_X 보다 왼쪽일 때만 (서 있는 차 보호)
+        ghost_time = self._ghost_until is not None and now <= self._ghost_until
+        far_left = STOP_LINE_MIN_X is not None and self.front_x is not None and self.front_x < STOP_LINE_MIN_X
+        if self.since is not None and not self.arrived and self.front_x is not None and (ghost_time or far_left):
             if self._stuck_x is None or abs(self.front_x - self._stuck_x) > STUCK_MOVE_PX:
                 self._stuck_x, self._stuck_since = self.front_x, now
             elif now - self._stuck_since >= STUCK_SEC:
