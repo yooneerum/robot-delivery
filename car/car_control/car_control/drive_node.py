@@ -662,15 +662,15 @@ class DriveNode(Node):
         if pending is not None and time.monotonic() - pending[0] <= C.ARROW_PENDING_SEC:
             self.get_logger().warn(f'상차 중 받은 바닥 화살표 {pending[1]} → 출발하며 적용')
             self.sign_last_time['arrow:' + pending[1]] = time.monotonic()   # 곧 다시 오는 같은 화살표로 두 번 켜지 않게
-            self.apply_arrow(pending[1])
+            self.apply_arrow(pending[1], maneuver=C.ARROW_MANEUVER_AFTER_LOAD)
 
     def on_crosswalk(self, msg):
         # 규정 6: 교차로 앞 횡단보도만 True 로 온다고 보고 멈춘다 (구분은 인식 쪽 담당)
-        if (msg.data and self.state == MANEUVER and self.maneuver_kind == 'STRAIGHT'
+        if (msg.data and self.state == MANEUVER and self.maneuver_kind in ('STRAIGHT', 'ARROW')
                 and not self.crosswalk_ignored()):
             # 2026-11-11 12:44 영상: 직진 표지판 0.15m 동작 중에 횡단보도 신호가 와서 무시됨 → 안 서고 지나감
             # (브리지는 같은 횡단보도를 다시 보내지 않음). 기억했다가 동작이 끝나면 다가가 선다
-            self.get_logger().warn('직진 표지판 동작 중 횡단보도 → 끝나면 다가가 정지')
+            self.get_logger().warn(f'{self.maneuver_kind} 동작 중 횡단보도 → 끝나면 다가가 정지')
             self.crosswalk_pending = True
             return
         if msg.data and (self.state == START_CHECK or (self.state == TRAFFIC_STOP and self.light_stop_at_start)):
@@ -1134,7 +1134,7 @@ class DriveNode(Node):
             return
         self.apply_arrow(arrow)
 
-    def apply_arrow(self, arrow):
+    def apply_arrow(self, arrow, maneuver=None):
         # 규정 7: 노란 LED 점멸(D) → 그 방향으로 주행
         # D 의 인식은 화살표를 지나기 몇 초 전에 보내므로, LED 는 바로 켜고
         # ARROW_LEAD_M 만큼 직진한 뒤 회전한다 (점멸 → 회전 순서도 함께 지켜짐)
@@ -1145,7 +1145,8 @@ class DriveNode(Node):
         else:
             self.get_logger().warn(f'알 수 없는 arrow: {arrow!r}')
             return
-        if not C.ARROW_MANEUVER:
+        maneuver = C.ARROW_MANEUVER if maneuver is None else maneuver
+        if not maneuver:
             # 2026-11-11 16:24 뒤 (사용자 결정): 회전은 차선 추종이 노란 선 커브를 따라 부드럽게 함 (15:02·15:20 처럼).
             # 여기서는 그 방향 노란 LED 만 켜고 ARROW_LED_M 간 뒤 끔 (규정 7: 인식 → 점멸 → 그 방향 주행)
             self.clear_curve_led()        # 커브 깜빡이가 TURN OFF 를 보내 화살표 점멸을 끄지 않게
@@ -1161,10 +1162,14 @@ class DriveNode(Node):
             return
         # 2026-11-10 밤 (사용자 결정): 화살표 위로 직진 → 제자리 ARROW_SPIN_ANGLE(45°) (예전: 0.15m 뒤 반지름 0.13m 로 52° 돌기)
         # 속도 올리기 (2026-11-11): /car/arrow 가 늦게 오는 동안 차선 속도로 더 간 만큼 직진에서 뺌 (0.1 이면 그대로 0.70m)
-        lead = max(0.0, C.ARROW_LEAD_M - (self.lane_speed() - C.SPEED_REF) * C.ARROW_LATENCY_SEC)
+        # 2026-11-16: 늦음 보정은 실제로 달리던 속도(미리 감속 0.3 등, 보낸 명령)로
+        v_now = max(0.0, self.cmd_prev[0])
+        lead = max(0.0, C.ARROW_LEAD_M - (v_now - C.SPEED_REF) * C.ARROW_LATENCY_SEC)
         self.get_logger().warn(f'바닥 화살표 {arrow} → {lead:.2f}m 직진(화살표 위) 후 제자리 '
-                               f'{C.ARROW_SPIN_ANGLE * 57.3:.0f}° 회전 (차선 속도 {self.lane_speed():.2f})')
-        self.start_maneuver(self.straight_then_spin(lead, sign, C.ARROW_SPIN_ANGLE), led=led)
+                               f'{C.ARROW_SPIN_ANGLE * 57.3:.0f}° 회전 (달리던 속도 {v_now:.2f})')
+        self.clear_curve_led()
+        self.start_maneuver(self.straight_then_spin(lead, sign, C.ARROW_SPIN_ANGLE), led=led,
+                            no_left_after_m=C.AFTER_RIGHT_NO_LEFT_M if sign < 0 else 0.0, kind='ARROW')
 
     @staticmethod
     def straight_then_spin(lead_m, sign, angle=None):

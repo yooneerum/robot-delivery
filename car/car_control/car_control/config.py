@@ -266,7 +266,8 @@ SPIN_ANGLE = 1.571                   # rad (90°)
 SPIN_ANGULAR = 1.2 if SPEED_STAGE == 0 else _STAGE_SPIN[SPEED_STAGE]   # 2026-11-16: 단계 표 ← 제자리 회전 속도 (rad/s, 크기만. 방향은 코드에서). 90° ≈ 0.9초 (예전 0.6)
 # 바닥 화살표만 따로: 2026-11-10 밤 주행 뒤 90° → 45° (사용자 관찰: 화살표 위에서 45° 만 돌면 맞음). 표지판은 SIGN_SPIN_ANGLE(85°, 2026-11-11)
 #   덜 돌면 ↑, 더 돌면 ↓. TODO: 실주행 확인
-ARROW_SPIN_ANGLE = 0.785             # rad (45°)
+# 2026-11-16 21:29 사용자 결정: 바닥 우회전을 '직진 → 제자리 90°' 로 (우회전 표지판처럼 센 거리·각도) → 45° → 90°
+ARROW_SPIN_ANGLE = 1.571             # rad (90°). 덜 돌면 ↑, 더 돌면 ↓
 RIGHT_CURVE_SPIN_ANGLE = SPIN_ANGLE
 RIGHT_CURVE_SPIN_ANGULAR = -SPIN_ANGULAR
 RIGHT_CURVE_AFTER_M = 0.0            # 회전 뒤 차선을 보지 않고 직진할 거리. 0 이면 바로 차선 주행(직선이면 그대로 직진)
@@ -559,7 +560,12 @@ ARROW_LATENCY_SEC = 0.8
 # 바닥 화살표를 받았을 때 (2026-11-11 16:24 뒤 사용자 결정):
 #   False: 그 방향 노란 LED 만 켜고 회전은 차선 추종이 노란 선 커브를 따라 함 (15:02·15:20 처럼 부드럽게). ARROW_LED_M 간 뒤 LED 끔
 #   True : 예전처럼 ARROW_LEAD_M 직진 → 제자리 ARROW_SPIN_ANGLE (16:24: 벽 앞까지 가서 멈칫 뒤 45°)
-ARROW_MANEUVER = False
+# 2026-11-16 21:29 주행 뒤 (사용자 결정): 차선 따라 돌기는 교차로에서 왼쪽 선을 자꾸 놓쳐(벽에 가림·끊김) 찾기 회전으로 110° 넘게 돌거나
+#   엉뚱한 선을 잡음 → True: /car/arrow 를 받으면 그 방향 노란 LED 켜고 ARROW_LEAD_M(늦음 보정) 직진 → 제자리 ARROW_SPIN_ANGLE → 차선 주행.
+#   직진 거리는 우회전 표지판처럼 센 거리(motion.Step). 돌기 시작한 자리가 화살표·교차로 가운데보다 앞이면 ARROW_LEAD_M ↑, 지나쳤으면 ↓
+ARROW_MANEUVER = True
+# 상차 중 받은 화살표(출발할 때 적용)는 예전처럼 차선 따라 돌기 (상차 자리에서 출발하는 2번째 우회전은 늘 부드러웠음)
+ARROW_MANEUVER_AFTER_LOAD = False
 ARROW_LED_M = 1.0                  # 화살표 점멸 유지 거리 (커브를 다 돌 때까지). 일찍 꺼지면 ↑. TODO: 실측
 # 2026-11-16 15:17 주행 (로그 [화살표 차선]): 상차 뒤 우회전에서 1.0m 가 끝났을 때 아직 커브 중(노란 선 x=328, 목표 105, 조향 최대)
 #   → 화살표 모드가 끝나 속도 0.4·목표 60 으로 바뀌며 더 세게 꺾어 초록 섬 쪽으로 돌아 길을 잃음 (3번째 우회전도 x=326 에서 끝남)
