@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # 확장보드 부저로 상태를 소리로 알려 주기 (D 성완)
-# - 새로 인식하면 "띵-동" (표지판·신호등·화살표·횡단보도)
-# - 주차 완료(/led_cmd PARKED)면 짧은 멜로디
+# - 새로 인식하면 "딩-동-댕" (표지판·신호등·화살표·횡단보도)
+# - 주차 완료(/led_cmd PARKED)면 환희의 송가 첫 소절
 # 시험 주행 때 노트북을 안 보고도 "방금 인식했구나"를 귀로 알 수 있게 하는 편의 기능.
 # 차 혼자 내는 소리라 원격 조종 금지(로봇 2)와 상관없고,
 # LED·주행 명령은 건드리지 않아(듣기만) 주행 4·7·11에 영향 없다.
@@ -26,14 +26,23 @@ BUZZER_TOPIC = "/ros_robot_controller/set_buzzer"
 
 # 11-16 실기: 0.2초는 울리고 0.08초·0.05초는 안 울림 → 모든 소리를 0.2초 이상으로
 # 음 높이 (Hz). 높은 옥타브라 작은 부저에서도 또렷하게 들림
-DO, MI, SOL, HIGH_DO = 1047, 1319, 1568, 2093
+DO, RE, MI, FA, SOL = 1047, 1175, 1319, 1397, 1568
 SAME_LABEL_COOLDOWN = 3.0       # 같은 인식은 3초 안에 다시 울리지 않음 (AI가 계속 같은 결과를 보내므로)
 
 # 멜로디 = [(높이, 길이 초), ...]. 한 음은 0.2초 이상이어야 울림 (11-16 실기)
-SEEN_MELODY = [(SOL, 0.2), (HIGH_DO, 0.3)]                      # 인식: "띵-동" (짧게 올라감)
-PARK_MELODY = [(DO, 0.2), (MI, 0.2), (SOL, 0.2), (HIGH_DO, 0.3),
-               (SOL, 0.2), (HIGH_DO, 0.5)]                      # 주차 완료: 도-미-솔-도-솔-도 (축하 느낌)
+Q = 0.3                         # 4분음표 길이 (빠르기를 바꾸려면 이것만 고친다)
+SEEN_MELODY = [(DO, 0.2), (MI, 0.2), (SOL, 0.35)]               # 인식: "딩-동-댕" (도-미-솔)
+# 주차 완료: 환희의 송가 (베토벤 9번 교향곡, 저작권 끝난 곡) 첫 소절
+#   미미파솔 솔파미레 도도레미 미-.레 레--
+PARK_MELODY = [(MI, Q), (MI, Q), (FA, Q), (SOL, Q),
+               (SOL, Q), (FA, Q), (MI, Q), (RE, Q),
+               (DO, Q), (DO, Q), (RE, Q), (MI, Q),
+               (MI, Q * 1.5), (RE, Q * 0.7), (RE, Q * 2)]       # 약 5초
 # TODO: 실기 확인 필요 (음 높이가 서로 다르게 들리는지, 듣기 좋은지)
+
+# 음마다 끝에 쉬는 시간을 꼭 넣는다 (보드 회사 예제도 0.01초 사용)
+# 11-16 실기: 쉬는 시간 0초로 보낸 뒤 소리가 멈추지 않은 것으로 보임  # TODO: 실기 확인 필요
+GAP = 0.05
 NO_BOARD_GRACE_SEC = 3.0        # 켜자마자는 보드 노드를 찾는 중이라 3초 기다린 뒤 경고
 
 
@@ -42,7 +51,7 @@ class StatusNode(Node):
         super().__init__("status_node")
         self.buzzer_pub = self.create_publisher(BuzzerState, BUZZER_TOPIC, 5)
 
-        # 인식 결과 4가지 → "띵-동"
+        # 인식 결과 4가지 → "딩-동-댕"
         self.create_subscription(String, T['TOPIC_SIGN'], lambda m: self.on_seen(m.data), 10)
         self.create_subscription(String, T['TOPIC_TRAFFIC'], lambda m: self.on_seen(m.data), 10)
         self.create_subscription(String, T['TOPIC_ARROW'], lambda m: self.on_seen("ARROW " + m.data), 10)
@@ -84,7 +93,8 @@ class StatusNode(Node):
         self.next_note_time = 0.0
 
     def buzz(self, freq, sec):
-        self.buzzer_pub.publish(BuzzerState(freq=freq, on_time=sec, off_time=0.0, repeat=1))
+        # sec초 울리고 GAP초 쉬기를 1번 (쉬는 시간이 0이면 안 멈출 수 있음)
+        self.buzzer_pub.publish(BuzzerState(freq=freq, on_time=sec, off_time=GAP, repeat=1))
 
     def update(self):
         # 0.05초마다: 울릴 음이 있으면 하나씩 차례로 보냄
@@ -92,7 +102,7 @@ class StatusNode(Node):
         if self.notes and now >= self.next_note_time:
             freq, sec = self.notes.pop(0)
             self.buzz(freq, sec)
-            self.next_note_time = now + sec + 0.03     # 음 사이 아주 짧게 쉼
+            self.next_note_time = now + sec + GAP      # 앞 음이 끝나고 쉰 뒤 다음 음
 
     def check_board(self):
         # 1초마다: 부저 명령을 받아 줄 보드 노드가 있는지 확인
@@ -111,7 +121,7 @@ class StatusNode(Node):
     def shutdown(self):
         # 종료할 때: 남은 음만 버린다 (CLAUDE.md 11-4 안전 종료)
         # 11-16 실기: "높이 0, 길이 0" 명령은 소리를 끄지 못하고 오히려 계속 울림 → 보내지 않는다
-        # 멜로디의 음 하나하나가 0.5초 이하라 저절로 멈춘다
+        # 음마다 쉬는 시간(GAP)을 넣어 보내므로 음 하나가 끝나면 저절로 멈춘다
         self.notes = []
 
 
