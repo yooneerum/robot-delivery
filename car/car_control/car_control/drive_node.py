@@ -20,7 +20,7 @@
   DRIVE --(/car/arrow RIGHT)--> 오른쪽 노란 LED 점멸 + 차선 추종으로 회전, ARROW_LED_M 뒤 끔 (ARROW_MANEUVER = False, 2026-11-11)
         (ARROW_MANEUVER = True 면 예전처럼 MANEUVER(ARROW_LEAD_M 직진해 화살표 위로 → 제자리 45°) --> DRIVE)
   /car/sign RIGHT (DRIVE·횡단보도 다가가기·정지·신호 대기 중) → 기억 → 횡단보도(신호) 정지가 끝나 출발할 때
-        MANEUVER(RIGHT_SIGN_AFTER_STOP_M 47cm 직진 → 제자리 SIGN_SPIN_ANGLE 90°) --> DRIVE   (2026-11-11 사용자 결정)
+        MANEUVER(RIGHT_SIGN_AFTER_STOP_M 67cm 직진 → 제자리 SIGN_SPIN_ANGLE 87°) --> DRIVE   (2026-11-11 사용자 결정)
         (기억한 뒤 횡단보도 다가가기 없이 SIGN_LEAD_M 만큼 가면 예전처럼 그 자리에서 90°)
   신호등: yolov5 /car/traffic + 카메라 사진의 불빛 색 검출(traffic_light_color, 2026-11-11). 빨간 불빛을 사진에서 보면 RED 와 같게,
         yolov5 RED 는 사진에 빨간 불빛이 있을 때만 믿음 (벽 오인식), 빨간 불빛이 보이는 동안 GREEN 무시
@@ -462,11 +462,12 @@ class DriveNode(Node):
             # park 상자 가운데가 이 세로선 왼쪽으로 가면 옆이동 정지
             tx = int(C.PARK_STRAFE_STOP_X * img.shape[1])
             cv2.line(img, (tx, 0), (tx, img.shape[0]), OVERLAY_PARK_LINE, 1)
-        elif self.state == PARK_APPROACH and C.PARK_ALIGN_CROSSWALK:
-            # 주차 다가가기 방향: 찾은 횡단보도 줄무늬(점)와 그 줄(선), 기운 각도
+        elif (self.state == PARK_APPROACH and C.PARK_ALIGN_CROSSWALK and self.park_align is not None
+              and now - self.park_align[0] <= C.PARK_ALIGN_KEEP_SEC):
+            # 주차 다가가기 방향: 찾은 횡단보도 줄무늬(점)와 그 줄(선), 기운 각도 (안 보이면 아래 표지판 목표선)
             al = self.park_align
-            if al is not None and now - al[0] <= C.PARK_ALIGN_KEEP_SEC and al[2] is not None:
-                deg, a, y_r, _n, pts = al[2]
+            if al[2] is not None:
+                _deg, a, y_r, _n, pts = al[2]
                 for x, y in pts:
                     cv2.circle(img, (int(x), int(y)), 4, OVERLAY_PARK_LINE, -1)
                 w, yc = img.shape[1], y_r * img.shape[0]
@@ -794,9 +795,11 @@ class DriveNode(Node):
         t = Twist()
         t.linear.x = C.PARK_APPROACH_SPEED
         seen = self.park_seen
-        if C.PARK_ALIGN_CROSSWALK:
-            # 2026-11-16 (사용자 결정): 표지판 쪽이 아니라 횡단보도와 수직이 되게. 도착 뒤 50cm 직진 중에도 보이면 계속 맞춤
-            t.angular.z = self.park_align_steer(now)
+        # 2026-11-16 09:52 주행 뒤 (사용자 결정): 횡단보도 줄(사진 1)이 보이면 수직 맞추기, 안 보이면 예전 표지판 쪽 조향.
+        #   09:52: 다가가기 내내 그런 줄이 안 보여 직진만 함 → 표지판 오른쪽으로 비껴가 로봇팔 받침대까지 감
+        align = self.park_align_steer(now) if C.PARK_ALIGN_CROSSWALK else None
+        if align is not None:
+            t.angular.z = align           # 도착 뒤 50cm 직진 중에도 보이면 계속 맞춤
         elif not self.park_near and seen is not None and now - seen[0] <= C.PARK_STEER_SEEN_SEC:
             # 표지판 옆을 일직선으로 지나가는 길: 표지판 크기(h)로 정한 목표 x 에 표지판을 둠 (들이받지 않게)
             target = self.park_target_x(seen[2])
@@ -807,7 +810,7 @@ class DriveNode(Node):
 
     def park_align_steer(self, now):
         """새 카메라 프레임마다 횡단보도 줄이 기운 각도를 재서(crosswalk_angle) 평균 내고, 수직이 되게 할 회전 속도.
-        횡단보도가 안 보이거나(차 밑으로 들어감) 무감대 안이면 0 (직진)."""
+        횡단보도 줄이 최근 PARK_ALIGN_KEEP_SEC 안에 안 보였으면 None (→ 표지판 조향), 무감대 안이면 0 (직진)."""
         img_msg = self.latest_image
         if (img_msg is not None and img_msg is not self.park_align_image
                 and now - self.latest_image_time <= C.IMAGE_TIMEOUT_SEC):
@@ -824,7 +827,9 @@ class DriveNode(Node):
                 self.get_logger().info(f'[주차 각도] 횡단보도 줄 {r[0]:+.1f}° (평균 {avg:+.1f}°, 줄무늬 {r[3]}개, '
                                        f'y={r[2]:.2f})', throttle_duration_sec=0.3)
         al = self.park_align
-        if al is None or now - al[0] > C.PARK_ALIGN_KEEP_SEC or abs(al[1]) < C.PARK_ALIGN_DEADBAND_DEG:
+        if al is None or now - al[0] > C.PARK_ALIGN_KEEP_SEC:
+            return None
+        if abs(al[1]) < C.PARK_ALIGN_DEADBAND_DEG:
             return 0.0
         # 각도 + = 차가 왼쪽으로 기움 → 오른쪽(음수)으로 돌림
         return clamp(-C.PARK_ALIGN_SIGN * C.PARK_ALIGN_K * al[1], -C.PARK_ALIGN_LIMIT, C.PARK_ALIGN_LIMIT)
