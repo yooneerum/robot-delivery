@@ -7,6 +7,25 @@
 import numpy as np
 
 
+def bottom_band(binary, roi_x=(0.0, 1.0), roi_y=(0.8, 1.0), min_frac=0.10):
+    """가장 아래 노란 띠의 (위 끝 y, 아래 끝 y) 화면 비율, 없으면 None. 띠 = 노란 줄이 위아래로 이어진 묶음."""
+    h, w = binary.shape[:2]
+    x0, x1 = int(roi_x[0] * w), int(roi_x[1] * w)
+    y0, y1 = int(roi_y[0] * h), int(roi_y[1] * h)
+    roi = binary[y0:y1, x0:x1]
+    if roi.size == 0:
+        return None
+    full = np.count_nonzero(roi, axis=1) >= min_frac * (x1 - x0)
+    rows = np.nonzero(full)[0]
+    if rows.size == 0:
+        return None
+    bot = int(rows[-1])
+    top = bot
+    while top - 1 >= 0 and full[top - 1]:
+        top -= 1
+    return (y0 + top) / float(h), (y0 + bot) / float(h)
+
+
 def bottom_line_y(binary, roi_x=(0.0, 1.0), roi_y=(0.8, 1.0), min_frac=0.10):
     """binary: 노란 부분이 0 이 아닌 2차원 배열. 반환: 가장 아래 노란 줄의 y (0 위 ~ 1 아래), 없으면 None."""
     h, w = binary.shape[:2]

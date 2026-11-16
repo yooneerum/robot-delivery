@@ -58,7 +58,7 @@ from car_control.lane_detector import LaneDetector
 from car_control.motion import Odometry, Step, ramp, step_command
 from car_control.pid import PID
 from car_control.crosswalk_angle import measure as measure_crosswalk_angle
-from car_control.park_line import bottom_line_y
+from car_control.park_line import bottom_band
 from car_control.traffic_light_color import find_lamp
 from car_control.topics import SOURCE as TOPICS_SOURCE
 from car_control.topics import T
@@ -80,6 +80,7 @@ SIGN_STOP = 'SIGN_STOP'
 MANEUVER = 'MANEUVER'
 PARK_APPROACH = 'PARK_APPROACH'
 PARK_STRAFE = 'PARK_STRAFE'
+PARK_LINE = 'PARK_LINE'       # 옆이동 뒤 노란 테두리 높이로 앞뒤만 마저 맞춤 (2026-11-16)
 PARKED = 'PARKED'
 
 SIGN_COOLDOWN_SEC = 3.0  # 같은 표지판을 연속으로 받아도 한 번만 반응. TODO: 실측
@@ -181,6 +182,8 @@ class DriveNode(Node):
         self.arrow_pending = None         # (받은 시각, 'RIGHT'|'LEFT') 상차 중 받은 바닥 화살표 (출발할 때 적용)
         self.arrow_spin_start = None      # 화살표 우회전 중 선을 놓쳐 제자리에서 오른쪽으로 찾기 시작한 때의 yaw
         self.arrow_spin_used = 0.0        # 이번 화살표 우회전에서 찾기로 돈 각도 합 (ARROW_LOST_SPIN_TOTAL)
+        self.arrow_settle = 0             # 화살표 우회전 중 노란 선이 목표 근처에 연속으로 들어온 프레임 수
+        self.arrow_start_m = 0.0          # 화살표 모드 시작 거리 (ARROW_LED_MAX_M)
         self.right_raw_times = []         # yolov5 right 상자를 본 시각들 (브리지 확정이 안 올 때 예비 판단)
         self.right_sign_done = False      # 우회전 표지판 동작을 이미 했는지
         self.park_total_start_odom = 0.0  # 주차 다가가기를 시작한 자리 (PARK_TOTAL_M 계산)
@@ -523,7 +526,7 @@ class DriveNode(Node):
             (ww, wh), _ = cv2.getTextSize(warn, font, 0.8, 2)
             cv2.rectangle(img, (5, 45), (15 + ww, 55 + wh), (255, 0, 0), -1)
             cv2.putText(img, warn, (10, 50 + wh), font, 0.8, (255, 255, 255), 2, cv2.LINE_AA)
-        if self.state == PARK_STRAFE:
+        if self.state in (PARK_STRAFE, PARK_LINE):
             # park 상자 가운데가 이 세로선 왼쪽으로 가면 옆이동 정지
             tx = int(C.PARK_STRAFE_STOP_X * img.shape[1])
             cv2.line(img, (tx, 0), (tx, img.shape[0]), OVERLAY_PARK_LINE, 1)
@@ -655,7 +658,7 @@ class DriveNode(Node):
 
     def on_traffic(self, msg):
         color = msg.data.strip().upper()
-        if self.state in (MANEUVER, PARK_APPROACH, PARK_STRAFE, PARKED):
+        if self.state in (MANEUVER, PARK_APPROACH, PARK_STRAFE, PARK_LINE, PARKED):
             # 회전 중 화면을 스쳐 간 신호등은 이 길의 신호가 아님 (2026-11-10 우회전 중 빨간불 인식).
             # 기억도 하지 않는다: 남겨 두면 회전 뒤 횡단보도 정지 끝에 RED 로 보고 신호 대기에 들어감
             self.get_logger().info(f'{self.state} 중 신호 {color} 무시', throttle_duration_sec=2.0)
@@ -1005,6 +1008,10 @@ class DriveNode(Node):
         elif seen is None and moved >= C.PARK_STRAFE_M:
             reason = f'표지판을 못 봐서 {C.PARK_STRAFE_M:.2f}m'
         if reason is not None:
+            if C.PARK_LINE_ADJUST:
+                self.get_logger().warn(f'옆이동 {moved:.2f}m 에서 정지 ({reason}) → 노란 테두리로 앞뒤 마무리')
+                self.set_state(PARK_LINE)
+                return Twist()
             self.get_logger().warn(f'옆이동 {moved:.2f}m 에서 정지 ({reason}) → PARKED')
             self.send_led('PARKED')       # 규정 11: D 가 전체 LED 점멸
             self.set_state(PARKED)
@@ -1015,6 +1022,24 @@ class DriveNode(Node):
             t.linear.x = self.park_line_vx(now, seen)
         return t
 
+    def park_line_final(self, now):
+        """옆이동 뒤: 노란 테두리 띠 위 끝이 PARK_LINE_TARGET_Y 에 오게 앞뒤만 (최대 PARK_LINE_FINAL_SEC) → PARKED."""
+        vx = self.park_line_vx(now, (now, 0.0))
+        pl = self.park_line
+        done = pl is not None and pl[1] is not None and abs(C.PARK_LINE_TARGET_Y - pl[1]) < C.PARK_LINE_DEADBAND
+        no_line = self.elapsed() >= 0.5 and (pl is None or pl[1] is None or now - pl[0] > 0.5)   # 띠가 안 보이면 기다리지 않음
+        timeout = self.elapsed() >= C.PARK_LINE_FINAL_SEC or no_line
+        if done or timeout or self.park_line_moved >= C.PARK_LINE_MAX_M:
+            why = '맞음' if done else ('시간' if timeout else '거리 상한')
+            top = '없음' if pl is None or pl[1] is None else f'{pl[1]:.3f}'
+            self.get_logger().warn(f'주차 앞뒤 마무리 끝 ({why}, 띠 위 끝 {top}, 앞뒤 {self.park_line_moved:.2f}m) → PARKED')
+            self.send_led('PARKED')       # 규정 11: D 가 전체 LED 점멸
+            self.set_state(PARKED)
+            return Twist()
+        t = Twist()
+        t.linear.x = vx
+        return t
+
     def park_line_vx(self, now, seen):
         """옆이동 중 앞뒤 속도: 표지판이 보이면 노란 테두리가 화면 아래 PARK_LINE_TARGET_Y 에 오게 (2026-11-16 사용자 사진)."""
         img_msg = self.latest_image
@@ -1022,10 +1047,12 @@ class DriveNode(Node):
                 and now - self.latest_image_time <= C.IMAGE_TIMEOUT_SEC):
             self.park_line_image = img_msg
             rgb = np.asarray(self.bridge.imgmsg_to_cv2(img_msg, 'rgb8'), dtype=np.uint8)
-            y = bottom_line_y(self.lane.get_binary(rgb), C.PARK_LINE_ROI_X, C.PARK_LINE_ROI_Y, C.PARK_LINE_MIN_FRAC)
+            band = bottom_band(self.lane.get_binary(rgb), C.PARK_LINE_ROI_X, C.PARK_LINE_ROI_Y, C.PARK_LINE_MIN_FRAC)
+            y = None if band is None else band[0]          # 가장 아래 노란 띠의 위 끝
             self.park_line = (now, y)
-            self.get_logger().info(f'[주차 선] y={"없음" if y is None else f"{y:.3f}"} (목표 {C.PARK_LINE_TARGET_Y}, '
-                                   f'앞뒤 {self.park_line_moved:.2f}m)', throttle_duration_sec=0.2)
+            txt = '없음' if band is None else f'위 {band[0]:.3f} 아래 {band[1]:.3f}'
+            self.get_logger().info(f'[주차 선] 띠 {txt} (목표 위 끝 {C.PARK_LINE_TARGET_Y}, '
+                                   f'앞뒤 {self.park_line_moved:.2f}m, {self.state})', throttle_duration_sec=0.2)
         if seen is None or now - seen[0] > C.PARK_LINE_SIGN_SEC:
             return 0.0                    # 표지판이 보일 때만 (사용자)
         if self.park_line is None or self.park_line[1] is None or now - self.park_line[0] > 0.5:
@@ -1071,6 +1098,8 @@ class DriveNode(Node):
             self.arrow_led_off_odom = self.odom_m + C.ARROW_LED_M
             self.arrow_spin_used = 0.0
             self.arrow_spin_start = None
+            self.arrow_settle = 0
+            self.arrow_start_m = self.odom_m
             self.get_logger().warn(f'바닥 화살표 {arrow} → {led} 점멸, 차선 따라 회전 ({C.ARROW_LED_M:.1f}m 뒤 끔)')
             return
         # 2026-11-10 밤 (사용자 결정): 화살표 위로 직진 → 제자리 ARROW_SPIN_ANGLE(45°) (예전: 0.15m 뒤 반지름 0.13m 로 52° 돌기)
@@ -1168,8 +1197,11 @@ class DriveNode(Node):
                 twist.angular.z *= ratio
             if self.arrow_led_off_odom is None:
                 self.update_curve_led(twist, now)
-            elif self.odom_m >= self.arrow_led_off_odom:
-                # 화살표 점멸 끝 (차선 따라 커브를 다 돎)
+            elif self.odom_m >= self.arrow_led_off_odom and (
+                    self.arrow_settle >= C.ARROW_SETTLE_FRAMES or self.odom_m - self.arrow_start_m >= C.ARROW_LED_MAX_M):
+                # 화살표 점멸 끝 (차선 따라 커브를 다 돎). 2026-11-16: 노란 선이 목표 근처에 자리 잡을 때까지 (아직 커브 중이면 유지)
+                self.get_logger().info(f'화살표 우회전 끝 ({self.odom_m - self.arrow_start_m:.2f}m, '
+                                       f'선 자리 잡음={self.arrow_settle >= C.ARROW_SETTLE_FRAMES})')
                 self.arrow_led_off_odom = None
                 self.send_led('TURN OFF')
 
@@ -1263,6 +1295,9 @@ class DriveNode(Node):
 
         elif self.state == PARK_STRAFE:
             twist = self.park_strafe(now)
+
+        elif self.state == PARK_LINE:
+            twist = self.park_line_final(now)
 
         elif self.state == PARKED:
             pass
@@ -1418,9 +1453,11 @@ class DriveNode(Node):
             twist.angular.z = clamp(self.steer_gain() * self.pid.update(lane_x),
                                     -k * C.PID_OUTPUT_LIMIT, k * C.PID_OUTPUT_LIMIT)
             if self.arrow_led_off_odom is not None:
+                self.arrow_settle = self.arrow_settle + 1 if abs(lane_x - setpoint) <= C.ARROW_SETTLE_PX else 0
                 # 2026-11-16 15:01: 상차 뒤 화살표 우회전에서 벽 쪽 먼 노란 선을 잡고 크게 꺾어 길을 잃음 → 다음 주행에서 원인 보려고 기록
                 self.get_logger().info(f'[화살표 차선] x={lane_x:.0f} 목표={setpoint} 조향={twist.angular.z:+.2f} '
-                                       f'남은 {self.arrow_led_off_odom - self.odom_m:.2f}m', throttle_duration_sec=0.2)
+                                       f'남은 {self.arrow_led_off_odom - self.odom_m:.2f}m 자리잡음 {self.arrow_settle}',
+                                       throttle_duration_sec=0.2)
         hold_x = C.LANE_SETPOINT_X + C.RIGHT_CURVE_HOLD_MARGIN
         self.curve_hold_count = self.curve_hold_count + 1 if lane_x > hold_x else 0
         if C.LANE_RIGHT_TURN and C.RIGHT_CURVE_SPIN and not no_left and lane_x > hold_x:
