@@ -59,6 +59,11 @@ from car_control.motion import stop_overshoot_m   # noqa: E402 (정지 자리 �
 #   주차 다가가기·옆이동, 출발 직후 선 찾기
 SPEED_STAGE = 3                    # 2026-11-16 0단계 주행(상차 정지 성공·주행 괜찮음) 뒤 0 → 1, 1단계 주행 뒤 1 → 2, 부저와 함께 주행 아주 좋음 뒤 2 → 3 (사용자)
 SLOW_FLOOR = 0.3                   # 사용자: 서행도 0.3 아래로는 내리지 않음 (1단계부터)
+# 서행 구간별 속도 (2026-11-16 사용자: 서행 0.4 는 구간별로 하나씩 올려 보기로). 지금은 모두 SLOW_FLOOR(0.3) 와 같음.
+#   올리는 순서(추천): 주차 → 횡단보도 다가가기. 화살표 우회전은 0.3 유지 (14:41: 0.4 로 커브에 들어가 선 놓침·멈칫)
+SLOW_PARK = SLOW_FLOOR             # 주차 다가가기·옆이동 (도착 뒤 직진·옆이동 정지 기준은 이 속도로 다시 계산됨)
+SLOW_CROSSWALK = SLOW_FLOOR        # 횡단보도 다가가기·교차로 앞 미리 감속 (정지 b 는 이 속도로 다시 계산됨, 15cm 이내 확인)
+SLOW_ARROW = SLOW_FLOOR            # 바닥 화살표 우회전 중·미리 감속
 _STAGE_CRUISE = {1: 0.3, 2: 0.4, 3: 0.5}
 _STAGE_SPIN = {1: 1.8, 2: 1.8, 3: 1.8}   # 제자리 회전 rad/s. 1.8 은 11-11 1.5배 때 '회전 좋음' 확인한 값
 
@@ -68,11 +73,11 @@ def _cruise(stage0_value):
     return stage0_value if SPEED_STAGE == 0 else _STAGE_CRUISE[SPEED_STAGE]
 
 
-def _slow(stage0_value):
-    """서행 속도: 0단계는 예전 값, 그 위는 max(예전 값, SLOW_FLOOR) 를 기본 속도 넘지 않게."""
+def _slow(stage0_value, floor=None):
+    """서행 속도: 0단계는 예전 값, 그 위는 max(예전 값, 구간별 서행 floor) 를 기본 속도 넘지 않게."""
     if SPEED_STAGE == 0:
         return stage0_value
-    return min(_STAGE_CRUISE[SPEED_STAGE], max(stage0_value, SLOW_FLOOR))
+    return min(_STAGE_CRUISE[SPEED_STAGE], max(stage0_value, SLOW_FLOOR if floor is None else floor))
 
 
 # ===== 가속·감속 기울기 (2026-11-16, 속도 올리기 1단계) =====
@@ -167,7 +172,7 @@ LANE_START_SETPOINT_M = 1.0        # 출발 자리 ~ 첫 횡단보도 지나 왼
 # 2026-11-16 1단계(0.3) 주행 뒤 (사용자): 화살표 우회전이 너무 바깥으로 돌아 바깥(왼쪽) 선을 아슬아슬하게 밟을 것 같음 → 안으로 조금
 #   125 → 105 (어림 6~7px/cm × 3cm ≈ 20px, 작을수록 왼쪽 선에서 멀리 = 커브 안쪽). 아직 바깥이면 ↓, 안쪽 섬에 가까우면 ↑
 LANE_ARROW_SETPOINT_X = 105
-ARROW_TURN_SPEED = _slow(0.2)            # 2026-11-16: 서행 (1단계부터 0.3, 15:20 은 0.3·목표 125 로 잘 돎) ← 화살표 중 차선 속도. 0.1 로 낮췄다가 되돌림: 원인은 속도가 아니라 목표(15:20 은 0.3·목표 125 로 잘 돎)
+ARROW_TURN_SPEED = _slow(0.2, SLOW_ARROW)            # 2026-11-16: 서행 (1단계부터 0.3, 15:20 은 0.3·목표 125 로 잘 돎) ← 화살표 중 차선 속도. 0.1 로 낮췄다가 되돌림: 원인은 속도가 아니라 목표(15:20 은 0.3·목표 125 로 잘 돎)
 # 화살표 우회전 중 선을 놓치면(벽 앞에서 선이 차선 영역 아래로) 제자리에서 오른쪽으로 이만큼까지 돌며 찾음. 0 이면 예전처럼 정지
 ARROW_LOST_SPIN_ANGLE = 1.2       # rad (약 70°). TODO: 실기 확인
 # 2026-11-16 2단계 주행: 1·3번째 바닥 우회전에서 벽 앞 선 놓침 → 0.5 rad/s 로 천천히 돌며 찾아 '멈칫' → 빨리 찾게 0.5 → 1.0
@@ -334,7 +339,7 @@ CROSSWALK_APPROACH_MAX_M = 0.40
 # 2026-11-11 2배 뒤 사용자: 횡단보도 다가가기가 지나치게 느림 → SLOW_SPEED 와 떼서 0.06 → 0.15 (2.5배)
 #   정지는 상자 b 로 하므로 속도가 올라도 자리는 같음. 상자가 늦는(CROSSWALK_BOX_LAG_SEC) 동안 더 가는 거리만 아래 STOP_EXTRA 에서 뺌
 #   정지 자리를 지나치면 ↓ (0.12), 아직 느리면 ↑
-CROSSWALK_APPROACH_SPEED = _slow(0.15)   # 2026-11-16: 서행 (1단계부터 0.3). 정지 자리는 아래 CROSSWALK_STOP_B 식이 보정
+CROSSWALK_APPROACH_SPEED = _slow(0.15, SLOW_CROSSWALK)   # 2026-11-16: 서행 (1단계부터 0.3). 정지 자리는 아래 CROSSWALK_STOP_B 식이 보정
 CROSSWALK_BOX_LAG_SEC = 0.5       # yolov5 상자가 화면보다 늦게 오는 시간 (어림). TODO: 실측
 CROSSWALK_REF_SPEED = 0.15        # 아래 CROSSWALK_STOP_B 0.655 를 맞춘 다가가기 속도 (16:24·17:02 좋음)
 CROSSWALK_B_PER_M = 0.27          # 횡단보도 상자 b 가 차가 1m 다가갈 때 커지는 양 (어림 0.0027/cm, 1.5배 때 10cm ≈ 0.03). TODO: 실측
@@ -568,7 +573,7 @@ PARK_SEEK_CONFIRM = 1          # 2026-11-11: 2 → 1. 오인식 많으면 2
 #   새 모델은 표지판을 더 멀리서 잡아 그것만으로도 달라지므로, 속도까지 바뀐 채로는 원인을 못 가림. 이 상태로도 틀리면 새 모델 상자 크기에 맞춰 PARK_NEAR_H·PARK_TARGET_BY_H 다시 재기
 # 2026-11-16: 주차가 너무 느림 (사용자) → 0.1 → 0.2. 도착 뒤 직진·옆이동 정지 기준은 상자 늦음(PARK_BOX_LAG_SEC)만큼 아래 식이 보정.
 #   자리가 틀어지면 먼저 0.1 로 되돌려 속도 탓인지 가려 본다
-PARK_APPROACH_SPEED = _slow(0.2)     # 2026-11-16 단계 표: 서행 (1단계부터 0.3) ← 2배 0.2 → 되돌림 0.1 → 다시 0.2 (2026-11-16)
+PARK_APPROACH_SPEED = _slow(0.2, SLOW_PARK)     # 2026-11-16 단계 표: 서행 (1단계부터 0.3) ← 2배 0.2 → 되돌림 0.1 → 다시 0.2 (2026-11-16)
 # 방향 잡기 (2026-11-11 12:21 영상 뒤, 사용자 결정)
 #   12:09: 우회전 직후 기운 채 차선 없이 직진 → 칸에서 멀리. 12:21: 노란 선 평행 맞추기가 오른쪽으로 크게 틀어
 #   표지판이 x 0.78 → 0.36 으로 밀려남 → 2.5m 상한까지 가서 벽 앞에서 옆이동. → 노란 선은 빼고 표지판 기준으로:
@@ -631,7 +636,7 @@ PARK_FORWARD_RUN_M = max(0.0, PARK_FORWARD_M - stop_overshoot_m(PARK_APPROACH_SP
 #   0.24 → 0.04 (0.3 m/s 정지 기준 x 0.84 → 0.64)
 PARK_STRAFE_STOP_X_BASE = 0.04
 PARK_STRAFE_X_PER_M = 4.0     # 옆이동 중 표지판은 0.1 m/s 에서 1초에 화면 x 0.4 쯤 움직임 (12:44 영상)
-PARK_STRAFE_Y = -_slow(0.2)           # 2026-11-16 단계 표: 서행 (1단계부터 -0.3, 정지 기준 0.84) ← 음수 = 오른쪽. 2배 때 -0.2 → 16:24 뒤 되돌림 -0.1 → 2026-11-16 다시 -0.2 (정지 기준 아래 식으로 0.64)
+PARK_STRAFE_Y = -_slow(0.2, SLOW_PARK)           # 2026-11-16 단계 표: 서행 (1단계부터 -0.3, 정지 기준 0.84) ← 음수 = 오른쪽. 2배 때 -0.2 → 16:24 뒤 되돌림 -0.1 → 2026-11-16 다시 -0.2 (정지 기준 아래 식으로 0.64)
 PARK_STRAFE_STOP_X = PARK_STRAFE_STOP_X_BASE + PARK_STRAFE_X_PER_M * abs(PARK_STRAFE_Y) * PARK_BOX_LAG_SEC   # 0.2 → 0.64
 PARK_STRAFE_MIN_SCORE = 0.2
 PARK_STRAFE_MIN_H = 0.15
