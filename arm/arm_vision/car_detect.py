@@ -161,6 +161,7 @@ LOAD_SIM_SEC = 3.0         # --result 시험: 자동차가 멈춘 뒤 결과를 
 #   착각 도착 때 앞쪽 끝: 0·0·0·0px (18:05·18:12·18:27·20:13, 밝기 보정 x0.60~0.92 = 화면 왼쪽 끝까지 한꺼번에 바뀜)
 #   자동차는 오른쪽에서 들어와 정지선을 넘는 순간 도착하므로, 그 순간 앞쪽 끝이 왼쪽 끝에 있을 수 없다
 #   → 앞쪽 끝이 STOP_LINE_MIN_X ~ STOP_LINE_X 사이일 때만 도착. None 이면 끔 (예전과 같음)
+#   예외 (2026-11-16 21:53, 자동차 0.5 m/s): 이번 car? 동안 앞쪽 끝이 STOP_LINE_MIN_X 이상에 있었으면(오른쪽에서 지나옴) 왼쪽이어도 도착
 STOP_LINE_MIN_X = 150      # TODO: 실기 확인 필요 (진짜 253~271px 보다 넉넉히 왼쪽, 착각 0px 보다 오른쪽)
 STOP_LINE_X = 287          # 정지선 x 픽셀 (None이면 끔). 2026-11-10 실측: 팔 정면 좋은 자리에서 앞쪽 끝 267px
                            # + 밀리는 거리 임시 20px. 자동차가 달릴 수 있게 되면 --stop의 slid 값으로 다시 정함  # TODO: slid 실측
@@ -281,6 +282,7 @@ class CarDetector:
         self._next_left_note = 0.0  # '앞쪽 끝 너무 왼쪽' 글을 다음에 찍을 수 있는 시각
         self._ghost_until = None    # 이 시각까지만 잔상 지우기 (learn() 에서 정함)
         self._stuck_x = None        # car? 동안 앞쪽 끝 기준 위치 (안 움직이면 잔상)
+        self._seen_right = False    # 이번 car? 동안 앞쪽 끝이 STOP_LINE_MIN_X 이상(오른쪽)에 한 번이라도 있었는지
         self._stuck_since = None   # '사람·그림자로 보고 무시' 글을 다음에 찍을 수 있는 시각
 
     def _push_view(self, frame, car, now):
@@ -415,6 +417,7 @@ class CarDetector:
             self.streak += 1
             if self.since is None:
                 self.since = now         # "자동차 같음"이 시작된 시각 기억
+                self._seen_right = False # 새로 셀 때마다 '오른쪽에 있었음'도 처음부터
                 if SAVE_ARRIVAL:
                     self._start_frame = frame.copy()   # 무엇 때문에 시작됐는지 도착 때 같이 저장
         else:
@@ -457,9 +460,16 @@ class CarDetector:
                 self._stuck_x = self._stuck_since = None
         else:
             self._stuck_x = self._stuck_since = None
+        # 2026-11-16 21:53 실기: 0.5 m/s 진짜 자동차가 0.5초 확인 동안 앞쪽 끝 97px 까지 가서 아래 규칙에 막혀 정지 요청 안 나감.
+        #   밝기 착각은 처음부터 왼쪽 끝(0px 등)이지만, 진짜 자동차는 오른쪽(150px 이상)에서 지나온다.
+        #   → 이번 car? 동안 앞쪽 끝이 STOP_LINE_MIN_X 이상에 한 번이라도 있었으면 왼쪽이어도 도착으로 본다.
+        if (self.since is not None and STOP_LINE_MIN_X is not None and self.front_x is not None
+                and self.front_x >= STOP_LINE_MIN_X):
+            self._seen_right = True          # 오른쪽에 있었던 것 기억 (since 가 끊기면 새로 셀 때 지워짐)
         past_line = STOP_LINE_X is None or (self.front_x is not None and self.front_x <= STOP_LINE_X)
         if (past_line and STOP_LINE_MIN_X is not None and self.front_x is not None
-                and self.front_x < STOP_LINE_MIN_X and self.since is not None and not self.arrived):
+                and self.front_x < STOP_LINE_MIN_X and self.since is not None and not self.arrived
+                and not self._seen_right):   # 오른쪽에서 지나온 자동차는 막지 않음
             # 정지선 넘었는데 앞쪽 끝이 너무 왼쪽(0px 등) = 화면 왼쪽 끝까지 바뀜 → 자동차가 아님 (밝기 변화 등)
             past_line = False
             if now >= self._next_left_note:
