@@ -26,6 +26,8 @@ setup(
             'led_node = car_comm.led_node:main',
             # 시험용 가짜 로봇팔 (경기 때는 켜지 않음)
             'fake_arm = car_comm.fake_arm_node:main',
+            # 차 위 작은 화면·부저로 상태 표시
+            'status_node = car_comm.status_node:main',
         ],
     },
 )

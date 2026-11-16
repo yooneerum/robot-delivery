@@ -28,14 +28,23 @@ x-arm-common: &arm-common
   # --privileged 대신 필요한 장치만 연결한다 (팀 규칙)
   # 왼쪽 = Pi의 고정 이름(USB를 다시 꽂아도 안 바뀜), 오른쪽 = 컨테이너 안에서 쓰는 이름
   # 2026-11-09 로봇팔 Pi에서 ls /dev/serial/by-id, ls /dev/v4l/by-id 로 확인한 이름
-  # 주의: 팔이나 카메라가 안 꽂혀 있으면 컨테이너가 뜨지 않는다
+  # 주의: 팔이 안 꽂혀 있으면 컨테이너가 뜨지 않는다
   devices:
     - /dev/serial/by-id/usb-1a86_USB_Single_Serial_5AAF218605-if00:/dev/ttyACM0   # 로봇팔 (A)
-    - /dev/v4l/by-id/usb-icSpring_icspring_camera-video-index0:/dev/video0       # 카메라 (B)
+  # 카메라 (B) — #69 (2026-11-16): 예전에는 켤 때 /dev/video0 하나로 고정 연결했는데,
+  #   USB가 잠깐 끊겼다 다시 잡히면 번호가 video0 → video1 로 바뀌어 컨테이너가 영영 못 열었다.
+  #   그래서 장치 하나를 고정하지 않고, '카메라 종류(81번) 장치만' 허락한 뒤 Pi의 /dev 를 그대로 보여 준다.
+  #   → 번호가 바뀌어도 코드(open_camera)가 /dev/v4l/by-id/... 이름 주소로 새 장치를 연다.
+  #   --privileged 처럼 모든 장치를 허락하는 게 아니라 카메라 종류만 허락한다 (팀 규칙: 필요한 장치만).
+  #   카메라가 안 꽂혀 있어도 컨테이너는 만들어진다 (예전에는 created 에서 멈췄음, 11-16).
+  #   이때 프로그램은 카메라를 못 열어 끝나고, arm-auto 는 restart 설정으로 다시 켜지며 카메라를 기다리게 된다.
+  device_cgroup_rules:
+    - 'c 81:* rmw'                   # 81 = 리눅스 영상 장치(video*) 번호. 그 안의 어떤 번호든 읽기·쓰기 허락
   volumes:
     # Pi의 저장소 폴더를 그대로 연결 → git pull 만 하면 코드가 바뀌고,
     # 티칭한 자세(arm/arm_control/data/poses.json)가 Pi 쪽 폴더에 남는다
     - ..:/root/robot-delivery
+    - /dev:/dev                      # 카메라를 다시 꽂아 새로 생긴 video 번호·by-id 이름이 컨테이너에도 보이게 (#69)
   stop_signal: SIGINT                # docker stop 도 Ctrl+C 처럼 → 안전 종료 코드(대기 → 접힌 자세 → 토크 끄기)가 실행된다
 
 services:
