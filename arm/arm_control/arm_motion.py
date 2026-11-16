@@ -101,12 +101,13 @@ class Arm:
         print(f"[arm] 이동: {name}")
         self._go_targets(self._pose_targets(name, edge_margin), speed, name, precise)
 
-    def _go_targets(self, targets, speed, label, precise=True, tolerance=None):
+    def _go_targets(self, targets, speed, label, precise=True, tolerance=None, sag=True):
         """관절 목표 위치(원시값)로 이동하고 기다린다.
 
         precise=True : 목표 0.5° 안까지 기다리고 처짐 보정 (공 집는 자리, 바구니에 놓는 자리)
         precise=False: '지나가는' 이동. 목표 근처(PASS_TOLERANCE_DEG)에 오면 바로 다음 동작 (시간 절약)
         tolerance    : 기다릴 각도를 직접 정할 때 (카메라로 볼 자리는 1° 정도)
+        sag=False    : precise 라도 처짐 보정은 건너뛴다 (시간 줄이기 실험, SAG_FIX_AT_PICK/PLACE)
         """
         t0 = time.time()
         self._send_together(targets, speed)
@@ -117,11 +118,13 @@ class Arm:
             # 아직 움직이는 중이면 처짐 보정을 하지 않는다 (움직이는 관절을 더 밀면 지나침)
             print(f"[arm] 경고: '{label}' 에 {cfg.MOVE_TIMEOUT_SEC}초 안에 도착하지 못했습니다")
             return
-        if precise and cfg.SAG_CORRECTION:
+        if precise and cfg.SAG_CORRECTION and sag:
             t1 = time.time()
             rounds = self._fix_sag(targets)
             # 정밀 동작 시간 기록 (어디서 오래 걸리는지 보려고 — 2026-11-10 공 집기·놓기가 각각 약 4초)
             print(f"[arm]   ⏱ '{label}' 도착 {t1 - t0:.1f}초 + 처짐 보정 {rounds}번 {time.time() - t1:.1f}초")
+        elif precise:
+            print(f"[arm]   ⏱ '{label}' 도착 {time.time() - t0:.1f}초 (처짐 보정 건너뜀)")
 
     def _send_together(self, targets, speed):
         """모든 관절이 '같이 출발해서 같이 도착' 하도록 관절마다 속도를 나눠 보낸다.
@@ -291,9 +294,10 @@ class Arm:
         return True
 
     def go_shifted(self, name, shift, target, speed=cfg.SPEED_NORMAL, precise=True, tolerance=None,
-                   relax_tilt=False):
+                   relax_tilt=False, sag=True):
         print(f"[arm] 이동: {name} (몸통 {shift[0]:+.0f}, 뻗기 {shift[1] * 100:+.1f}cm)")
-        self._go_targets(self.shifted_targets(name, shift, target, relax_tilt), speed, name, precise, tolerance)
+        self._go_targets(self.shifted_targets(name, shift, target, relax_tilt), speed, name, precise, tolerance,
+                         sag=sag)
 
     def center_on(self, target, start=NO_SHIFT):
         """above_<target> 에서 카메라로 target 을 보며, 목표 화면 위치에 오도록 팔을 옮긴다.
@@ -572,9 +576,40 @@ class Arm:
     # ── 1.4 공 집기·넣기 ─────────────────────────────────────────────
     def grip(self, percent, speed=cfg.GRIPPER_SPEED):
         """그리퍼를 percent(0 닫힘 ~ 100 열림)로 움직이고 멈출 때까지 기다린다"""
+        t0 = time.time()
         self.bot.gripper(percent, speed=speed)
-        self.bot.wait_until_settled(timeout=6, still_sec=cfg.SETTLE_STILL_SEC)   # 공을 쥐면 끝까지 못 가므로 멈추면 끝
+        self._wait_gripper(self.bot._goals.get(6))      # 공을 쥐면 끝까지 못 가므로 멈추면 끝
         time.sleep(cfg.GRIP_WAIT_SEC)
+        # 몇 %에서 멈췄는지 남긴다: 공을 쥐었을 때의 % 를 알면 집기 전에 덜 열어 닫는 시간을 더 줄일 수 있다
+        print(f"[arm]   ⏱ 그리퍼 {percent}% 로: {time.time() - t0:.1f}초 (멈춘 곳 {self.bot.gripper_percent()}%)")
+
+    def _wait_gripper(self, goal, timeout=3.0):
+        """그리퍼(6번)만 읽으며 기다린다 (2026-11-16 그리퍼 시간 줄이기).
+        예전에는 관절 6개를 다 읽는 wait_until_settled 로 기다려 한 번 읽는 데 오래 걸리고,
+        공을 쥐어 2눈금씩 떨리면 '멈춤' 판정이 계속 처음부터 다시 시작돼 닫기가 약 1.2초 걸렸다.
+        목표 GRIP_DONE_TICKS 안에 오거나, GRIP_STILL_SEC 동안 GRIP_STILL_TICKS 보다 덜 움직이면 끝."""
+        start = time.time()
+        last_pos, last_move = None, time.time()
+        while time.time() - start < timeout:
+            pos = self.bot.driver.get_position(6)
+            if pos is not None:
+                if goal is not None and abs(pos - goal) <= cfg.GRIP_DONE_TICKS:
+                    return
+                if last_pos is None or abs(pos - last_pos) > cfg.GRIP_STILL_TICKS:
+                    last_pos, last_move = pos, time.time()       # 아직 움직이는 중
+                elif time.time() - start > 0.15 and time.time() - last_move >= cfg.GRIP_STILL_SEC:
+                    return                                       # 공에 막혀 멈춤 (출발 직후 0.15초는 판정 안 함)
+            time.sleep(0.02)
+        print(f"[arm] 경고: 그리퍼가 {timeout}초 안에 멈추지 않았습니다")
+
+    def release_ball(self):
+        """바구니에서 공 놓기: 그리퍼를 열기 시작하고 GRIP_RELEASE_WAIT_SEC 만 기다린다.
+        다 열릴 때까지 기다리지 않는다 (올라오는 동안 그리퍼는 계속 열린다 — 팔 이동은 그리퍼를 건드리지 않음)."""
+        self.bot.gripper(cfg.GRIPPER_OPEN, speed=cfg.GRIPPER_RELEASE_SPEED)
+        time.sleep(cfg.GRIP_RELEASE_WAIT_SEC)
+        # 몇 % 열렸을 때 올라오기 시작했는지 남긴다 (공을 들고 올라오면 기다림을 늘리는 기준)
+        print(f"[arm]   ⏱ 공 놓기: {cfg.GRIP_RELEASE_WAIT_SEC}초 기다림, 그때 그리퍼 {self.bot.gripper_percent()}% "
+              f"(목표 {cfg.GRIPPER_OPEN}%)")
 
     # ── A+4 모터 온도 감시 (기록·경고만) ─────────────────────────────
     def check_temps(self, when=""):
@@ -684,7 +719,8 @@ class Arm:
             ball_shift = self.center_on(color)
         if ball_shift is None:
             ball_shift = NO_SHIFT
-        self.go_shifted(color, ball_shift, color, slow, precise=True)       # 집는 자리: 정밀
+        self.go_shifted(color, ball_shift, color, slow, precise=True,       # 집는 자리: 정밀
+                        sag=cfg.SAG_FIX_AT_PICK)
         self.grip(cfg.GRIPPER_CLOSE)
         self.go_shifted(f"above_{color}", ball_shift, color, carry, precise=False)   # 공을 들고 들어 올리기
 
@@ -703,8 +739,14 @@ class Arm:
         # 놓는 자리: 정밀. 멀면 기울기를 풀어서라도 끝까지 뻗고, PLACE_LOWER_M 만큼 더 내려서 놓는다
         print(f"[arm] 이동: {place} (몸통 {basket_shift[0]:+.0f}, 뻗기 {basket_shift[1] * 100:+.1f}cm, "
               f"{cfg.PLACE_LOWER_M * 100:.1f}cm 더 낮게)")
-        self._go_targets(self.place_targets(place, basket_shift), slow, place, precise=True)
-        self.grip(cfg.GRIPPER_OPEN, speed=cfg.GRIPPER_RELEASE_SPEED)        # 공 놓기: 그리퍼만 따로 정한 속도
+        self._go_targets(self.place_targets(place, basket_shift), slow, place, precise=True,
+                         sag=cfg.SAG_FIX_AT_PLACE)
+        self.release_ball()                                                  # 공 놓기: 다 열릴 때까지 안 기다림
+        if straight and cfg.SKIP_LOADED_CHECK:
+            # 확인 없이 바로 출발시키는 실험 (2026-11-16): 그리퍼가 바구니 밖으로 나온 뒤에 결과를 보내야
+            # 자동차가 출발할 때 그리퍼에 걸리지 않으므로, 이어 가기(5°)보다 좁게 3° 안까지 올라온 뒤 끝낸다
+            self.go_drop_above(basket_shift, fast, place, tolerance=cfg.PASS_TOLERANCE_DEG)
+            return True, basket_shift
         if straight:
             # 빈 그리퍼로 똑바로 올라온다. 8cm 위에서 멈추지 않고, 거의 다 올라오면 바로 다음 이동으로 이어 간다
             self.go_drop_above(basket_shift, fast, place, tolerance=cfg.RELEASE_LIFT_TOLERANCE_DEG)
