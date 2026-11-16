@@ -210,6 +210,7 @@ ros2 launch car_control car_control.launch.py video:=true
 - 22:30: 상차 ✅. 바닥 우회전 `ARROW_LEAD_M` 0.79, 우회전 표지판 0.42m (각 6cm 덜, 사용자). 주차가 멀리 있는 표지판 인식 한 번 빠짐으로 일찍 '도착' → 오른쪽 끝 안 보임 도착은 표지판 h ≥ `PARK_LOST_MIN_H` 0.07 일 때만 (실기 미시험)
 - Ctrl+C 뒤 계속 굴러감 = odom_publisher 가 먼저 꺼져 정지가 보드에 안 감 → 끌 때 `set_motor` 로 직접 바퀴 0 (실기 미시험)
 - 4단계 주행 0.6 (상차 구간 0.4): 횡단보도 b 0.588, 화살표 직진 0.34m, 우회전 표지판 0.29m, 주차 도착 h 0.08 (실기 미시험)
+- CPU: yolo_detect 혼자 약 237% → yolov5 결과 사진 기본 끔 (`yolo_img:=true` 로 켬). 경기·속도 시험은 `video:=true` 빼기. 더 빠르게는 yolov5 쪽(성완님)
 
 자세한 현재 상태(환경, 원본 분석, 구현 내용, 실기 결과, 할 일, 커밋 기록)는 **`PROGRESS.md`** 에 있다. 작업을 시작할 때 먼저 읽는다.
 

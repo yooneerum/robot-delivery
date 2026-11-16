@@ -82,6 +82,7 @@ dev(빵판 LED PR #58, 로봇팔 PR #59) 를 이 브랜치에 합침 (`56ede30`)
   22:30 주행 (`405c3e0`, 영상): 상차 됨 ✅ (상차 구간 0.3). 바닥 우회전 너무 가서 돎 → `ARROW_LEAD_M` 0.85 → 0.79 (0.5 에서 0.47m), 우회전 표지판 6cm 덜 → `RIGHT_SIGN_AFTER_STOP_M` 0.42 (사용자). 주차 이상 — 영상 60~63초: 표지판이 멀고 작게(x≈0.9) 보일 때 인식이 한 번 빠지자 'x≥0.85 에서 0.10m 안 보임' 도착이 걸려 칸 한참 앞에서 옆이동·정차 (22:07 도 0.29m 만에 같은 도착) → 이 도착은 마지막 표지판 높이 ≥ 0.07 일 때만 (`PARK_LOST_MIN_H`) (실기 미시험).
   주행을 끄자(Ctrl+C) 자동차가 계속 굴러감 (사용자): launch 를 끄면 모든 노드가 한꺼번에 꺼지는데, cmd_vel 을 바퀴 명령으로 바꾸는 odom_publisher 가 먼저 꺼지면 drive_node 의 마지막 '정지' 가 보드까지 못 가고 보드는 마지막 바퀴 명령을 계속 실행 (20:45 SSH 끊김 때 옆이동이 끝없이 간 것과 같은 원인). → 끌 때 보드 바퀴 명령(`/ros_robot_controller/set_motor`)에도 직접 '바퀴 0' 을 5번 보냄 (`MOTOR_IDS` 1~4, 메시지 형식 추정) (실기 미시험).
   4단계 — 주행 0.6 (사용자): `SPEED_STAGE` 4 = 주행·서행·화살표 모두 0.6, 상차 구간 0.3 → 0.4, `MAX_LINEAR` 0.7. 속도에 맞춰 자리 당김: 횡단보도 10cm 일찍 (b 0.615 → 0.588, `CROSSWALK_STOP_B_TRIM` −0.006), 바닥 화살표·우회전 표지판 13cm 덜 가고 회전 (`ARROW_LEAD_M` 0.79 → 0.74 = 0.6 에서 실제 직진 0.47 → 0.34m, `RIGHT_SIGN_AFTER_STOP_M` 0.42 → 0.29), 주차 10cm 덜 가서 옆이동 (도착 뒤 직진은 0.6 에서 이미 0, `PARK_NEAR_H` 0.09 → 0.08, `PARK_LOST_M` 0.10 → 0.02) (실기 미시험).
+  CPU 정리 (사용자: 0.6 에 비해 인식이 느림): 서 있는 상태 측정 — yolo_detect 237%, drive_node 20%, ascamera 9%, 보드 9%, ekf 7%, odom_publisher 6%, led 3%, joint_state 3% (합 약 300%/400%, 깊이·점구름 토픽은 없음, 카메라는 rgb0 하나). → yolov5 결과 사진(`pub_result_img`)을 launch 인자 `yolo_img` 로 빼고 기본 꺼짐. 경기·속도 시험은 `video:=true` 빼기 권장. 큰 효과는 yolov5 자체(입력 320, yolov5n, ONNX/NCNN) → 성완님과 상의. ekf·joint_state(우리 코드는 안 씀)는 Pi controller.launch.py 확인 뒤 (실기 미시험).
 
 ---
 
@@ -600,3 +601,4 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 | (`feature/C-stage3`) | 22:30 주행 뒤: 바닥 우회전 0.79·우회전 표지판 0.42m, 주차 '오른쪽 끝 안 보임' 도착은 가까운 표지판만 |
 | (`feature/C-stage3`) | 끌 때 보드에 직접 바퀴 0 (Ctrl+C 뒤 계속 굴러가던 것) |
 | (`feature/C-stage3`) | 4단계 주행 0.6·상차 0.4, 횡단보도 10cm·회전 13cm·주차 10cm 당김 |
+| (`feature/C-stage3`) | yolov5 결과 사진 기본 끔 (`yolo_img`, CPU 아끼기) |

@@ -20,6 +20,8 @@
     (640 은 640 으로 학습한 모델과 함께. 성완님 안내는 d_rf4 @640 인데 그 파일은 저장소에 없음
      → Pi config/ 에 traffic_signs_d_rf4.pt 가 있으면 model:=traffic_signs_d_rf4, 없으면 d_rf3. TODO: 실기 확인 필요)
   원본 모델: model:=traffic_signs_640s_7_0 img_size:=640
+  yolov5 자체 결과 사진(상자 그린 것)은 기본 꺼짐 (2026-11-16, CPU 아끼기). 필요하면 yolo_img:=true
+  경기·속도 시험 때는 video:=true 도 빼면 결과 영상 그리기·압축이 없어 CPU 가 덜 듦
 
 조종 기록 (사람이 조종기로 운전하며 인식 값을 남김, 기준값 정하기용)
   ros2 launch car_control car_control.launch.py record:=true signs:=true video:=true
@@ -74,7 +76,10 @@ def _sign_nodes(context):
                           'image_topic': '/ascamera/camera_publisher/rgb0/image',
                           'camera_info_topic': '/camera/camera_info',
                           'camera_info_file': f'{yolo_share}/config/camera_info.yaml',
-                          'pub_result_img': True}]),
+                          # 2026-11-16 (사용자): 주행 중 CPU 측정에서 yolo_detect 혼자 약 237% (코어 4개 중 2.4개).
+                          #   상자를 그린 결과 사진은 주행에 안 쓰므로(drive_node 는 상자 숫자만 받고 노트북 화면은 직접 그림)
+                          #   기본 꺼서 그 프로세스가 인식에만 쓰게 함. yolov5 자체 결과 화면이 필요할 때만 yolo_img:=true
+                          'pub_result_img': LaunchConfiguration('yolo_img').perform(context).lower() == 'true'}]),
         Node(package='car_control', executable='sign_bridge_test', output='screen'),
     ]
 
@@ -107,6 +112,8 @@ def generate_launch_description():
                               description='yolov5 에 넣는 사진 크기 (416 = d_rf4_416 전용, 640 = 640 학습 모델)'),
         DeclareLaunchArgument('queue_depth', default_value='1',
                               description='카메라 사진 대기 줄 (10 = 원래, 1 = 늘 가장 새 사진만)'),
+        DeclareLaunchArgument('yolo_img', default_value='false',
+                              description='signs:=true 일 때 yolov5 가 상자 그린 결과 사진도 보낼지 (기본 꺼짐 = 인식에 CPU 집중)'),
         DeclareLaunchArgument('record', default_value='false',
                               description='true 면 drive_node 대신 drive_recorder (조종 기록, 모터 명령 안 보냄)'),
         DeclareLaunchArgument('led', default_value='false',
