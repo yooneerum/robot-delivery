@@ -154,6 +154,10 @@ class DriveNode(Node):
         self.last_cmd_check = 0.0         # /controller/cmd_vel 발행자 검사 시각
         self.cmd_conflict = []            # 우리 말고 같은 토픽에 모터 명령을 보내는 노드 이름
         self.arm_seen = None              # 로봇팔(/arm/stop_request 보내는 쪽)이 보이는지 (check_arm_link)
+        # 출발 자리 신호 대기 (2026-11-16 1단계 주행: 신호등 뒤 첫 횡단보도를 지나침)
+        self.light_stop_at_start = False  # 지금 신호 대기가 출발 자리(START_CHECK)에서 시작됐는지 (횡단보도 앞이 아님)
+        self.crosswalk_after_light = False  # 출발 확인·출발 자리 신호 대기 중 받은 횡단보도 신호 → 출발하면 다가가 섬
+        self.last_green_time = -1e9       # 마지막으로 초록불에 출발한 시각
         self.turn_right_count = 0         # lane_x > LANE_TURN_RIGHT_X 연속 프레임 수
         self.curve_hold_count = 0         # lane_x > 목표 + RIGHT_CURVE_HOLD_MARGIN 연속 프레임 수 (커브 앞 직진 구간)
         self.lane_lost = False            # 마지막으로 처리한 프레임에서 차선을 못 찾았는지
@@ -224,6 +228,7 @@ class DriveNode(Node):
             self.get_logger().info(f'{self.state} -> {new_state}')
             if new_state == TRAFFIC_STOP:
                 self.traffic_backed = 0.0
+                self.light_stop_at_start = self.state == START_CHECK
             if new_state == CROSSWALK_APPROACH:
                 self.crosswalk_near_seen = False
                 self.crosswalk_creep_end = None
@@ -589,6 +594,12 @@ class DriveNode(Node):
             self.get_logger().warn('직진 표지판 동작 중 횡단보도 → 끝나면 다가가 정지')
             self.crosswalk_pending = True
             return
+        if msg.data and (self.state == START_CHECK or (self.state == TRAFFIC_STOP and self.light_stop_at_start)):
+            # 2026-11-16 1단계 주행: 출발 자리에서 신호를 기다리는 동안 앞 횡단보도 신호가 와서 버려짐 (브리지는 다시 안 보냄)
+            #   → 신호등 뒤 첫 횡단보도를 그냥 지나침. 기억했다가 출발하면 다가가 섬
+            self.get_logger().warn(f'{self.state} 중 횡단보도 신호 → 출발하면 다가가 정지')
+            self.crosswalk_after_light = True
+            return
         if msg.data and self.state == DRIVE and not self.crosswalk_ignored():
             # 인식된 자리는 횡단보도에서 멀어서, 천천히 더 다가간 뒤 선다 (상자 b 기준, 상한 CROSSWALK_APPROACH_MAX_M)
             self.set_state(CROSSWALK_APPROACH if C.CROSSWALK_APPROACH_MAX_M > 0 else CROSSWALK_STOP)
@@ -603,9 +614,11 @@ class DriveNode(Node):
         now = time.monotonic()
         lamp_red_ago = now - self.lamp_seen['red']
         if (color == 'RED' and C.TL_COLOR_DETECT and C.TL_VERIFY_YOLO_RED
-                and lamp_red_ago > C.TL_VERIFY_WINDOW_SEC):
+                and (lamp_red_ago > C.TL_VERIFY_WINDOW_SEC or self.lamp_seen['red'] <= self.last_green_time)):
             # 2026-11-11 영상: yolov5 가 벽 윗부분에 red 0.92 오인식 → 사진에서 빨간 불빛이 안 보이면 믿지 않음
-            self.get_logger().warn('yolov5 RED 를 받았지만 사진에 빨간 불빛이 없음 → 무시 (오인식으로 봄)',
+            # 2026-11-16 1단계 주행: 초록에 출발한 1초 뒤 꺼진 빨간등에 남은 yolov5 red 상자를 RED 로 받음 (빨간 불빛은 초록 전에 본 것)
+            #   → 횡단보도 한참 앞에서 다시 섬 → 초록 뒤 쿨다운으로 그 횡단보도를 지나침. 초록 뒤에 다시 본 빨간 불빛만 인정
+            self.get_logger().warn('yolov5 RED 를 받았지만 (초록 뒤) 사진에 빨간 불빛이 없음 → 무시 (오인식으로 봄)',
                                    throttle_duration_sec=2.0)
             return
         if color == 'GREEN' and C.TL_COLOR_DETECT and lamp_red_ago <= C.TL_RED_HOLD_SEC:
@@ -663,12 +676,28 @@ class DriveNode(Node):
             self.arm_seen = seen
 
     def go_green(self, now, source):
-        """신호 대기 끝 → 주행. 이 횡단보도 앞에서 이미 섰으므로 바로 다시 서지 않게 (규정 6)."""
+        """신호 대기 끝 → 주행. 이 횡단보도 앞에서 이미 섰으므로 바로 다시 서지 않게 (규정 6).
+        출발 자리 신호 대기였으면 아직 횡단보도 앞이 아니므로 쿨다운 없이, 그동안 받은 횡단보도 신호가 있으면 다가가 섬."""
         self.get_logger().warn(f'초록불 ({source}) → 출발')
         self.last_traffic = 'GREEN'
+        self.last_green_time = now
+        if self.light_stop_at_start:
+            self.light_stop_at_start = False
+            self.leave_start(now)
+            return
         self.start_crosswalk_cooldown()
         self.set_state(DRIVE)
         self.after_stop(now)
+
+    def leave_start(self, now):
+        """출발 자리(START_CHECK·출발 자리 신호 대기)에서 출발. 그동안 받은 횡단보도 신호가 있으면 바로 다가가기."""
+        if self.crosswalk_after_light:
+            self.crosswalk_after_light = False
+            self.get_logger().warn('출발 전에 받은 횡단보도 신호 → 다가가 정지')
+            self.set_state(DRIVE)          # 출발 준비(왼쪽 선만 잡기 등)를 먼저 하고
+            self.set_state(CROSSWALK_APPROACH if C.CROSSWALK_APPROACH_MAX_M > 0 else CROSSWALK_STOP)
+            return
+        self.set_state(DRIVE)
 
     def update_lamps(self, now):
         """새 카메라 프레임마다 신호등 불빛 색 검출 (yolov5 가 실제 빨간불을 못 잡는 문제의 보조, 2026-11-11).
@@ -1010,7 +1039,7 @@ class DriveNode(Node):
                 self.set_state(TRAFFIC_STOP)
             elif self.elapsed() >= C.START_CHECK_SEC:
                 self.get_logger().warn(f'{C.START_CHECK_SEC:.1f}초 동안 빨간불 없음 → 주행 시작')
-                self.set_state(DRIVE)
+                self.leave_start(now)
 
         elif self.state == DRIVE and self.red_recent(now):
             # 출발 전·상차 중 등 바로 못 선 RED 가 아직 유효하면 주행으로 돌아오자마자 선다
