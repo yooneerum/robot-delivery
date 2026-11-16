@@ -492,14 +492,17 @@ def draw_status(frame, det, ratio, arrived, now):
     h = out.shape[0]
     if STOP_LINE_X is not None:                                            # 정지선 = 하늘색 세로선
         cv2.line(out, (STOP_LINE_X, 0), (STOP_LINE_X, h), (255, 255, 0), 2)
-    if det.front_x is not None:                                            # 자동차 앞쪽 끝 = 보라색 세로선
+    # 보라색 선은 '자동차 같음'(car?)이거나 도착했을 때만 그린다 (2026-11-16 사용자: 자동차가 아닌데도 떠서 헷갈림).
+    # front_x 는 색 없는 변화 덩어리만 있어도 계산되므로, 평소 값은 아래 글자에만 '(not car)'로 남긴다.
+    tracking = arrived or det.since is not None
+    if det.front_x is not None and tracking:                               # 자동차 앞쪽 끝 = 보라색 세로선
         cv2.line(out, (det.front_x, 0), (det.front_x, h), (255, 0, 255), 2)
     cv2.rectangle(out, (0, 0), (out.shape[1], 86), (0, 0, 0), -1)          # 글자 뒤 검은 띠
     cv2.putText(out, line, (10, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
     cv2.putText(out, f"car-like {ratio:.0%} (need {CAR_SHAPE_RATIO:.0%})  all {det.all_ratio:.0%}  ball: {ball}  gain x{det.gain:.2f}"
                 + ("  ARM MOVING" if det.camera_moving else ""), (10, 52),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
-    front = "-" if det.front_x is None else f"{det.front_x}px"
+    front = "-" if det.front_x is None else f"{det.front_x}px" + ("" if tracking else " (not car)")
     if det.stop_sent_x is not None and det.front_x is not None:   # 밀리는 거리 = 정지 요청 때 x - 지금 x
         front += f" (sent {det.stop_sent_x}, slid {det.stop_sent_x - det.front_x}px)"
     line_txt = "off (STOP_LINE_X = None)" if STOP_LINE_X is None else f"{STOP_LINE_X}px"
