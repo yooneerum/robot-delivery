@@ -194,6 +194,7 @@ ros2 launch car_control car_control.launch.py video:=true
 - **`SPEED_STAGE` 3** (기본 0.5, 서행 0.3) (사용자 결정, 실기 미시험)
 - 서행 구간별 속도 `SLOW_PARK`·`SLOW_CROSSWALK`·`SLOW_ARROW` (지금 모두 0.3). 다음: 주차 → 횡단보도 순으로 0.4, 화살표는 0.3 유지
 - 18:04 3단계 주행: 완주·차선 이탈 없음 ✅, 로봇팔 연결 안 됨. `[출발 시간]`(KEY1 → 첫 움직임, 규정 2)·`[옆이동 표지판]` 로그 추가
+- 또 'DRIVE 인데 안 움직임': cmd_vel 0.5 가 나가는데 바퀴가 안 돎, 3번 모두 부저 켠 주행 → car_control launch 에서 부저 기본 꺼짐 (`status` 인자, 사용자 결정)
 - 0단계 구조 (실기 미시험): `motion.py` — 정해진 동작은 센 거리·각도가 목표에 닿으면 끝(끝에서 감속, 시간 상한), 가속 1.0·감속 2.0 m/s² 기울기, 시간으로 재던 것 대부분 거리로, 빠른 다가가기면 횡단보도 b 를 일찍(`stop_overshoot_m`), 주차 표지판 조향에 상자 늦음(0.5초) 동안 돈 각도 보정. 거리는 아직 보낸 명령으로 센 추정값 → 줄자로 `ODOM_*_SCALE`
 - 주행 시험 패널 `tools/drive_panel/` (Pi 본체 웹 서버, 포트 8090, 접속 번호): 버튼으로 받기·빌드·stop_ros·launch, 화면 보기, 장면 0.5초마다 저장 → `drive_….json` → Claude 분석 artifact. 연습용 (실기 미시험)
 
