@@ -50,6 +50,9 @@ LAUNCH_PATTERN = 'ros2 laun[c]h car_control'   # [c]: pkill 이 자기 자신을
 HERE = Path(__file__).resolve().parent
 SAFE_ARG = re.compile(r'^[A-Za-z0-9_]+:=[A-Za-z0-9_./-]+$')
 SAFE_BRANCH = re.compile(r'^[A-Za-z0-9_./-]+$')
+ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')     # 색 글자 코드
+# 컨테이너 .zshrc 가 터미널 없이 켜질 때 내는 무해한 메시지 (11-16 점검에서 확인)
+ZSHRC_NOISE = re.compile(r"can't change option: monitor|gitstatus|GITSTATUS_LOG_LEVEL|Restart Zsh to retry|^\s*exec zsh\s*$|for extra diagnostics")
 IMPORTANT = re.compile(r'ERROR|WARN| -> |횡단보도|화살표|LOADING|상차|주차|출발|KEY1|process has died|로봇팔')
 
 
@@ -189,7 +192,10 @@ def step(job, title, argv, ok_codes=(0,), timeout=600, cwd=None):
     p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=cwd)
     t0 = time.time()
     for line in p.stdout:
-        job.say('  ' + line.rstrip())
+        line = ANSI.sub('', line.rstrip())
+        if ZSHRC_NOISE.search(line):
+            continue
+        job.say('  ' + line)
         if time.time() - t0 > timeout:
             p.kill()
             raise RuntimeError(f'{title}: {timeout}초가 지나 멈췄어요')
