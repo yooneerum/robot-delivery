@@ -10,7 +10,7 @@
 # 실행 (Pi 본체 터미널, 컨테이너 밖):
 #   python3 ~/docker/shared/d_ws/src/car_comm/host/led_gpio_server.py
 #   python3 led_gpio_server.py --test      # 통신 없이 색을 차례로 켜 보기 (배선 확인용)
-#   python3 led_gpio_server.py --color 255 200 0   # 한 색을 켜 두기 (노랑 맞추기용)
+#   python3 led_gpio_server.py --color 255 85 0    # 한 색을 켜 두기 (노랑 맞추기용)
 #   자동 실행: sudo bash install_led_service.sh  (켜져 있으면 --test 전에 sudo systemctl stop led_gpio_server)
 #
 # 강의 D026과 같은 gpiozero의 RGBLED를 쓴다: led = RGBLED(red=17, green=21, blue=22)
@@ -86,7 +86,7 @@ def parse(data):
 def self_test(left_led, right_led):
     # 배선 확인용: 빨강 → 초록 → 파랑 → 노랑 순서로 두 LED를 1초씩 켠다
     for name, color in [("빨강", RED), ("초록", (0, 255, 0)),
-                        ("파랑", (0, 0, 255)), ("노랑", (255, 200, 0))]:
+                        ("파랑", (0, 0, 255)), ("노랑", (255, 85, 0))]:   # 노랑은 led_node.py YELLOW와 같게
         print(f"{name} {color}")
         show(left_led, right_led, color, color)
         time.sleep(1.0)
