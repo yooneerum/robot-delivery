@@ -28,6 +28,7 @@
 """
 import os
 import signal
+import statistics
 import sys
 import time
 from pathlib import Path
@@ -42,7 +43,7 @@ import arm_config as cfg  # noqa: E402
 from arm_comm import ArmComm  # noqa: E402  (B 코드)
 from arm_eye import BallEye  # noqa: E402
 from arm_motion import Arm  # noqa: E402
-from car_detect import LEARN_FRAMES, CarDetector  # noqa: E402  (B 코드: 자동차 감지)
+from car_detect import CAR_ROI, LEARN_FRAMES, CarDetector  # noqa: E402  (B 코드: 자동차 감지)
 
 ONCE = "--once" in sys.argv
 NO_DETECT = "--no-detect" in sys.argv
@@ -110,9 +111,35 @@ def wait_car_leave(eye, comm, detector):
     return True
 
 
-def load_once(arm, eye):
-    """④ 상차 한 번: 바구니 찾기 → 색 → 같은 색 공 싣기 (최대 3번). 돌려주는 값: "success" / "fail" """
-    basket_shift = arm.locate_basket()
+def measure_car_front(eye, detector):
+    """자동차가 멈춘 뒤, 팔이 움직이기 전 대기 자세 사진으로 자동차 앞쪽 끝 x 를 잰다 (바구니 자리 가늠용).
+    정지 요청 뒤에도 자동차가 조금 밀려서 서므로, 도착 순간 값이 아니라 멈춘 뒤 값을 쓴다.
+    B 의 CarDetector.present() 를 부르기만 한다 (기준 사진·도착 판단은 바꾸지 않음).
+    여러 장의 가운데값. 절반 넘게 못 재면 None → 예전처럼 '지난번 자리'부터 본다."""
+    if NO_DETECT or not cfg.BASKET_HINT_FROM_CAR:
+        return None
+    xs = []
+    for frame in eye.frames(cfg.BASKET_HINT_FRAMES):
+        if not (detector.present(frame) and detector.front_x is not None):
+            continue
+        # 자동차 덩어리가 감지 영역 왼쪽 끝에 닿아 있으면 진짜 앞쪽 끝이 아니다 (화면 밖으로 나갔거나 크게 잡힘).
+        # 2026-11-16 실기: 0px 로 재서 엉뚱한 기록이 쌓였다 → 버린다
+        roi_left = int(CAR_ROI[0] * frame.shape[1])
+        if detector.front_x <= roi_left + cfg.BASKET_HINT_EDGE_PX:
+            continue
+        xs.append(detector.front_x)
+    if len(xs) <= cfg.BASKET_HINT_FRAMES // 2:
+        say("자동차 앞쪽 끝을 재지 못했습니다 (화면 끝에 닿았거나 안 보임 → 지난번 자리부터 봅니다)")
+        return None
+    car_x = statistics.median(xs)
+    say(f"자동차 앞쪽 끝 x = {car_x:.0f}px")
+    return car_x
+
+
+def load_once(arm, eye, car_x=None):
+    """④ 상차 한 번: 바구니 찾기 → 색 → 같은 색 공 싣기 (최대 3번). 돌려주는 값: "success" / "fail"
+    car_x: 자동차 앞쪽 끝 x (measure_car_front). 바구니 첫 자리를 가늠하는 데 쓴다."""
+    basket_shift = arm.locate_basket(car_x=car_x)
     if basket_shift is None:
         say("바구니를 찾지 못해 공을 싣지 않습니다")
         return "fail"
@@ -171,10 +198,11 @@ try:
                 break
             continue
         say("자동차가 멈췄습니다 → 상차 시작")
+        car_x = measure_car_front(eye, detector)     # 팔이 움직이기 전에 자동차가 선 자리를 잰다
 
         # ④ 상차: 자동차 쪽(바구니 찾기 자세)으로 가서 바구니 안 공을 찾아 맞추고 → 색 → 같은 색 공 싣기
         eye.status, eye.car_ball = "LOADING", None
-        result = load_once(arm, eye)
+        result = load_once(arm, eye, car_x)
         if not cfg.SEND_RESULT_BEFORE_READY:
             eye.status = f"LOAD {result.upper()} -> GO READY"
             arm.go_ready()

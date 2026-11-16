@@ -198,6 +198,21 @@ BASKET_SEARCH_ROUNDS = 1
 BASKET_SEARCH_WAIT_SEC = 1.5
 BASKET_FALLBACK_TAUGHT = True        # False 면 못 찾았을 때 공을 싣지 않는다
 
+# 자동차가 선 자리로 바구니 첫 자리 가늠하기 (2026-11-16 연주 요청)
+#   자동차가 멈추면, 대기 자세 카메라 사진에서 자동차 앞쪽 끝 x(B의 car_detect 의 front_x)를 잰다.
+#   바구니는 자동차 위 정해진 자리에 있으므로 x 로 몸통 값을 가늠할 수 있다.
+#   x → 몸통 은 따로 티칭하지 않는다: 바구니를 찾을 때마다 (x, 찾은 몸통) 을 camera_targets.json 에 쌓아
+#   직선으로 맞춘다. 기록이 모자라거나 x 가 고만고만하면 예전처럼 '지난번 자리'부터 본다.
+#   첫 자리에 없으면 오른쪽 끝부터가 아니라 가늠한 자리에서 가까운 순서로 둘러본다.
+BASKET_HINT_FROM_CAR = True          # False 면 예전 방식 그대로 (지난번 자리 → 오른쪽 끝 → 왼쪽 끝)
+BASKET_HINT_FRAMES = 3               # 멈춘 뒤 앞쪽 끝을 잴 사진 장수 (가운데값, 1장 약 0.03~0.07초)
+BASKET_HINT_MIN_POINTS = 3           # 기록이 이만큼 쌓여야 가늠을 쓴다
+BASKET_HINT_MAX_POINTS = 20          # 최근 기록만 쓴다 (팔·카메라 자리가 바뀌면 옛 기록은 밀려남)
+BASKET_HINT_MIN_SPREAD_PX = 20       # 기록의 x 가 이만큼은 퍼져 있어야 직선을 믿는다 (다 비슷하면 기울기를 모름)
+BASKET_HINT_EDGE_PX = 5              # 앞쪽 끝이 감지 영역 왼쪽 끝에서 이만큼 안이면 못 잰 것으로 본다 (11-16 실기 0px)
+# 가늠한 자리에서 몸통을 이만큼씩 옮겨 가며 본다 (가까운 순서). 뻗기는 BASKET_SEARCH_REACH 줄마다
+BASKET_HINT_NEAR_STEPS = [0, 100, -100, 200, -200, 300, -300, 400, -400]
+
 # 색 읽기: 바구니 네모를 못 찾은 사진은 화면 전체로 색을 본다 (B의 투표 규칙은 그대로라 애매하면 None)
 # 틀린 색이면 -20 이므로, 화면에 다른 빨강·파랑 물건이 보이는 자세라면 False 로 바꾼다
 COLOR_FALLBACK_FULL_FRAME = True
