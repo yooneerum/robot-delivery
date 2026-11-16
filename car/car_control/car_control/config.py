@@ -399,7 +399,8 @@ CROSSWALK_STOP_B_REF = 0.655       # 건너편 횡단보도 기준 (다가가기
 #   0.05 → 0.13 (0.15 m/s 에서 실제 더 가기 0.005 → 0.085m). 빠른 단계에서도 아래 식이 같은 자리를 유지하게 b 를 보정함
 #   선·횡단보도를 밟으면 ↓, 아직 15cm 넘게 멀면 ↑
 # 2026-11-16 그 뒤 주행 (사용자): 5cm 더 가까이 서도 좋겠음 → 0.13 → 0.18
-CROSSWALK_STOP_EXTRA_BASE_M = 0.18
+# 2026-11-16 22:19 주행 (전체 0.5, 사용자): 횡단보도를 밟음 → 5cm 덜 → 0.18 → 0.13 (0.5 에서는 아래 b 기준이 0.629 → 약 0.616 으로 일찍)
+CROSSWALK_STOP_EXTRA_BASE_M = 0.13
 CROSSWALK_STOP_EXTRA_M = max(0.0, CROSSWALK_STOP_EXTRA_BASE_M - (CROSSWALK_APPROACH_SPEED - 0.06) * CROSSWALK_BOX_LAG_SEC)
 _CW_EXTRA_AT_REF = max(0.0, CROSSWALK_STOP_EXTRA_BASE_M - (CROSSWALK_REF_SPEED - 0.06) * CROSSWALK_BOX_LAG_SEC)
 # 2026-11-16 속도 올리기: 다가가기가 0.15 보다 빠르면 (상자 늦음 + 제동 + 위 더 가기 차이) 만큼 더 가므로 그만큼 b 를 일찍(작게).
@@ -584,6 +585,13 @@ ARROW_MANEUVER_AFTER_LOAD = True
 #   어림값: 상차 중 화면의 화살표 상자 아래 끝 b ≈ 0.62~0.65 (14:41·15:01 영상) = /car/arrow 기준(b 0.70)보다 약 25cm 멀리
 #   → ARROW_LEAD_M 0.85 + 0.25 ≈ 1.10. TODO: 실측 — 화살표 앞에서 돌면 ↑, 지나쳐서 돌면 ↓
 ARROW_LEAD_AFTER_LOAD_M = 1.10
+# 바닥 우회전(직진 → 제자리 45°) 뒤 노란 선 다시 잡기 (2026-11-16 22:19 영상 42~44초: 45° 돈 뒤 벽 쪽을 보며 왼쪽(바깥) 선이 화면 아래로
+#   빠져 있고, 화면 오른쪽 끝의 다른 노란 선(초록 섬 테두리)을 잡아 따라가 길을 잃음 — 사용자)
+#   → 동작이 끝난 뒤 AFTER_ARROW_STRICT_FRAMES 프레임 동안은 화면 왼쪽(LANE_START_MAX_X 320 미만)의 선만 새로 잡음.
+#     그동안 왼쪽 선이 안 보이면 제자리에서 오른쪽으로 AFTER_ARROW_SPIN_ANGULAR 로 천천히 돌며 찾음 (최대 AFTER_ARROW_SPIN_MAX)
+AFTER_ARROW_STRICT_FRAMES = 30     # 카메라 15fps → 약 2초
+AFTER_ARROW_SPIN_ANGULAR = 0.6     # rad/s (빠르면 카메라 늦음 동안 더 돌아감)
+AFTER_ARROW_SPIN_MAX = 1.05        # rad (약 60°)
 ARROW_LED_M = 1.0                  # 화살표 점멸 유지 거리 (커브를 다 돌 때까지). 일찍 꺼지면 ↑. TODO: 실측
 # 2026-11-16 15:17 주행 (로그 [화살표 차선]): 상차 뒤 우회전에서 1.0m 가 끝났을 때 아직 커브 중(노란 선 x=328, 목표 105, 조향 최대)
 #   → 화살표 모드가 끝나 속도 0.4·목표 60 으로 바뀌며 더 세게 꺾어 초록 섬 쪽으로 돌아 길을 잃음 (3번째 우회전도 x=326 에서 끝남)

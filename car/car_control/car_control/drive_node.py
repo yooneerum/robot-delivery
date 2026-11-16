@@ -1417,7 +1417,14 @@ class DriveNode(Node):
             self.send_led('TURN OFF')
         self.pid.clear()
         # 회전 뒤에는 선 위치가 크게 바뀌므로 추적을 버리고 바깥 선(가장 왼쪽)부터 다시 잡는다
-        self.lane.reset()
+        if self.maneuver_kind == 'ARROW' and C.AFTER_ARROW_STRICT_FRAMES > 0:
+            # 2026-11-16 22:19: 바닥 우회전 뒤 화면 오른쪽의 다른 노란 선을 잡아 길을 잃음 → 한동안 왼쪽 선만
+            self.lane.reset(strict_frames=C.AFTER_ARROW_STRICT_FRAMES)
+            self.after_arrow_until = now + C.AFTER_ARROW_STRICT_FRAMES / 15.0
+            self.after_arrow_spin_start = None
+            self.get_logger().info(f'바닥 우회전 끝 → {C.AFTER_ARROW_STRICT_FRAMES}프레임 동안 화면 왼쪽 노란 선만 잡음')
+        else:
+            self.lane.reset()
         self.turn_right_count = 0
         self.curve_hold_count = 0
         self.lane_lost = False
@@ -1503,6 +1510,15 @@ class DriveNode(Node):
             self.arrow_spin_start = None
             self.last_lane_m = self.odom_m
         if lane_x < 0:
+            if now < getattr(self, 'after_arrow_until', -1e9):
+                # 2026-11-16 22:19: 바닥 우회전 뒤 왼쪽 선이 아직 안 보임 (벽 쪽을 봄) → 제자리에서 오른쪽으로 천천히 찾기 (최대 60°)
+                if self.after_arrow_spin_start is None:
+                    self.after_arrow_spin_start = self.odom.yaw
+                if abs(self.odom.yaw - self.after_arrow_spin_start) < C.AFTER_ARROW_SPIN_MAX:
+                    self.get_logger().warn('바닥 우회전 뒤 왼쪽 선 없음 → 제자리 오른쪽으로 찾기', throttle_duration_sec=1.0)
+                    t = Twist()
+                    t.angular.z = -abs(C.AFTER_ARROW_SPIN_ANGULAR)
+                    return t
             if no_left:
                 # 우회전 뒤 갈림길 앞: 왼쪽 선이 끊겨 있으므로 서지 않고 직진 (AFTER_RIGHT_NO_LEFT_M 안에서만)
                 self.get_logger().warn('우회전 뒤 차선 놓침 → 직진', throttle_duration_sec=1.0)
