@@ -85,6 +85,7 @@ SIGN_STOP = 'SIGN_STOP'
 MANEUVER = 'MANEUVER'
 PARK_APPROACH = 'PARK_APPROACH'
 PARK_STRAFE = 'PARK_STRAFE'
+SIGN_ALIGN = 'SIGN_ALIGN'     # 우회전 표지판 회전 직후 횡단보도 줄로 제자리 방향 맞추기 (2026-11-16)
 PARK_LINE = 'PARK_LINE'       # 옆이동 뒤 노란 테두리 높이로 앞뒤만 마저 맞춤 (2026-11-16)
 PARKED = 'PARKED'
 
@@ -683,7 +684,7 @@ class DriveNode(Node):
 
     def on_traffic(self, msg):
         color = msg.data.strip().upper()
-        if self.state in (MANEUVER, PARK_APPROACH, PARK_STRAFE, PARK_LINE, PARKED):
+        if self.state in (MANEUVER, SIGN_ALIGN, PARK_APPROACH, PARK_STRAFE, PARK_LINE, PARKED):
             # 회전 중 화면을 스쳐 간 신호등은 이 길의 신호가 아님 (2026-11-10 우회전 중 빨간불 인식).
             # 기억도 하지 않는다: 남겨 두면 회전 뒤 횡단보도 정지 끝에 RED 로 보고 신호 대기에 들어감
             self.get_logger().info(f'{self.state} 중 신호 {color} 무시', throttle_duration_sec=2.0)
@@ -872,7 +873,7 @@ class DriveNode(Node):
         steps = self.straight_then_spin(lead_m, -1.0, C.SIGN_SPIN_ANGLE)
         # 돈 뒤 왼쪽 선이 왼쪽 갈림길로 휘어도 따라 들어가지 않게 (2026-11-10 실기)
         # 왼쪽 금지 구간은 회전 뒤 차선 주행(DRIVE) 동안이라 차선 속도로 시간 환산
-        self.start_maneuver(steps, led='TURN RIGHT', no_left_after_m=C.AFTER_RIGHT_NO_LEFT_M)
+        self.start_maneuver(steps, led='TURN RIGHT', no_left_after_m=C.AFTER_RIGHT_NO_LEFT_M, kind='RIGHT_SIGN')
         # 돈 뒤(DRIVE 로 돌아온 뒤)부터 화면 어디서든 주차 표지판을 찾음 (seek_park)
         self.park_seek = C.PARK_SEEK_AFTER_RIGHT
         self.park_seek_hits = 0
@@ -1343,6 +1344,9 @@ class DriveNode(Node):
         elif self.state == PARK_LINE:
             twist = self.park_line_final(now)
 
+        elif self.state == SIGN_ALIGN:
+            twist = self.sign_align(now)
+
         elif self.state == PARKED:
             pass
 
@@ -1397,8 +1401,43 @@ class DriveNode(Node):
             self.crosswalk_pending = False
             self.set_state(CROSSWALK_APPROACH if C.CROSSWALK_APPROACH_MAX_M > 0 else CROSSWALK_STOP)
             return Twist()
+        if self.maneuver_kind == 'RIGHT_SIGN' and C.SIGN_ALIGN_CROSSWALK and self.maneuver_after == DRIVE:
+            # 2026-11-16 20:45: 우회전 표지판 직후 각도가 이상함 → 횡단보도 줄로 제자리에서 방향 맞춘 뒤 주행
+            self.park_align = None
+            self.sign_align_settled = None
+            self.set_state(SIGN_ALIGN)
+            return Twist()
         self.set_state(self.maneuver_after)
         return Twist()
+
+    def sign_align(self, now):
+        """우회전 표지판 회전 직후: 횡단보도 줄이 화면에서 수평이 되게 제자리에서만 돌림 (park_align_steer 와 같은 측정)."""
+        a = self.park_align_steer(now)
+        al = self.park_align
+        if a is not None and al is not None and abs(al[1]) > C.SIGN_ALIGN_MAX_DEG:
+            a = None                      # 너무 크게 기운 값은 잘못 잰 것으로 봄
+        reason = None
+        if a is None and self.elapsed() >= C.SIGN_ALIGN_WAIT_SEC:
+            reason = '횡단보도 줄이 안 보임'
+        elif self.elapsed() >= C.SIGN_ALIGN_MAX_SEC:
+            reason = '시간 상한'
+        elif a == 0.0:
+            if self.sign_align_settled is None:
+                self.sign_align_settled = now
+            elif now - self.sign_align_settled >= C.SIGN_ALIGN_SETTLE_SEC:
+                reason = '맞음'
+        else:
+            self.sign_align_settled = None
+        if reason is not None:
+            deg = '-' if al is None else f'{al[1]:+.1f}°'
+            self.get_logger().warn(f'[우회전 표지판 정렬] 끝 ({reason}, 줄 각도 {deg}, {self.elapsed():.1f}초) → 주행')
+            self.set_state(DRIVE)
+            return Twist()
+        t = Twist()
+        if a:
+            t.angular.z = a
+            self.get_logger().info(f'[우회전 표지판 정렬] 줄 평균 {al[1]:+.1f}° → 제자리 {a:+.2f}', throttle_duration_sec=0.3)
+        return t
 
     def lane_follow(self, now):
         if self.latest_image is None or now - self.latest_image_time > C.IMAGE_TIMEOUT_SEC:

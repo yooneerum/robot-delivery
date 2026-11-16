@@ -689,6 +689,15 @@ PARK_ALIGN_LIMIT = 0.3         # rad/s
 PARK_ALIGN_DEADBAND_DEG = 3.0  # 이보다 작게 기울면 그대로 직진 (재는 오차)
 PARK_ALIGN_SMOOTH = 0.3        # 새 측정값 비중 (0~1). 흔들리면 ↓, 늦게 반응하면 ↑
 PARK_ALIGN_KEEP_SEC = 0.5      # 마지막 측정이 이보다 오래되면 조향 0 (횡단보도가 차 밑으로 들어감)
+# 우회전 표지판으로 돈 직후 횡단보도 줄로 방향 맞추기 (2026-11-16 20:45 사용자: 우회전 표지판 직후 각도가 이상함 → 횡단보도 기준으로 평행)
+#   제자리 87° 회전이 끝나면 그 자리에서 PARK_ALIGN 과 같은 방법(횡단보도 줄이 화면에서 수평이 되게)으로 제자리에서만 돌려 맞춤.
+#   줄이 SIGN_ALIGN_WAIT_SEC 안에 안 보이거나, SIGN_ALIGN_MAX_SEC 가 지나거나, 무감대 안에 SIGN_ALIGN_SETTLE_SEC 머물면 끝 → 주행.
+#   SIGN_ALIGN_MAX_DEG 보다 크게 기운 값은 잘못 잰 것으로 보고 안 씀. 반대로 돌면 PARK_ALIGN_SIGN −1 (주차 다가가기와 같은 부호). TODO: 실기 확인
+SIGN_ALIGN_CROSSWALK = True
+SIGN_ALIGN_WAIT_SEC = 0.6
+SIGN_ALIGN_MAX_SEC = 1.5
+SIGN_ALIGN_SETTLE_SEC = 0.3
+SIGN_ALIGN_MAX_DEG = 25.0
 PARK_ALIGN_SIGN = 1.0          # 실기에서 기운 쪽으로 더 돌면 -1.0. TODO: 실기 확인 필요 (부호)
 # 줄무늬 찾기 (사진 1 기준: 횡단보도 줄 y≈0.59, 줄무늬 약 25x12px(750폭), 9개, 가로비 1.5~3)
 CW_ROI_X = (0.15, 0.85)        # 찾는 영역 (화면 비율). 옆 길의 비스듬한 횡단보도는 빼려고 양 끝을 자름
