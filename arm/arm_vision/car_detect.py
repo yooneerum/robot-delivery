@@ -395,14 +395,19 @@ class CarDetector:
         if ratio < BG_UPDATE_MAX_RATIO:
             # 거의 안 바뀌었을 때만 기준 사진을 아주 조금씩 새 사진에 맞춤 (조명이 서서히 바뀌는 것 따라가기)
             cv2.accumulateWeighted(gray, self.background, BG_UPDATE_RATE)
-        if big_change and not car_like and not self.arrived and not self.entered and motion < STILL_MOTION:
-            # 바뀌었는데 공은 없고 화면이 가만히 있음 → 팔 자리가 조금 달라졌거나 밝기가 바뀐 것
+        # 2026-11-16: big_change(25% 이상)일 때만 다시 기억하던 것을 '조금씩 따라가기(3%)로 못 고치는 변화'면 모두로 넓힘.
+        #   16:41 실기: 바닥 20%가 달라진 채 가만히 있었는데 25% 미만이라 다시 기억도, 조금씩 따라가기도 안 돼서 착각이 계속 남음.
+        #   오른쪽에서 '들어온' 덩어리(entered)·도착한 자동차(arrived)는 빼므로 진짜 자동차는 다시 기억하지 않는다.
+        if ratio >= BG_UPDATE_MAX_RATIO and not car_like and not self.arrived and not self.entered and motion < STILL_MOTION:
+            # 바뀌었는데 자동차는 아니고 화면이 가만히 있음 → 팔 자리가 조금 달라졌거나 밝기가 바뀐 것
             if self.still_since is None:
                 self.still_since = now
             elif now - self.still_since >= RELEARN_SEC:
                 self.background = gray.copy()        # 지금 화면을 빈 도로로 다시 기억
                 self.still_since = None
                 self.relearned += 1
+                print(f"[car_detect] 바뀐 채 {RELEARN_SEC:.0f}초 가만히 있음 (전체 변화 {ratio:.0%}) "
+                      f"→ 지금 화면을 빈 도로로 다시 기억 ({self.relearned}번째)", flush=True)
         else:
             self.still_since = None
         past_line = STOP_LINE_X is None or (self.front_x is not None and self.front_x <= STOP_LINE_X)
@@ -454,7 +459,11 @@ class CarDetector:
         """자동차가 떠난 뒤 다음 자동차를 기다릴 때 쓴다 (기준 사진은 그대로)."""
         self.streak, self.since, self.arrived = 0, None, False
         self.camera_moving, self.settle_since = False, None
-        self.entered, self.right_empty = False, True
+        self.entered = False
+        # right_empty 는 그대로 둔다 (2026-11-16 고침, 연주님 분석): 예전에는 True("오른쪽 입구는 비어 있었다")로
+        # 가정해서, 착각으로 정지 요청 → 10초 답 없음 → reset() 뒤 오른쪽에 가만히 있던 착각 덩어리를
+        # '방금 들어온 자동차'로 보고 0.5초 만에 또 도착 → 껐다 켜기 전까지 무한 반복 (16:41 실기).
+        # 마지막으로 본 화면 그대로 두면, 입구가 한 번 비었다가 새로 들어와야만 '들어옴'이 된다.
 
 
 def draw_changes(frame, mask, ball=None):
