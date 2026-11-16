@@ -58,6 +58,7 @@ from car_control.lane_detector import LaneDetector
 from car_control.motion import Odometry, Step, ramp, step_command
 from car_control.pid import PID
 from car_control.crosswalk_angle import measure as measure_crosswalk_angle
+from car_control.park_line import bottom_line_y
 from car_control.traffic_light_color import find_lamp
 from car_control.topics import SOURCE as TOPICS_SOURCE
 from car_control.topics import T
@@ -526,6 +527,14 @@ class DriveNode(Node):
             # park 상자 가운데가 이 세로선 왼쪽으로 가면 옆이동 정지
             tx = int(C.PARK_STRAFE_STOP_X * img.shape[1])
             cv2.line(img, (tx, 0), (tx, img.shape[0]), OVERLAY_PARK_LINE, 1)
+            if C.PARK_LINE_ADJUST:
+                # 앞뒤 맞추기: 목표 높이(점선 대신 얇은 선)와 잰 노란 선 높이(굵은 선)
+                h = img.shape[0]
+                ty = int(C.PARK_LINE_TARGET_Y * h)
+                cv2.line(img, (0, ty), (img.shape[1], ty), OVERLAY_PARK_LINE, 1)
+                pl = getattr(self, 'park_line', None)
+                if pl is not None and pl[1] is not None:
+                    cv2.line(img, (0, int(pl[1] * h)), (img.shape[1], int(pl[1] * h)), (255, 128, 0), 2)
         elif (self.state == PARK_APPROACH and C.PARK_ALIGN_CROSSWALK and self.park_align is not None
               and now - self.park_align[0] <= C.PARK_ALIGN_KEEP_SEC):
             # 주차 다가가기 방향: 찾은 횡단보도 줄무늬(점)와 그 줄(선), 기운 각도 (안 보이면 아래 표지판 목표선)
@@ -978,6 +987,9 @@ class DriveNode(Node):
     def start_park_strafe(self):
         self.park_strafe_seen = None
         self.park_strafe_start = self.odom.side_m
+        self.park_line = None             # (시각, 노란 선 y) 옆이동 중 마지막으로 잰 값
+        self.park_line_image = None
+        self.park_line_moved = 0.0        # 옆이동 중 앞뒤로 움직인 거리 합
         self.set_state(PARK_STRAFE)
 
     def park_strafe(self, now):
@@ -999,7 +1011,33 @@ class DriveNode(Node):
             return Twist()
         t = Twist()
         t.linear.y = C.PARK_STRAFE_Y
+        if C.PARK_LINE_ADJUST:
+            t.linear.x = self.park_line_vx(now, seen)
         return t
+
+    def park_line_vx(self, now, seen):
+        """옆이동 중 앞뒤 속도: 표지판이 보이면 노란 테두리가 화면 아래 PARK_LINE_TARGET_Y 에 오게 (2026-11-16 사용자 사진)."""
+        img_msg = self.latest_image
+        if (img_msg is not None and img_msg is not self.park_line_image
+                and now - self.latest_image_time <= C.IMAGE_TIMEOUT_SEC):
+            self.park_line_image = img_msg
+            rgb = np.asarray(self.bridge.imgmsg_to_cv2(img_msg, 'rgb8'), dtype=np.uint8)
+            y = bottom_line_y(self.lane.get_binary(rgb), C.PARK_LINE_ROI_X, C.PARK_LINE_ROI_Y, C.PARK_LINE_MIN_FRAC)
+            self.park_line = (now, y)
+            self.get_logger().info(f'[주차 선] y={"없음" if y is None else f"{y:.3f}"} (목표 {C.PARK_LINE_TARGET_Y}, '
+                                   f'앞뒤 {self.park_line_moved:.2f}m)', throttle_duration_sec=0.2)
+        if seen is None or now - seen[0] > C.PARK_LINE_SIGN_SEC:
+            return 0.0                    # 표지판이 보일 때만 (사용자)
+        if self.park_line is None or self.park_line[1] is None or now - self.park_line[0] > 0.5:
+            return 0.0                    # 선이 안 보임: 앞뒤 어느 쪽인지 모름
+        if self.park_line_moved >= C.PARK_LINE_MAX_M:
+            return 0.0
+        err = C.PARK_LINE_TARGET_Y - self.park_line[1]   # + = 선이 위(멀리) → 앞으로
+        if abs(err) < C.PARK_LINE_DEADBAND:
+            return 0.0
+        vx = clamp(C.PARK_LINE_K * err, -C.PARK_LINE_MAX_VX, C.PARK_LINE_MAX_VX)
+        self.park_line_moved += abs(vx) / C.CONTROL_HZ
+        return vx
 
     def on_arrow(self, msg):
         arrow = msg.data.strip().upper()

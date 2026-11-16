@@ -621,6 +621,20 @@ PARK_STRAFE_STOP_X = PARK_STRAFE_STOP_X_BASE + PARK_STRAFE_X_PER_M * abs(PARK_ST
 PARK_STRAFE_MIN_SCORE = 0.2
 PARK_STRAFE_MIN_H = 0.15
 PARK_STRAFE_MAX_M = 0.60       # 표지판을 봐도 이 거리 넘게는 안 감. 11:57 뒤 0.55 → 0.65, 12:44 뒤 → 0.60 (5cm 덜)
+# 옆이동 중 앞뒤 거리 맞추기 (2026-11-16 사용자, 사진 1장): 옆이동하며 표지판이 보이면, 주차 구역 노란 테두리가 화면 아래 끝에
+#   닿는 자리까지 앞뒤로도 움직임 (park_line.bottom_line_y: 아래 띠에서 노란 픽셀이 가로로 충분한 가장 아래 줄의 높이)
+#   선이 목표보다 위(멀리)면 앞으로, 아래면 뒤로. 아래 띠에 노란 줄이 없으면(선이 차 밑으로 갔거나 안 보임) 앞뒤로 안 움직임.
+#   목표는 사진 어림값 → 차를 사진 자리에 두고 로그 '[주차 선] y=' 를 읽어 바꾼다. 끄려면 False. TODO: 실기 확인 필요
+PARK_LINE_ADJUST = True
+PARK_LINE_TARGET_Y = 0.96          # 화면 높이 비율 (1 = 맨 아래)
+PARK_LINE_ROI_X = (0.0, 1.0)
+PARK_LINE_ROI_Y = (0.80, 1.0)      # 이보다 위의 노란 선(초록 구역 먼 쪽 테두리)은 안 봄
+PARK_LINE_MIN_FRAC = 0.10          # 한 줄에 노란 픽셀이 띠 폭의 이 비율 이상이어야 '선'
+PARK_LINE_DEADBAND = 0.02
+PARK_LINE_K = 1.0                  # m/s per (y 차이). 0.05 차이 → 0.05 m/s
+PARK_LINE_MAX_VX = 0.08            # 앞뒤 속도 상한
+PARK_LINE_MAX_M = 0.10             # 옆이동 동안 앞뒤로 움직이는 거리 합 상한 (잘못 잡아도 크게 안 틀어지게)
+PARK_LINE_SIGN_SEC = 1.0           # 표지판을 이 시간 안에 봤을 때만 맞춤
 PARK_STRAFE_M = 0.50           # 옆이동 중 표지판을 못 보면 이 거리만. 11:57 뒤 0.45 → 0.55, 12:44 뒤 → 0.50 (5cm 덜)
 
 # ===== 주차 다가가기 방향: 횡단보도와 수직 (crosswalk_angle.py, 2026-11-16 사용자 결정) =====
