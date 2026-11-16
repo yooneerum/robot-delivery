@@ -993,7 +993,6 @@ class DriveNode(Node):
         self.park_line = None             # (시각, 노란 선 y) 옆이동 중 마지막으로 잰 값
         self.park_line_image = None
         self.park_line_moved = 0.0        # 옆이동 중 앞뒤로 움직인 거리 합
-        self.park_extra_start = None      # 앞뒤 마무리 뒤 PARK_LINE_EXTRA_M 더 직진을 시작한 odom_m
         self.set_state(PARK_STRAFE)
 
     def park_strafe(self, now):
@@ -1024,18 +1023,7 @@ class DriveNode(Node):
         return t
 
     def park_line_final(self, now):
-        """옆이동 뒤: 노란 테두리 띠 위 끝이 PARK_LINE_TARGET_Y 에 오게 앞뒤만 (최대 PARK_LINE_FINAL_SEC)
-        → PARK_LINE_EXTRA_M 더 직진 → PARKED."""
-        if self.park_extra_start is not None:
-            # 2026-11-16 사용자: 5cm 더 앞으로
-            if self.odom_m - self.park_extra_start >= C.PARK_LINE_EXTRA_M:
-                self.get_logger().warn(f'주차 {C.PARK_LINE_EXTRA_M:.2f}m 더 직진 끝 → PARKED')
-                self.send_led('PARKED')   # 규정 11: D 가 전체 LED 점멸
-                self.set_state(PARKED)
-                return Twist()
-            t = Twist()
-            t.linear.x = C.PARK_LINE_EXTRA_SPEED
-            return t
+        """옆이동 뒤: 노란 테두리 띠 위 끝이 PARK_LINE_TARGET_Y 에 오게 앞뒤만 (최대 PARK_LINE_FINAL_SEC) → PARKED."""
         vx = self.park_line_vx(now, (now, 0.0))
         pl = self.park_line
         done = pl is not None and pl[1] is not None and abs(C.PARK_LINE_TARGET_Y - pl[1]) < C.PARK_LINE_DEADBAND
@@ -1044,11 +1032,7 @@ class DriveNode(Node):
         if done or timeout or self.park_line_moved >= C.PARK_LINE_MAX_M:
             why = '맞음' if done else ('시간' if timeout else '거리 상한')
             top = '없음' if pl is None or pl[1] is None else f'{pl[1]:.3f}'
-            self.get_logger().warn(f'주차 앞뒤 마무리 끝 ({why}, 띠 위 끝 {top}, 앞뒤 {self.park_line_moved:.2f}m) '
-                                   f'→ {C.PARK_LINE_EXTRA_M:.2f}m 더 직진')
-            if C.PARK_LINE_EXTRA_M > 0:
-                self.park_extra_start = self.odom_m
-                return Twist()
+            self.get_logger().warn(f'주차 앞뒤 마무리 끝 ({why}, 띠 위 끝 {top}, 앞뒤 {self.park_line_moved:.2f}m) → PARKED')
             self.send_led('PARKED')       # 규정 11: D 가 전체 LED 점멸
             self.set_state(PARKED)
             return Twist()

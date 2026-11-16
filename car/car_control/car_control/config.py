@@ -639,10 +639,6 @@ PARK_LINE_ADJUST = True
 PARK_LINE_TARGET_Y = 0.94          # 띠 위 끝 (화면 높이 비율, 1 = 맨 아래)
 # 옆이동이 끝난 뒤에도 띠가 목표에 안 왔으면 그 자리에서 앞뒤로만 마저 맞춤 (15:17: 옆이동 중 선이 보인 시간이 0.8초뿐)
 PARK_LINE_FINAL_SEC = 2.0          # 최대 시간
-# 2026-11-16 사용자: 주차 5cm 더 앞으로 → 노란 띠로 맞춘 뒤(또는 띠를 못 봤어도) 이 거리만큼 더 직진하고 PARKED.
-#   띠 목표(PARK_LINE_TARGET_Y)를 내리면 띠가 화면 밖(차 밑)으로 나가 잴 수 없어서 거리로 더함
-PARK_LINE_EXTRA_M = 0.05
-PARK_LINE_EXTRA_SPEED = 0.1
 PARK_LINE_ROI_X = (0.0, 1.0)
 PARK_LINE_ROI_Y = (0.80, 1.0)      # 이보다 위의 노란 선(초록 구역 먼 쪽 테두리)은 안 봄
 PARK_LINE_MIN_FRAC = 0.10          # 한 줄에 노란 픽셀이 띠 폭의 이 비율 이상이어야 '선'
