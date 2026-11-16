@@ -379,9 +379,11 @@ class CarDetector:
         if ENTRY_CHECK and not self.entered and self.since is None and not self.arrived:
             car_like = False
         # 사람 거르기: 자동차보다 큰 변화(사람·그림자)는 자동차로 세지 않는다 (도착 판단에만. 떠났는지 볼 때는 안 씀)
-        if CAR_SHAPE_MAX is not None and car > CAR_SHAPE_MAX and not self.arrived:
+        too_big = CAR_SHAPE_MAX is not None and car > CAR_SHAPE_MAX and not self.arrived
+        if too_big:
             if car_like and now >= self._next_big_note:
-                print(f"[car_detect] 자동차 모습 {car:.0%} > 상한 {CAR_SHAPE_MAX:.0%} → 사람·그림자로 보고 무시", flush=True)
+                print(f"[car_detect] 자동차 모습 {car:.0%} > 상한 {CAR_SHAPE_MAX:.0%} → 사람·그림자로 보고 무시 "
+                      f"(전체 변화 {ratio:.0%}, 밝기 보정 x{self.gain:.2f}, 움직임 {motion:.1f})", flush=True)
                 self._next_big_note = now + 2.0      # 같은 글을 2초에 한 번만
             car_like = False
         if car_like:
@@ -398,7 +400,11 @@ class CarDetector:
         # 2026-11-16: big_change(25% 이상)일 때만 다시 기억하던 것을 '조금씩 따라가기(3%)로 못 고치는 변화'면 모두로 넓힘.
         #   16:41 실기: 바닥 20%가 달라진 채 가만히 있었는데 25% 미만이라 다시 기억도, 조금씩 따라가기도 안 돼서 착각이 계속 남음.
         #   오른쪽에서 '들어온' 덩어리(entered)·도착한 자동차(arrived)는 빼므로 진짜 자동차는 다시 기억하지 않는다.
-        if ratio >= BG_UPDATE_MAX_RATIO and not car_like and not self.arrived and not self.entered and motion < STILL_MOTION:
+        # 2026-11-16 저녁 실기: 밝기가 바뀌어 자동차 모습 63%가 1분 가까이 계속 '무시'만 됨 → 다시 기억을 안 함.
+        #   오른쪽부터 바뀌어 '들어옴'(entered)이 켜진 채라 아래 조건에서 빠졌기 때문. 그동안은 진짜 자동차가 와도
+        #   합쳐서 27%를 넘어 못 알아봄 → 자동차보다 큰 변화(too_big)는 '들어옴'이어도 가만히 있으면 다시 기억한다.
+        if (ratio >= BG_UPDATE_MAX_RATIO and not car_like and not self.arrived
+                and (not self.entered or too_big) and motion < STILL_MOTION):
             # 바뀌었는데 자동차는 아니고 화면이 가만히 있음 → 팔 자리가 조금 달라졌거나 밝기가 바뀐 것
             if self.still_since is None:
                 self.still_since = now
