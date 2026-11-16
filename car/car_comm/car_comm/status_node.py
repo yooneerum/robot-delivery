@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # 확장보드 부저로 상태를 소리로 알려 주기 (D 성완)
-# - 새로 인식하면 "삑" (표지판·신호등·화살표·횡단보도)
+# - 새로 인식하면 "띵-동" (표지판·신호등·화살표·횡단보도)
 # - 주차 완료(/led_cmd PARKED)면 짧은 멜로디
 # 시험 주행 때 노트북을 안 보고도 "방금 인식했구나"를 귀로 알 수 있게 하는 편의 기능.
 # 차 혼자 내는 소리라 원격 조종 금지(로봇 2)와 상관없고,
@@ -25,10 +25,15 @@ from car_comm.topics import T
 BUZZER_TOPIC = "/ros_robot_controller/set_buzzer"
 
 # 11-16 실기: 0.2초는 울리고 0.08초·0.05초는 안 울림 → 모든 소리를 0.2초 이상으로
-BEEP = (1900, 0.2)              # (높이 Hz, 길이 초). 실기 확인
+# 음 높이 (Hz). 높은 옥타브라 작은 부저에서도 또렷하게 들림
+DO, MI, SOL, HIGH_DO = 1047, 1319, 1568, 2093
 SAME_LABEL_COOLDOWN = 3.0       # 같은 인식은 3초 안에 다시 울리지 않음 (AI가 계속 같은 결과를 보내므로)
-PARK_MELODY = [(1047, 0.2), (1319, 0.2), (1568, 0.2), (2093, 0.4)]   # 도-미-솔-도
-                                # TODO: 실기 확인 필요 (높이가 다르게 들리는지)
+
+# 멜로디 = [(높이, 길이 초), ...]. 한 음은 0.2초 이상이어야 울림 (11-16 실기)
+SEEN_MELODY = [(SOL, 0.2), (HIGH_DO, 0.3)]                      # 인식: "띵-동" (짧게 올라감)
+PARK_MELODY = [(DO, 0.2), (MI, 0.2), (SOL, 0.2), (HIGH_DO, 0.3),
+               (SOL, 0.2), (HIGH_DO, 0.5)]                      # 주차 완료: 도-미-솔-도-솔-도 (축하 느낌)
+# TODO: 실기 확인 필요 (음 높이가 서로 다르게 들리는지, 듣기 좋은지)
 NO_BOARD_GRACE_SEC = 3.0        # 켜자마자는 보드 노드를 찾는 중이라 3초 기다린 뒤 경고
 
 
@@ -37,7 +42,7 @@ class StatusNode(Node):
         super().__init__("status_node")
         self.buzzer_pub = self.create_publisher(BuzzerState, BUZZER_TOPIC, 5)
 
-        # 인식 결과 4가지 → "삑"
+        # 인식 결과 4가지 → "띵-동"
         self.create_subscription(String, T['TOPIC_SIGN'], lambda m: self.on_seen(m.data), 10)
         self.create_subscription(String, T['TOPIC_TRAFFIC'], lambda m: self.on_seen(m.data), 10)
         self.create_subscription(String, T['TOPIC_ARROW'], lambda m: self.on_seen("ARROW " + m.data), 10)
@@ -72,7 +77,7 @@ class StatusNode(Node):
             self.last_beep[label] = now
             self.get_logger().info(f"인식: {label}")
             if not self.parked:          # 주차 멜로디를 끊지 않게
-                self.play([BEEP])
+                self.play(SEEN_MELODY)
 
     def play(self, notes):
         self.notes = list(notes)         # 새 소리가 앞 소리를 대신함
@@ -106,7 +111,7 @@ class StatusNode(Node):
     def shutdown(self):
         # 종료할 때: 남은 음만 버린다 (CLAUDE.md 11-4 안전 종료)
         # 11-16 실기: "높이 0, 길이 0" 명령은 소리를 끄지 못하고 오히려 계속 울림 → 보내지 않는다
-        # 모든 소리가 0.4초 이하라 저절로 멈춘다
+        # 멜로디의 음 하나하나가 0.5초 이하라 저절로 멈춘다
         self.notes = []
 
 
