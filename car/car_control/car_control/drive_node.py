@@ -487,7 +487,12 @@ class DriveNode(Node):
     def watch_strafe_park(self, obj, now):
         """옆이동 중: 가까이(크게) 보이는 park 상자의 가로 위치를 기억 (멀리 건너편 표지판·배경은 높이로 거름)."""
         xr, hr = self.box_ratio(obj)
-        if obj.score < C.PARK_STRAFE_MIN_SCORE or hr < C.PARK_STRAFE_MIN_H:
+        ok = obj.score >= C.PARK_STRAFE_MIN_SCORE and hr >= C.PARK_STRAFE_MIN_H
+        # 2026-11-16 분석: 옆이동이 '표지판을 못 봐서 0.50m' 로 끝남 → 어떤 상자가 왜 빠졌는지 남김
+        self.get_logger().info(f'[옆이동 표지판] park x={xr:.2f} h={hr:.3f} 점수 {obj.score:.2f} → '
+                               f'{"씀" if ok else f"안 씀 (h < {C.PARK_STRAFE_MIN_H} 또는 점수 < {C.PARK_STRAFE_MIN_SCORE})"}',
+                               throttle_duration_sec=0.2)
+        if not ok:
             return
         prev = self.park_strafe_seen
         if prev is not None and now - prev[0] <= 0.05 and prev[1] <= xr:
@@ -602,6 +607,7 @@ class DriveNode(Node):
     def request_start(self, source):
         if self.state == WAIT_START:
             self.get_logger().warn(f'===== 출발 ({source}) → 먼저 신호등 확인 =====')
+            self.start_pressed_t = time.monotonic()   # 규정 2(출발 신호 뒤 10초 안에 움직이기) 확인용 (publish_cmd 에서 첫 움직임 기록)
             # 차선 추종 준비(왼쪽 선만 잡기·천천히 직진)는 실제로 DRIVE 에 들어갈 때 (set_state)
             self.start_lane_pending = True
             self.set_state(START_CHECK)
@@ -1540,6 +1546,12 @@ class DriveNode(Node):
         vy = ramp(py, vy, C.ACCEL_LINEAR, C.DECEL_LINEAR, dt)
         wz = ramp(pw, wz, C.ACCEL_ANGULAR, C.DECEL_ANGULAR, dt)
         self.cmd_prev = (vx, vy, wz)
+        if getattr(self, 'start_pressed_t', None) is not None and abs(vx) > 0.01:
+            # 2026-11-16 분석 요청: KEY1 뒤 첫 움직임까지 걸린 시간 (출발 자리 빨간불이면 신호 대기 시간 포함)
+            took = now - self.start_pressed_t
+            log = self.get_logger().warn if took > 10.0 else self.get_logger().info
+            log(f'[출발 시간] 출발 스위치 뒤 {took:.1f}초 만에 첫 움직임 (규정 2: 10초 안. 출발 자리 빨간불 대기 포함)')
+            self.start_pressed_t = None
         # 간 거리·돈 각도 (보낸 명령 기준 추정. 엔코더·IMU 를 읽게 되면 여기서 바꿈)
         self.odom.integrate(vx, vy, wz, dt, now)
         out = Twist()                     # 받은 twist 는 last_lane_twist 등으로 다시 쓰이므로 고치지 않음
