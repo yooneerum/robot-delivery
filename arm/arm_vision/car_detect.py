@@ -90,6 +90,15 @@ DETECT_VIEW_PORT = 8081   # 화면 주소 http://localhost:8081  (None 이면 �
 DETECT_VIEW_SEC = 0.2     # 화면을 몇 초마다 새로 그릴지 (자주 그리면 Pi 가 바빠져 감지가 늦어질 수 있음)
 STANDALONE_VIEW = False   # car_detect.py --camera 로 직접 켤 때는 자기 화면(8080)이 있으니 이 화면은 안 띄움
 
+# ===== 도착 증거 남기기 (2026-11-16 추가): '자동차가 화면에 없는데 도착' 원인 찾기 =====
+# 실기: 차가 안 보이는데 '자동차 도착 (자동차 모습 33%, 전체 변화 56%, 반쪽 공 안 보임)' → 자동차가 엉뚱한 곳에서 멈춤.
+# 도착이라고 판단한 순간 판단 숫자를 한 줄로 찍고, 사진 3장을 snapshots/ 에 저장한다 (저장소에는 안 올라감, .gitignore)
+#   arrive_*  : 도착 순간 (바뀐 곳 빨강·앞쪽 끝 보라 선·숫자)
+#   start_*   : '자동차 같음'이 처음 시작된 사진 (무엇 때문에 시작됐는지)
+#   empty_*   : 그때 쓰던 빈 도로 기준 사진 (흑백)
+# 사진 저장은 한 번에 0.1초 안쪽이라 정지 요청이 거의 안 늦어진다. 문제 생기면 False 로 끈다
+SAVE_ARRIVAL = True
+
 # ===== 반쪽 공 확인 설정 (자동차가 들어오면 바구니 안 반쪽 공이 카메라에 보임) =====
 CAR_SAT_MAX = 70           # 진하기(S)가 이보다 작으면 "색 없는 점"(검정·회색·은색) → 자동차 모습으로 셈 (손 S 96~117은 빠짐)  # TODO: 실기 확인 필요
 CAR_SOLID_PX = 25           # 이 크기(픽셀)보다 가는 변화는 지움: 팔이 살짝 옮겨지면 트랙 선 가장자리가 가는 띠로 바뀜 (자동차는 넓적한 덩어리)  # TODO: 실기 확인 필요
@@ -98,6 +107,13 @@ CAR_SHAPE_RATIO = 0.07     # 자동차 모습(색 없는 넓적한 변화)이 �
                            # → 7%로 낮춤 (그림자는 오른쪽 진입 확인 ENTRY_CHECK가 거름)  # TODO: 대회장에서 다시 확인
 CAR_KEEP_FACTOR = 0.75     # "자동차 같음"이 한 번 시작되면 기준의 75%(7%→약 5%)까지 떨어져도 계속 자동차로 봄
                            # (2026-11-10 실측: 자동차 모습이 12.0~12.9%로 기준 근처를 오가서 확인이 계속 처음부터 → 도착까지 3.6초)
+# 사람 거르기 (2026-11-16 추가): 자동차보다 큰 변화는 자동차가 아니라고 본다
+#   실기 11-16: 차가 화면에 없는데 자동차 모습 33%(전체 56%)로 도착 → 차를 따라 걷는 사람·그림자로 추정
+#   (검은 바지·그림자는 색이 없고, 자동차처럼 오른쪽에서 들어와서 다른 거름망을 다 통과함)
+#   자동차 실측: 자동차만 7~10%(11-10), 상차 자리 도착 때 20%(11-16) → 그 사이 27%를 넘으면 사람·그림자로 봄
+#   주의: 자동차 옆에 사람이 같이 서 있으면 합쳐서 넘어 자동차도 못 알아봄 → 대회 때 팔 카메라 근처에 서지 않기
+#   도착 기록([car_detect] 도착 판단)의 '자동차 모습' 값을 보고 조정한다. 문제 생기면 None 으로 끄면 예전과 같음
+CAR_SHAPE_MAX = 0.27       # TODO: 실기 확인 필요 (진짜 자동차 최댓값보다 크게, 사람보다 작게)
 CHECK_BALL = False         # True면 반쪽 공이 꼭 보여야 도착 (예전 방식). False면 자동차 모습(색 없는 변화)만으로도 도착
 CAR_BALL_MIN_AREA_PX = 1500  # 공 덩어리가 이 넓이(픽셀) 이상이어야 함 (A와 같은 값: 자동차 빨간 LED 거르기)  # TODO: 실기 확인 필요
 CAR_RED_S_MIN = 145        # 빨간 덩어리는 가운데 진하기(S)가 이 이상이어야 공. 2026-11-09 실측: 빨간 공 178, 손 98~117 → 중간값  # TODO: 경기장 조명에서 다시 확인
@@ -239,6 +255,9 @@ class CarDetector:
         self._view = None           # 감지 화면 (DETECT_VIEW_PORT, 처음 필요할 때 켬)
         self._view_failed = False   # 감지 화면을 못 켰으면 다시 시도하지 않음 (감지는 계속)
         self._next_view = 0.0       # 다음에 화면을 그릴 시각
+        self.learned_at = None      # 빈 도로를 마지막으로 기억한 시각 (도착 기록용)
+        self._start_frame = None    # '자동차 같음'이 처음 시작된 사진 (도착 기록용)
+        self._next_big_note = 0.0   # '사람·그림자로 보고 무시' 글을 다음에 찍을 수 있는 시각
 
     def _push_view(self, frame, car, now):
         """감지 화면에 지금 판단을 그려 보낸다 (DETECT_VIEW_SEC 마다). 실패해도 감지에는 영향 없음."""
@@ -260,6 +279,7 @@ class CarDetector:
         grays = [to_gray(f).astype(np.float32) for f in frames]
         self.background = np.mean(grays, axis=0)
         self.streak, self.since, self.arrived = 0, None, False
+        self.learned_at = time.time()
 
     def _gray(self, frame):
         """비교용 흑백 사진. BRIGHT_FIX면 카메라 자동 밝기로 바뀐 만큼 되돌린다 (기준 영역 밝기를 빈 도로와 맞춤)."""
@@ -358,30 +378,61 @@ class CarDetector:
         self.right_empty = self.right_ratio < ENTRY_MIN_RIGHT
         if ENTRY_CHECK and not self.entered and self.since is None and not self.arrived:
             car_like = False
+        # 사람 거르기: 자동차보다 큰 변화(사람·그림자)는 자동차로 세지 않는다 (도착 판단에만. 떠났는지 볼 때는 안 씀)
+        if CAR_SHAPE_MAX is not None and car > CAR_SHAPE_MAX and not self.arrived:
+            if car_like and now >= self._next_big_note:
+                print(f"[car_detect] 자동차 모습 {car:.0%} > 상한 {CAR_SHAPE_MAX:.0%} → 사람·그림자로 보고 무시", flush=True)
+                self._next_big_note = now + 2.0      # 같은 글을 2초에 한 번만
+            car_like = False
         if car_like:
             self.streak += 1
             if self.since is None:
                 self.since = now         # "자동차 같음"이 시작된 시각 기억
+                if SAVE_ARRIVAL:
+                    self._start_frame = frame.copy()   # 무엇 때문에 시작됐는지 도착 때 같이 저장
         else:
             self.streak, self.since = 0, None   # 한 장이라도 끊기면 처음부터 다시 셈
         if ratio < BG_UPDATE_MAX_RATIO:
             # 거의 안 바뀌었을 때만 기준 사진을 아주 조금씩 새 사진에 맞춤 (조명이 서서히 바뀌는 것 따라가기)
             cv2.accumulateWeighted(gray, self.background, BG_UPDATE_RATE)
-        if big_change and not car_like and not self.arrived and not self.entered and motion < STILL_MOTION:
-            # 바뀌었는데 공은 없고 화면이 가만히 있음 → 팔 자리가 조금 달라졌거나 밝기가 바뀐 것
+        # 2026-11-16: big_change(25% 이상)일 때만 다시 기억하던 것을 '조금씩 따라가기(3%)로 못 고치는 변화'면 모두로 넓힘.
+        #   16:41 실기: 바닥 20%가 달라진 채 가만히 있었는데 25% 미만이라 다시 기억도, 조금씩 따라가기도 안 돼서 착각이 계속 남음.
+        #   오른쪽에서 '들어온' 덩어리(entered)·도착한 자동차(arrived)는 빼므로 진짜 자동차는 다시 기억하지 않는다.
+        if ratio >= BG_UPDATE_MAX_RATIO and not car_like and not self.arrived and not self.entered and motion < STILL_MOTION:
+            # 바뀌었는데 자동차는 아니고 화면이 가만히 있음 → 팔 자리가 조금 달라졌거나 밝기가 바뀐 것
             if self.still_since is None:
                 self.still_since = now
             elif now - self.still_since >= RELEARN_SEC:
                 self.background = gray.copy()        # 지금 화면을 빈 도로로 다시 기억
                 self.still_since = None
                 self.relearned += 1
+                print(f"[car_detect] 바뀐 채 {RELEARN_SEC:.0f}초 가만히 있음 (전체 변화 {ratio:.0%}) "
+                      f"→ 지금 화면을 빈 도로로 다시 기억 ({self.relearned}번째)", flush=True)
         else:
             self.still_since = None
         past_line = STOP_LINE_X is None or (self.front_x is not None and self.front_x <= STOP_LINE_X)
-        if self.since is not None and now - self.since >= CONFIRM_SEC and past_line:
+        if self.since is not None and now - self.since >= CONFIRM_SEC and past_line and not self.arrived:
             self.arrived = True
+            if SAVE_ARRIVAL:
+                self._record_arrival(frame, car, now)   # 도착 순간 판단 숫자·사진 (착각 원인 찾기)
         self._push_view(frame, car, now)             # 감지 화면 (arm-auto 중에도 보이게)
         return self.arrived, car
+
+    def _record_arrival(self, frame, car, now):
+        """도착이라고 판단한 순간의 숫자를 한 줄로 찍고 사진 3장을 저장한다. 실패해도 감지에는 영향 없음."""
+        try:
+            ok = self.learned_at is not None and now >= self.learned_at   # 시험에서 가짜 시각을 쓰면 '?'
+            since_learn = f"{now - self.learned_at:.1f}초" if ok else "?"
+            print(f"[car_detect] 도착 판단: 자동차 모습 {car:.0%} (기준 {CAR_SHAPE_RATIO:.0%}), 전체 변화 {self.all_ratio:.0%}, "
+                  f"밝기 보정 x{self.gain:.2f}, 앞쪽 끝 {self.front_x}px (정지선 {STOP_LINE_X}), "
+                  f"오른쪽 입구 {self.right_ratio:.0%}, 확인 {self.held_sec(now):.1f}초, "
+                  f"빈 도로 기억 뒤 {since_learn}, 다시 기억 {self.relearned}번", flush=True)
+            save_snapshot(draw_status(frame, self, car, True, now), "arrive")
+            if self._start_frame is not None:
+                save_snapshot(self._start_frame, "start")
+            save_snapshot(np.clip(self.background, 0, 255).astype(np.uint8), "empty")
+        except Exception as e:
+            print(f"[car_detect] 도착 기록 저장 실패 ({e}). 감지는 그대로 계속합니다", flush=True)
 
     def present(self, frame):
         """지금 이 사진에 자동차가 있어 보이는지만 본다 (시간 확인 없음, 기준 사진도 안 바꿈).
@@ -408,7 +459,11 @@ class CarDetector:
         """자동차가 떠난 뒤 다음 자동차를 기다릴 때 쓴다 (기준 사진은 그대로)."""
         self.streak, self.since, self.arrived = 0, None, False
         self.camera_moving, self.settle_since = False, None
-        self.entered, self.right_empty = False, True
+        self.entered = False
+        # right_empty 는 그대로 둔다 (2026-11-16 고침, 연주님 분석): 예전에는 True("오른쪽 입구는 비어 있었다")로
+        # 가정해서, 착각으로 정지 요청 → 10초 답 없음 → reset() 뒤 오른쪽에 가만히 있던 착각 덩어리를
+        # '방금 들어온 자동차'로 보고 0.5초 만에 또 도착 → 껐다 켜기 전까지 무한 반복 (16:41 실기).
+        # 마지막으로 본 화면 그대로 두면, 입구가 한 번 비었다가 새로 들어와야만 '들어옴'이 된다.
 
 
 def draw_changes(frame, mask, ball=None):
