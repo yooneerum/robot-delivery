@@ -662,7 +662,7 @@ class DriveNode(Node):
         if pending is not None and time.monotonic() - pending[0] <= C.ARROW_PENDING_SEC:
             self.get_logger().warn(f'상차 중 받은 바닥 화살표 {pending[1]} → 출발하며 적용')
             self.sign_last_time['arrow:' + pending[1]] = time.monotonic()   # 곧 다시 오는 같은 화살표로 두 번 켜지 않게
-            self.apply_arrow(pending[1], maneuver=C.ARROW_MANEUVER_AFTER_LOAD)
+            self.apply_arrow(pending[1], maneuver=C.ARROW_MANEUVER_AFTER_LOAD, lead_m=C.ARROW_LEAD_AFTER_LOAD_M)
 
     def on_crosswalk(self, msg):
         # 규정 6: 교차로 앞 횡단보도만 True 로 온다고 보고 멈춘다 (구분은 인식 쪽 담당)
@@ -1134,7 +1134,7 @@ class DriveNode(Node):
             return
         self.apply_arrow(arrow)
 
-    def apply_arrow(self, arrow, maneuver=None):
+    def apply_arrow(self, arrow, maneuver=None, lead_m=None):
         # 규정 7: 노란 LED 점멸(D) → 그 방향으로 주행
         # D 의 인식은 화살표를 지나기 몇 초 전에 보내므로, LED 는 바로 켜고
         # ARROW_LEAD_M 만큼 직진한 뒤 회전한다 (점멸 → 회전 순서도 함께 지켜짐)
@@ -1164,7 +1164,10 @@ class DriveNode(Node):
         # 속도 올리기 (2026-11-11): /car/arrow 가 늦게 오는 동안 차선 속도로 더 간 만큼 직진에서 뺌 (0.1 이면 그대로 0.70m)
         # 2026-11-16: 늦음 보정은 실제로 달리던 속도(미리 감속 0.3 등, 보낸 명령)로
         v_now = max(0.0, self.cmd_prev[0])
-        lead = max(0.0, C.ARROW_LEAD_M - (v_now - C.SPEED_REF) * C.ARROW_LATENCY_SEC)
+        if lead_m is None:
+            lead = max(0.0, C.ARROW_LEAD_M - (v_now - C.SPEED_REF) * C.ARROW_LATENCY_SEC)
+        else:
+            lead = lead_m                 # 상차 자리에서 출발 (서 있다 출발이라 늦음 보정 없음)
         self.get_logger().warn(f'바닥 화살표 {arrow} → {lead:.2f}m 직진(화살표 위) 후 제자리 '
                                f'{C.ARROW_SPIN_ANGLE * 57.3:.0f}° 회전 (달리던 속도 {v_now:.2f})')
         self.clear_curve_led()
