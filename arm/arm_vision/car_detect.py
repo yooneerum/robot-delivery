@@ -151,6 +151,12 @@ LOAD_SIM_SEC = 3.0         # --result 시험: 자동차가 멈춘 뒤 결과를 
 # 자동차는 화면 오른쪽 → 왼쪽으로 들어온다. 앞쪽 끝(왼쪽 끝)이 STOP_LINE_X보다 왼쪽에 와야 도착 자리로 본다.
 # 재는 법: 대기 자세에서 자동차를 "여기서 멈추면 좋겠다"는 자리보다 조금 앞에 두고(멈추는 데 밀리는 거리만큼),
 #          --camera 화면/터미널의 "앞쪽 끝 x" 값을 여기에 넣는다.
+# 앞쪽 끝 아래 한계 (2026-11-16 저녁 실기 기록으로 추가): 정지선 검사가 '앞쪽 끝 ≤ 287px'만 봐서 0px도 통과했음
+#   진짜 자동차 도착 때 앞쪽 끝: 253·271·269·269px (18:11·18:41·18:51·19:03, 정지선을 막 넘은 자리)
+#   착각 도착 때 앞쪽 끝: 0·0·0·0px (18:05·18:12·18:27·20:13, 밝기 보정 x0.60~0.92 = 화면 왼쪽 끝까지 한꺼번에 바뀜)
+#   자동차는 오른쪽에서 들어와 정지선을 넘는 순간 도착하므로, 그 순간 앞쪽 끝이 왼쪽 끝에 있을 수 없다
+#   → 앞쪽 끝이 STOP_LINE_MIN_X ~ STOP_LINE_X 사이일 때만 도착. None 이면 끔 (예전과 같음)
+STOP_LINE_MIN_X = 150      # TODO: 실기 확인 필요 (진짜 253~271px 보다 넉넉히 왼쪽, 착각 0px 보다 오른쪽)
 STOP_LINE_X = 287          # 정지선 x 픽셀 (None이면 끔). 2026-11-10 실측: 팔 정면 좋은 자리에서 앞쪽 끝 267px
                            # + 밀리는 거리 임시 20px. 자동차가 달릴 수 있게 되면 --stop의 slid 값으로 다시 정함  # TODO: slid 실측
 # ===== 오른쪽 진입 확인 (2026-11-10 추가): 그림자 거르기 =====
@@ -267,6 +273,7 @@ class CarDetector:
         self.learned_at = None      # 빈 도로를 마지막으로 기억한 시각 (도착 기록용)
         self._start_frame = None    # '자동차 같음'이 처음 시작된 사진 (도착 기록용)
         self._next_big_note = 0.0
+        self._next_left_note = 0.0  # '앞쪽 끝 너무 왼쪽' 글을 다음에 찍을 수 있는 시각
         self._stuck_x = None        # car? 동안 앞쪽 끝 기준 위치 (안 움직이면 잔상)
         self._stuck_since = None   # '사람·그림자로 보고 무시' 글을 다음에 찍을 수 있는 시각
 
@@ -441,6 +448,14 @@ class CarDetector:
         else:
             self._stuck_x = self._stuck_since = None
         past_line = STOP_LINE_X is None or (self.front_x is not None and self.front_x <= STOP_LINE_X)
+        if (past_line and STOP_LINE_MIN_X is not None and self.front_x is not None
+                and self.front_x < STOP_LINE_MIN_X and self.since is not None and not self.arrived):
+            # 정지선 넘었는데 앞쪽 끝이 너무 왼쪽(0px 등) = 화면 왼쪽 끝까지 바뀜 → 자동차가 아님 (밝기 변화 등)
+            past_line = False
+            if now >= self._next_left_note:
+                print(f"[car_detect] 앞쪽 끝 {self.front_x}px < {STOP_LINE_MIN_X}px (화면 왼쪽까지 바뀜, 자동차 모습 {car:.0%}, "
+                      f"밝기 보정 x{self.gain:.2f}) → 자동차 아님, 도착으로 안 봄", flush=True)
+                self._next_left_note = now + 2.0
         if self.since is not None and now - self.since >= CONFIRM_SEC and past_line and not self.arrived:
             self.arrived = True
             if SAVE_ARRIVAL:
