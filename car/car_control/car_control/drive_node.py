@@ -160,6 +160,7 @@ class DriveNode(Node):
         self.crosswalk_after_light = False  # 출발 확인·출발 자리 신호 대기 중 받은 횡단보도 신호 → 출발하면 다가가 섬
         self.last_green_time = -1e9       # 마지막으로 초록불에 출발한 시각
         self.crosswalk_stops = 0          # 횡단보도 정지 횟수 (상차 구간 판단, in_load_zone)
+        self.arm_listen = not C.ARM_LISTEN_AFTER_GO   # 로봇팔 정지 요청을 받기 시작했는지 (첫 직진 표지판 뒤)
         self.turn_right_count = 0         # lane_x > LANE_TURN_RIGHT_X 연속 프레임 수
         self.curve_hold_count = 0         # lane_x > 목표 + RIGHT_CURVE_HOLD_MARGIN 연속 프레임 수 (커브 앞 직진 구간)
         self.lane_lost = False            # 마지막으로 처리한 프레임에서 차선을 못 찾았는지
@@ -230,6 +231,9 @@ class DriveNode(Node):
             self.get_logger().info(f'{self.state} -> {new_state}')
             if new_state == CROSSWALK_STOP:
                 self.crosswalk_stops += 1
+                if (C.ARM_LISTEN_AFTER_CROSSWALKS > 0 and not self.arm_listen
+                        and self.crosswalk_stops >= C.ARM_LISTEN_AFTER_CROSSWALKS):
+                    self.enable_arm_listen(f'(직진 표지판 못 봄) 횡단보도 정지 {self.crosswalk_stops}번째')
                 if C.LANE_LOAD_SETPOINT_X > 0 and not self.loaded_done and self.crosswalk_stops == C.LOAD_ZONE_AFTER_CROSSWALKS:
                     self.get_logger().warn(f'횡단보도 정지 {self.crosswalk_stops}번째 → 상차 구간: 노란 선 목표 '
                                            f'{C.LANE_LOAD_SETPOINT_X} (왼쪽 선 가까이)')
@@ -379,6 +383,8 @@ class DriveNode(Node):
                 self.watch_approach_park(obj, now)
             elif obj.class_name == 'park' and self.park_seek and self.state in (DRIVE, CROSSWALK_APPROACH):
                 self.seek_park(obj, now)
+            if obj.class_name == 'go' and obj.score >= C.ARM_LISTEN_GO_MIN_SCORE and not self.arm_listen:
+                self.enable_arm_listen(f'직진 표지판 go 상자 {obj.score:.2f}')
             if (C.ARROW_PRESLOW and obj.class_name == 'turn_right' and obj.score >= C.ARROW_PRESLOW_MIN_SCORE
                     and self.state == DRIVE and self.arrow_led_off_odom is None):
                 img_h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
@@ -579,7 +585,17 @@ class DriveNode(Node):
             self.start_lane_pending = True
             self.set_state(START_CHECK)
 
+    def enable_arm_listen(self, reason):
+        """로봇팔 정지 요청 받기 시작 (첫 직진 표지판을 봤거나 안전장치)."""
+        if not self.arm_listen and not self.loaded_done:
+            self.get_logger().warn(f'{reason} → 이제 로봇팔 정지 요청 받음')
+        self.arm_listen = True
+
     def on_stop_request(self, _msg):
+        if not self.arm_listen:
+            # 2026-11-16 사용자: 상차 구역 전에 잘못 온 정지 요청으로 서지 않게, 첫 직진 표지판을 보기 전에는 무시
+            self.get_logger().warn('직진 표지판을 보기 전이라 로봇팔 정지 요청 무시', throttle_duration_sec=2.0)
+            return
         if self.state in (WAIT_START, PARKED) or self.loaded_done:
             self.get_logger().warn(f'stop_request 무시 (state={self.state}, loaded_done={self.loaded_done})')
             return
@@ -771,6 +787,8 @@ class DriveNode(Node):
     def on_sign(self, msg):
         sign = msg.data.strip().upper()
         now = time.monotonic()
+        if sign == 'STRAIGHT':
+            self.enable_arm_listen('직진 표지판 /car/sign STRAIGHT')   # 동작을 하든 안 하든 (횡단보도 정지 중에 와도)
         if sign == 'PARKING' and self.state in (DRIVE, CROSSWALK_APPROACH) and self._sign_ready('sign:' + sign):
             # 주차가 최종 목적지: 횡단보도에 다가가는 중이어도 주차 표지판 쪽으로 (신호 대기·상차·회전 중에는 안 끊음)
             self.start_park_approach()

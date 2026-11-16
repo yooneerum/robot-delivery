@@ -441,6 +441,14 @@ CMD_CONFLICT_CHECK_SEC = 2.0
 #   로봇팔 로그는 끝까지 '자동차를 찾는 중' = 두 Pi 의 ROS 2 가 서로를 못 찾음). /arm/stop_request 를 보내는 쪽이 안 보이면
 #   로그 경고 + 결과 영상 'ARM?' (상차 전에만). 주행 동작은 바꾸지 않음
 ARM_LINK_CHECK = True
+# 상차 정지 요청 받기 시작 시점 (2026-11-16 사용자): 로봇팔 정지 요청을 너무 일찍(상차 구역 전에) 받아 엉뚱한 곳에 서는 일이 있음
+#   → 첫 직진 표지판(go)을 보기 전에는 /arm/stop_request 무시 (코스: … → 횡단보도 + 직진 표지판 → 상차)
+#   '봄' = 브리지 /car/sign STRAIGHT 를 받음(어느 상태든) 또는 yolov5 go 상자 점수 ≥ ARM_LISTEN_GO_MIN_SCORE
+#   안전장치: go 를 끝내 못 봐도 횡단보도 정지가 ARM_LISTEN_AFTER_CROSSWALKS 번 끝나면 받기 시작 (상차 구간과 같은 기준, 0 이면 끔)
+#   (14:41 주행: 상차 앞 직진 표지판 /car/sign 이 횡단보도 정지 중에 와서 동작은 안 했음 → 상태와 상관없이 '봤음'으로 침)
+ARM_LISTEN_AFTER_GO = True
+ARM_LISTEN_GO_MIN_SCORE = 0.8
+ARM_LISTEN_AFTER_CROSSWALKS = 2
 STOP_SIGN_SEC = 2.0           # TODO: STOP 표지판 동작 팀 확인 필요
 
 # ===== 방향 전환 (규정 7, 8) — 트랙 모양을 모르므로 시간 기반 임시값 =====
