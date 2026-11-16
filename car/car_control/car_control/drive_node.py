@@ -179,6 +179,7 @@ class DriveNode(Node):
         self.light_stop_at_start = False  # 지금 신호 대기가 출발 자리(START_CHECK)에서 시작됐는지 (횡단보도 앞이 아님)
         self.crosswalk_after_light = False  # 출발 확인·출발 자리 신호 대기 중 받은 횡단보도 신호 → 출발하면 다가가 섬
         self.last_green_time = -1e9       # 마지막으로 초록불에 출발한 시각
+        self.departed = False             # 출발 자리를 떠났는지 (TRAFFIC_AFTER_START = False 면 그 뒤 신호등 무시)
         self.crosswalk_stops = 0          # 횡단보도 정지 횟수 (상차 구간 판단, in_load_zone)
         self.arm_listen = not C.ARM_LISTEN_AFTER_GO   # 로봇팔 정지 요청을 받기 시작했는지 (첫 직진 표지판 뒤)
         self.turn_right_count = 0         # lane_x > LANE_TURN_RIGHT_X 연속 프레임 수
@@ -684,6 +685,10 @@ class DriveNode(Node):
 
     def on_traffic(self, msg):
         color = msg.data.strip().upper()
+        if self.departed and not C.TRAFFIC_AFTER_START:
+            # 2026-11-16 사용자: 출발한 뒤에는 신호등 무시 (다른 길의 먼 빨간불로 20초 섰음)
+            self.get_logger().info(f'출발 뒤라 신호 {color} 무시', throttle_duration_sec=5.0)
+            return
         if self.state in (MANEUVER, SIGN_ALIGN, PARK_APPROACH, PARK_STRAFE, PARK_LINE, PARKED):
             # 회전 중 화면을 스쳐 간 신호등은 이 길의 신호가 아님 (2026-11-10 우회전 중 빨간불 인식).
             # 기억도 하지 않는다: 남겨 두면 회전 뒤 횡단보도 정지 끝에 RED 로 보고 신호 대기에 들어감
@@ -769,6 +774,8 @@ class DriveNode(Node):
 
     def leave_start(self, now):
         """출발 자리(START_CHECK·출발 자리 신호 대기)에서 출발. 그동안 받은 횡단보도 신호가 있으면 바로 다가가기."""
+        self.departed = True              # 이제부터 신호등 무시 (TRAFFIC_AFTER_START)
+        self.last_traffic = 'GREEN'       # 출발 전 RED 기억이 남아 주행 중 신호 대기로 들어가지 않게
         if self.crosswalk_after_light:
             self.crosswalk_after_light = False
             self.get_logger().warn('출발 전에 받은 횡단보도 신호 → 다가가 정지')
@@ -1177,8 +1184,8 @@ class DriveNode(Node):
         if now - self.last_cmd_check >= C.CMD_CONFLICT_CHECK_SEC:
             self.check_cmd_publishers(now)
 
-        if C.TL_COLOR_DETECT and self.state in (WAIT_START, START_CHECK, DRIVE, CROSSWALK_APPROACH,
-                                                CROSSWALK_STOP, TRAFFIC_STOP):
+        if C.TL_COLOR_DETECT and (C.TRAFFIC_AFTER_START or not self.departed) and self.state in (
+                WAIT_START, START_CHECK, DRIVE, CROSSWALK_APPROACH, CROSSWALK_STOP, TRAFFIC_STOP):
             # 신호등 불빛 색 검출 (상태가 바뀔 수 있음: RED → 다가가기/정지, 초록 → 출발)
             self.update_lamps(now)
 
@@ -1548,6 +1555,8 @@ class DriveNode(Node):
                                     -k * C.PID_OUTPUT_LIMIT, k * C.PID_OUTPUT_LIMIT)
             if self.arrow_led_off_odom is not None:
                 self.arrow_settle = self.arrow_settle + 1 if abs(lane_x - setpoint) <= C.ARROW_SETTLE_PX else 0
+                # 2026-11-16 21:13: 목표 60 → 105 로 바뀌며 왼쪽(벽)으로 먼저 꺾어 선을 놓치던 것 → 왼쪽은 조금만
+                twist.angular.z = min(twist.angular.z, k * C.ARROW_MAX_LEFT)
                 if self.arrow_turned() >= C.ARROW_MAX_TURN:
                     # 2026-11-16: 이미 110° 넘게 돎 → 더 오른쪽으로 꺾지 않음. 처음 닿을 때 잡고 있던 선을 버리고 바깥 선부터 다시
                     if not self.arrow_cap_hit:
