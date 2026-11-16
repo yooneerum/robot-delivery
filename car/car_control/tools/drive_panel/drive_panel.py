@@ -406,9 +406,20 @@ def do_check(job):
     step(job, 'git', git('status', '--short', '--branch'))
 
 
-def branches():
+def branches(fetch=True):
+    """GitHub 에서 브랜치 목록을 먼저 새로 받는다 (11-16: 새 브랜치가 목록에 안 나옴).
+    받기에 실패해도(배포 키 없음 등) Pi 에 있는 목록은 보여 준다."""
+    note = ''
+    if fetch:
+        try:
+            r = subprocess.run(git('fetch', '--prune', 'origin'), capture_output=True, text=True, timeout=30)
+            if r.returncode != 0:
+                note = 'GitHub 에서 못 받아 Pi 에 있던 목록이에요' + ('' if DEPLOY_KEY.exists() else ' (배포 키 없음)')
+        except subprocess.TimeoutExpired:
+            note = 'GitHub 응답이 늦어 Pi 에 있던 목록이에요'
     out = run_quiet(git('branch', '-r', '--format', '%(refname:short)'))
-    return sorted({b.removeprefix('origin/') for b in out.split() if b.startswith('origin/') and b != 'origin/HEAD'})
+    names = sorted({b.removeprefix('origin/') for b in out.split() if b.startswith('origin/') and b != 'origin/HEAD'})
+    return names, note
 
 
 def runs_list():
@@ -491,7 +502,8 @@ class Handler(BaseHTTPRequestHandler):
                            'n': len(RUN.log), 'lines': RUN.log[ls:]}
             return self.send(200, {'job': job, 'run': run, 'git': git_state(), 'container': CTR['name']})
         if u.path == '/api/branches':
-            return self.send(200, {'branches': branches(), 'current': git_state()['branch']})
+            names, note = branches()
+            return self.send(200, {'branches': names, 'note': note, 'current': git_state()['branch']})
         if u.path == '/api/runs':
             return self.send(200, runs_list())
         if u.path == '/api/bundle':

@@ -163,6 +163,7 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);margin:0}
     <details id="optBox">
       <summary>주행 설정</summary>
       <div class="opts">
+        <div class="head"><span class="hint" id="brNote">브랜치 목록</span><button type="button" id="brRefresh" style="font-size:14px;padding:6px 12px">↻ 브랜치 새로 받기</button></div>
         <label class="f">Pi 브랜치
           <select id="base"></select></label>
         <label class="f">같이 시험할 브랜치 <span class="hint" style="font-weight:400;font-size:14px">커밋하지 않고 잠깐 합쳐요</span>
@@ -241,15 +242,20 @@ $('onlyImp').checked = ls.get('onlyImp', '0') === '1';
 $('onlyImp').onchange = () => { ls.set('onlyImp', $('onlyImp').checked ? '1' : '0'); redrawLog(); };
 
 async function loadBranches() {
+  $('brRefresh').disabled = true; $('brNote').textContent = 'GitHub에서 브랜치 받는 중…';
   try {
-    const { branches, current } = await api('/api/branches');
+    const { branches, current, note } = await api('/api/branches');
+    $('brNote').textContent = note || `브랜치 ${branches.length}개 · ${new Date().toTimeString().slice(0, 5)} 기준`;
     $('base').innerHTML = branches.map(b => `<option${b === current ? ' selected' : ''}>${esc(b)}</option>`).join('');
     if (!branches.includes(current)) $('base').insertAdjacentHTML('afterbegin', `<option selected>${esc(current)}</option>`);
     const keep = ls.get('test', '');
     $('test').innerHTML = '<option value="">없음</option>' + branches.filter(b => b !== current).map(b => `<option${b === keep ? ' selected' : ''}>${esc(b)}</option>`).join('');
-  } catch {}
+  } catch (e) { if (e.message !== 'pin') $('brNote').textContent = '브랜치 목록을 못 받았어요: ' + e.message; }
+  finally { $('brRefresh').disabled = false; }
 }
 $('test').onchange = () => ls.set('test', $('test').value);
+$('brRefresh').onclick = loadBranches;
+$('optBox').addEventListener('toggle', () => { if ($('optBox').open) loadBranches(); });   // 설정을 열 때마다 새로
 
 /* ---- 버튼 ---- */
 async function act(name, body = {}) {
@@ -307,6 +313,8 @@ async function poll() {
     $('jobState').className = 'pill ' + (j.state === 'failed' ? 'warn' : j.state === 'done' ? 'ok' : '');
   }
   const busy = j && j.state === 'running';
+  if (j && !busy && wasBusy) loadBranches();   // 작업이 끝나면 (pull 로 받은) 새 브랜치 반영
+  wasBusy = busy;
   $('goBtn').disabled = busy; ['restoreBtn', 'cmdvelBtn', 'checkBtn'].forEach(id => $(id).disabled = busy);
   $('stopBtn').disabled = busy && j.title === '주행 시작';
   // 주행 기록
@@ -329,7 +337,7 @@ async function poll() {
     wasActive = r.active;
   }
 }
-let wasActive = false;
+let wasActive = false, wasBusy = false;
 
 async function loadRuns() {
   try {
