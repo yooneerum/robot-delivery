@@ -175,6 +175,13 @@ view = None
 if "--view" in sys.argv:
     from live_view import LiveView
     view = LiveView()
+else:
+    # 경기용 (--view 없이 켤 때, 2026-11-16): 자동차 감지 화면(8081)도 끈다.
+    #   아무도 안 봐도 0.2초마다 그림을 그려 압축하느라 Pi 가 바빠지므로.
+    #   B 의 car_detect.py 파일은 고치지 않고, 이 프로그램 안에서만 설정값을 바꾼다 (감지 판단에는 영향 없음)
+    import car_detect  # noqa: E402
+    car_detect.DETECT_VIEW_PORT = None
+    print("[view] 화면 끔 (경기용): 팔 카메라 8080·자동차 감지 8081 둘 다 안 띄웁니다", flush=True)
 
 rclpy.init()
 comm = ArmComm()

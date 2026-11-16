@@ -176,6 +176,15 @@ CENTER_TOLERANCE_PX = 25
 CENTER_ACCEPT_PX = 45
 CENTER_MAX_STEPS = 6           # 맞추기를 이만큼 반복해도 안 맞으면 끝낸다 ...
 CENTER_MAX_STEPS_IMPROVING = 10  # ... 단, 오차가 계속 줄어드는 중이면 이만큼까지 더 맞춘다
+# 2026-11-16 (22:29 실기: 오차 30px 에서 몸통 3~4 씩만 움직여 화면이 그대로인 채 4번 더 맞춤 ≈ 4초)
+#   TODO: 실기 확인 필요 — 11-17 00:00 판에서는 계속 가까워져서 발동하지 않음 (나쁜 영향 없음)
+#   CENTER_STOP_NO_GAIN: 2번째 맞추기부터, 가장 가까웠던 자리가 CENTER_ACCEPT_PX 안인데 이번 오차가 그보다
+#                        CENTER_NO_GAIN_PX 이상 줄지 않았으면 더 맞추지 않고 가장 가까웠던 자리를 쓴다
+#   CENTER_MIN_BASE_STEP: 몸통을 고칠 양이 이보다 작으면(모터가 거의 안 움직임) 이만큼은 움직인다 (원시값, 약 0.7°)
+#   공이 바구니 가장자리에 떨어지면 CENTER_STOP_NO_GAIN = False 로
+CENTER_STOP_NO_GAIN = True
+CENTER_NO_GAIN_PX = 5
+CENTER_MIN_BASE_STEP = 8
 CENTER_IMPROVING_RATIO = 0.9   # 오차가 지난번의 이 비율보다 작아졌으면 '줄어드는 중'
 CENTER_GAIN = 0.8              # 처음에는 계산한 이동량의 이 비율만큼 (오차가 잘 안 줄면 스스로 절반씩 줄인다)
 CENTER_GAIN_MIN = 0.3          # 이동량을 줄여도 이 비율 밑으로는 안 줄인다

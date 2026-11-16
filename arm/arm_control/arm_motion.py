@@ -361,6 +361,9 @@ class Arm:
             prev_how = how_now
             seen = np.array(seen, dtype=float)
             err = seen - np.array([tx, ty])            # 목표에서 벗어난 픽셀
+            # 나아지지 않으면 멈추기 (2026-11-16 실험): 가장 가까웠던 자리보다 별로 안 가까워졌는지 미리 본다
+            no_gain = (best is not None and best[0] <= cfg.CENTER_ACCEPT_PX
+                       and np.abs(err).max() > best[0] - cfg.CENTER_NO_GAIN_PX)
             if best is None or np.abs(err).max() < best[0]:
                 best = (float(np.abs(err).max()), shift.copy())
                 self.center_best = (float(shift[0]), float(shift[1]))
@@ -405,6 +408,14 @@ class Arm:
                 print(f"[arm] 첫 화면에서 이미 가깝습니다 (오차 {np.abs(err).max():.0f}px ≤ {cfg.CENTER_ACCEPT_PX}px) → 바로 씁니다")
                 return float(shift[0]), float(shift[1])
 
+            # 이미 쓸 만한 자리(CENTER_ACCEPT_PX 안)를 찾았는데 이번에 더 가까워지지 않았으면 그 자리를 쓴다
+            # (22:29 실기: 오차 30px 에서 4번 더 맞췄지만 화면이 그대로였다 — 약 4초 낭비)
+            if cfg.CENTER_STOP_NO_GAIN and no_gain and not at_edge \
+                    and not (abs(err[0]) <= cfg.CENTER_TOLERANCE_PX and abs(err[1]) <= cfg.CENTER_TOLERANCE_PX):
+                print(f"[arm] 더 가까워지지 않아 맞추기를 끝냅니다 (이번 {np.abs(err).max():.0f}px, "
+                      f"가장 가까웠던 {best[0]:.0f}px)")
+                break
+
             if abs(err[0]) <= cfg.CENTER_TOLERANCE_PX and abs(err[1]) <= cfg.CENTER_TOLERANCE_PX:
                 # 맞춘 비율을 저장해 두면 다음번에는 처음부터 정확하다. 단, 기준 비율과 많이 다르면 저장하지 않는다
                 if not np.allclose(J, J_saved):
@@ -429,6 +440,10 @@ class Arm:
             # ① 화면 끝에 걸쳐 있으면 절반만 옮겨 일단 화면 안쪽으로 데려온다
             step_gain = min(gain, cfg.CENTER_EDGE_GAIN) if at_edge else gain
             move = np.linalg.solve(J, -err) * step_gain
+            # 최소 이동량 (2026-11-16 실험): 몸통을 고칠 양이 너무 작으면 모터가 거의 안 움직여 화면이 그대로다
+            #   → 좌우 오차가 아직 남았으면 CENTER_MIN_BASE_STEP 만큼은 움직인다
+            if abs(err[0]) > cfg.CENTER_TOLERANCE_PX and 0 < abs(move[0]) < cfg.CENTER_MIN_BASE_STEP:
+                move[0] = np.sign(move[0]) * cfg.CENTER_MIN_BASE_STEP
             new_shift = shift + move
             # 너무 멀리 가지 않게 제한 (잘못 인식해도 엉뚱한 곳으로 안 가게)
             wanted = new_shift.copy()
