@@ -474,7 +474,7 @@ PARK_APPROACH_MAX_M = 2.5      # 다가가기 상한 (표지판을 끝내 못 �
 #      그동안 횡단보도와 수직이 되게 각도를 맞춤 (PARK_ALIGN_CROSSWALK) → ③ 그 순간부터 PARK_FORWARD_M(50cm) 직진 →
 #   ④ 오른쪽 옆이동, 표지판이 사진 2 자리(x≈0.24)에 오면 정지. 1.8m 로 되돌리려면 PARK_TOTAL_M = 1.8
 PARK_TOTAL_M = 0.0
-PARK_FORWARD_M = 0.50          # 도착 자리에서 더 직진 (0.1 m/s 기준 거리). 0.60(17:02) → 0.50 (2026-11-16 사용자 결정)
+PARK_FORWARD_M = 0.35          # 도착 자리에서 더 직진 (0.1 m/s 기준 거리). 0.60(17:02) → 0.50 (2026-11-16 사용자 결정) → 0.35 (10:28 주행 2번 뒤, 15cm 덜, 사용자)
 # 도착 판정(h)이 상자 늦음 PARK_BOX_LAG_SEC 동안 더 가므로, 0.1 m/s 에서 맞춘 거리에서 (속도 − 0.1) × 늦음 만큼 뺌 (0.2 → 0.25m)
 PARK_BOX_LAG_SEC = 0.5        # yolov5 상자가 화면보다 늦게 오는 시간 (12:44 영상 어림). TODO: 실측
 PARK_FORWARD_RUN_M = max(0.0, PARK_FORWARD_M - (PARK_APPROACH_SPEED - 0.1) * PARK_BOX_LAG_SEC)
