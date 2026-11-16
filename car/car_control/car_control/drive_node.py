@@ -153,6 +153,7 @@ class DriveNode(Node):
         self.start_lane_pending = False   # KEY1 뒤 아직 DRIVE 에 안 들어감 (들어갈 때 차선 추종 준비)
         self.last_cmd_check = 0.0         # /controller/cmd_vel 발행자 검사 시각
         self.cmd_conflict = []            # 우리 말고 같은 토픽에 모터 명령을 보내는 노드 이름
+        self.arm_seen = None              # 로봇팔(/arm/stop_request 보내는 쪽)이 보이는지 (check_arm_link)
         self.turn_right_count = 0         # lane_x > LANE_TURN_RIGHT_X 연속 프레임 수
         self.curve_hold_count = 0         # lane_x > 목표 + RIGHT_CURVE_HOLD_MARGIN 연속 프레임 수 (커브 앞 직진 구간)
         self.lane_lost = False            # 마지막으로 처리한 프레임에서 차선을 못 찾았는지
@@ -478,6 +479,8 @@ class DriveNode(Node):
             state = 'DRIVE(NO LEFT)'
         if self.right_sign_pending is not None and self.state != MANEUVER:
             state += ' +RIGHT'            # 우회전 표지판 기억 중 (횡단보도 정지 뒤 47cm → 90°)
+        if C.ARM_LINK_CHECK and self.arm_seen is False and not self.loaded_done:
+            state += ' ARM?'              # 로봇팔이 ROS 2 로 안 보임 → 상차 정지 요청을 못 받음
         if self.cmd_conflict:
             # 다른 노드도 모터 명령을 보내는 중: 화면의 상태와 차 움직임이 다를 수 있음
             warn = f'CMD_VEL x{len(self.cmd_conflict) + 1}!'
@@ -641,6 +644,23 @@ class DriveNode(Node):
         elif names:
             self.get_logger().error(f'!!! {C.CMD_VEL_TOPIC} 다른 발행자 계속 있음: {names}', throttle_duration_sec=5.0)
         self.cmd_conflict = names
+        if C.ARM_LINK_CHECK:
+            self.check_arm_link()
+
+    def check_arm_link(self):
+        """로봇팔 프로그램(/arm/stop_request 보내는 쪽)이 ROS 2 로 보이는지. 바뀔 때만 로그 (2026-11-16: 정지 요청을 못 받고 지나감)."""
+        try:
+            n = self.count_publishers(T['TOPIC_STOP_REQUEST'])
+        except Exception:
+            return
+        seen = n > 0
+        if seen != self.arm_seen:
+            if seen:
+                self.get_logger().info(f'로봇팔 연결됨 ({T["TOPIC_STOP_REQUEST"]} 보내는 쪽 {n}개)')
+            elif not self.loaded_done:
+                self.get_logger().error(f'!!! 로봇팔이 안 보임 ({T["TOPIC_STOP_REQUEST"]} 보내는 쪽 0개) — 상차 정지를 못 받음. '
+                                        '두 Pi 의 ROS_DOMAIN_ID·와이파이·로봇팔 프로그램 확인')
+            self.arm_seen = seen
 
     def go_green(self, now, source):
         """신호 대기 끝 → 주행. 이 횡단보도 앞에서 이미 섰으므로 바로 다시 서지 않게 (규정 6)."""

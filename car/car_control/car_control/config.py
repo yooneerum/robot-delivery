@@ -342,7 +342,10 @@ CROSSWALK_STOP_B_REF = 0.655       # 건너편 횡단보도 기준 (다가가기
 # 2026-11-11 2배: 0.06 m/s 에서 맞춘 거리에서, 다가가기가 빨라져 상자가 늦는 동안 더 가는 거리를 뺌
 # 15:02 주행: 정지가 밀림, 15cm 덜 가야 함 (사용자) → 기준 0.20 → 0.05. 0.05 − (0.15 − 0.06) × 0.5 ≈ 0.005m (건너편 b 0.70 에서 거의 바로 섬)
 #   더 앞에서 서야 하면 이 거리로는 더 못 줄이므로 CROSSWALK_STOP_B ↓ (0.70 → 0.66). 너무 멀면 기준 ↑
-CROSSWALK_STOP_EXTRA_BASE_M = 0.05
+# 2026-11-16 0단계 주행 2번 (사용자): 횡단보도에서 약 18cm 떨어져 섬. 새 세부 규정 '횡단보도 15cm 이내에서 정지' → 8cm 더 (약 10cm)
+#   0.05 → 0.13 (0.15 m/s 에서 실제 더 가기 0.005 → 0.085m). 빠른 단계에서도 아래 식이 같은 자리를 유지하게 b 를 보정함
+#   선·횡단보도를 밟으면 ↓, 아직 15cm 넘게 멀면 ↑
+CROSSWALK_STOP_EXTRA_BASE_M = 0.13
 CROSSWALK_STOP_EXTRA_M = max(0.0, CROSSWALK_STOP_EXTRA_BASE_M - (CROSSWALK_APPROACH_SPEED - 0.06) * CROSSWALK_BOX_LAG_SEC)
 _CW_EXTRA_AT_REF = max(0.0, CROSSWALK_STOP_EXTRA_BASE_M - (CROSSWALK_REF_SPEED - 0.06) * CROSSWALK_BOX_LAG_SEC)
 # 2026-11-16 속도 올리기: 다가가기가 0.15 보다 빠르면 (상자 늦음 + 제동 + 위 더 가기 차이) 만큼 더 가므로 그만큼 b 를 일찍(작게).
@@ -416,6 +419,10 @@ TRAFFIC_GIVEUP_SEC = 20.0
 START_CHECK_SEC = 1.0
 # /controller/cmd_vel 에 다른 발행자가 있는지 검사 간격 (2026-11-11 10:03: 정지 상태인데 차가 달림)
 CMD_CONFLICT_CHECK_SEC = 2.0
+# 같은 간격으로 로봇팔 연결도 검사 (2026-11-16 0단계 주행 2번: 로봇팔이 정지 요청을 10초 보냈는데 자동차가 못 받고 지나감,
+#   로봇팔 로그는 끝까지 '자동차를 찾는 중' = 두 Pi 의 ROS 2 가 서로를 못 찾음). /arm/stop_request 를 보내는 쪽이 안 보이면
+#   로그 경고 + 결과 영상 'ARM?' (상차 전에만). 주행 동작은 바꾸지 않음
+ARM_LINK_CHECK = True
 STOP_SIGN_SEC = 2.0           # TODO: STOP 표지판 동작 팀 확인 필요
 
 # ===== 방향 전환 (규정 7, 8) — 트랙 모양을 모르므로 시간 기반 임시값 =====
