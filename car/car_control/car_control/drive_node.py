@@ -179,6 +179,7 @@ class DriveNode(Node):
         self.arrow_led_off_odom = None    # 바닥 화살표 점멸 중이면 끌 거리(odom_m), 아니면 None
         self.arrow_pending = None         # (받은 시각, 'RIGHT'|'LEFT') 상차 중 받은 바닥 화살표 (출발할 때 적용)
         self.arrow_spin_start = None      # 화살표 우회전 중 선을 놓쳐 제자리에서 오른쪽으로 찾기 시작한 때의 yaw
+        self.arrow_spin_used = 0.0        # 이번 화살표 우회전에서 찾기로 돈 각도 합 (ARROW_LOST_SPIN_TOTAL)
         self.right_raw_times = []         # yolov5 right 상자를 본 시각들 (브리지 확정이 안 올 때 예비 판단)
         self.right_sign_done = False      # 우회전 표지판 동작을 이미 했는지
         self.park_total_start_odom = 0.0  # 주차 다가가기를 시작한 자리 (PARK_TOTAL_M 계산)
@@ -1030,6 +1031,8 @@ class DriveNode(Node):
             self.clear_curve_led()        # 커브 깜빡이가 TURN OFF 를 보내 화살표 점멸을 끄지 않게
             self.send_led(led)
             self.arrow_led_off_odom = self.odom_m + C.ARROW_LED_M
+            self.arrow_spin_used = 0.0
+            self.arrow_spin_start = None
             self.get_logger().warn(f'바닥 화살표 {arrow} → {led} 점멸, 차선 따라 회전 ({C.ARROW_LED_M:.1f}m 뒤 끔)')
             return
         # 2026-11-10 밤 (사용자 결정): 화살표 위로 직진 → 제자리 ARROW_SPIN_ANGLE(45°) (예전: 0.15m 뒤 반지름 0.13m 로 52° 돌기)
@@ -1310,6 +1313,8 @@ class DriveNode(Node):
         no_left = self.no_left_active()
         self.lane_lost = lane_x < 0
         if lane_x >= 0:
+            if self.arrow_spin_start is not None:
+                self.arrow_spin_used += abs(self.odom.yaw - self.arrow_spin_start)   # 찾기로 돈 각도는 합쳐서 셈
             self.arrow_spin_start = None
             self.last_lane_m = self.odom_m
         if lane_x < 0:
@@ -1337,7 +1342,8 @@ class DriveNode(Node):
                 # → 제자리에서 오른쪽으로 천천히 돌며 선을 다시 찾음 (최대 ARROW_LOST_SPIN_ANGLE)
                 if self.arrow_spin_start is None:
                     self.arrow_spin_start = self.odom.yaw
-                if abs(self.odom.yaw - self.arrow_spin_start) < C.ARROW_LOST_SPIN_ANGLE:   # 2026-11-16: 시간 → 돈 각도
+                spun = abs(self.odom.yaw - self.arrow_spin_start)
+                if spun < C.ARROW_LOST_SPIN_ANGLE and self.arrow_spin_used + spun < C.ARROW_LOST_SPIN_TOTAL:   # 시간 → 돈 각도, 합 상한
                     self.get_logger().warn('화살표 우회전 중 차선 놓침 → 제자리 오른쪽으로 찾기', throttle_duration_sec=1.0)
                     t = Twist()
                     t.angular.z = -abs(C.ARROW_LOST_SPIN_ANGULAR)
