@@ -23,8 +23,10 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('cmd_vel_topic', default_value='/controller/cmd_vel'),
         DeclareLaunchArgument('output', default_value='gpio'),
-        # 부저로 상태 알림 (인식 "딩-동-댕", 주차 환희의 송가). 단독 시험 완료(11-16), 실주행 시험 전이라 기본 꺼짐 → status:=true 로 켠다
-        DeclareLaunchArgument('status', default_value='false'),
+        # 부저로 상태 알림 (인식 "딩-동-댕", 주차 환희의 송가). 11-16 단독 시험 완료
+        # 기본 켜짐 → C의 car_control.launch.py led:=true 로 주행하면 저절로 같이 켜진다
+        # 끄려면: ros2 launch car_comm car_comm.launch.py status:=false
+        DeclareLaunchArgument('status', default_value='true'),
         Node(package='car_comm', executable='led_node', output='screen',
              parameters=[{'cmd_vel_topic': cmd_vel_topic, 'output': led_output}]),
         Node(package='car_comm', executable='status_node', output='screen',

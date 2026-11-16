@@ -17,12 +17,19 @@ import time
 import rclpy
 from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
-from std_msgs.msg import Bool, String
-from ros_robot_controller_msgs.msg import BuzzerState
+from std_msgs.msg import Bool, Empty, String
+from ros_robot_controller_msgs.msg import BuzzerState, ButtonState
 
 from car_comm.topics import T
 
 BUZZER_TOPIC = "/ros_robot_controller/set_buzzer"
+
+# 출발 버튼 = 새 주행 시작 → 처음 상태로 초기화 (C의 drive_node가 PARKED 뒤 RESET을 안 보내므로)
+# 아래 값은 C의 car_control/config.py와 같게 맞춘다 (바뀌면 같이 바꿀 것)
+BUTTON_TOPIC = "/ros_robot_controller/button"
+START_BUTTON_ID = 1             # KEY1
+BUTTON_PRESSED_STATE = 1
+BUTTON_IGNORE_SEC = 2.0         # 켜진 직후 보드가 보내는 버튼 메시지는 무시
 
 # 11-16 실기: 0.2초는 울리고 0.08초·0.05초는 안 울림 → 모든 소리를 0.2초 이상으로
 # 음 높이 (Hz). 높은 옥타브라 작은 부저에서도 또렷하게 들림
@@ -59,6 +66,9 @@ class StatusNode(Node):
                                  lambda m: m.data and self.on_seen("CROSSWALK"), 10)
         # 주차 완료 → 멜로디
         self.create_subscription(String, T['TOPIC_LED_CMD'], self.on_led_cmd, 10)
+        # 출발 스위치(확장보드 버튼 또는 /start_switch) → 초기화
+        self.create_subscription(ButtonState, BUTTON_TOPIC, self.on_button, 10)
+        self.create_subscription(Empty, T['TOPIC_START_SWITCH'], lambda _: self.reset("출발 스위치"), 10)
 
         self.parked = False
         self.last_beep = {}             # 인식 이름 → 마지막으로 울린 시각
@@ -76,8 +86,21 @@ class StatusNode(Node):
             self.parked = True
             self.play(PARK_MELODY)
         elif cmd == "RESET":
-            self.parked = False
-            self.last_beep.clear()
+            self.reset("RESET 요청")
+
+    def on_button(self, msg):
+        # C의 drive_node와 같은 규칙으로 "출발 버튼 눌림"을 알아본다
+        if time.monotonic() - self.start_time < BUTTON_IGNORE_SEC:
+            return                       # 켜진 직후 보드 초기 메시지
+        if msg.id == START_BUTTON_ID and msg.state == BUTTON_PRESSED_STATE:
+            self.reset("출발 버튼")
+
+    def reset(self, why):
+        # 새 주행 시작: 주차 완료 상태와 "최근에 울린 인식" 기록을 지운다
+        if self.parked or self.last_beep:
+            self.get_logger().info(f"초기화 ({why}) → 새 주행에서 다시 소리를 냅니다")
+        self.parked = False
+        self.last_beep.clear()
 
     def on_seen(self, label):
         label = label.strip().upper()

@@ -146,7 +146,8 @@ python3 $H/led_gpio_server.py --color 255 200 0   # 초록빛이면 가운데 �
 - 확장보드 노드(`ros_robot_controller`)가 켜져 있어야 소리가 난다
 
 ```bash
-ros2 launch car_comm car_comm.launch.py status:=true      # LED와 함께 켜기
+ros2 launch car_comm car_comm.launch.py                   # LED와 함께 켜짐 (기본)
+ros2 launch car_comm car_comm.launch.py status:=false     # 소리 끄기
 ros2 run car_comm status_node                              # 부저만 따로 켜기
 ```
 
@@ -157,7 +158,11 @@ ros2 run car_comm status_node                              # 부저만 따로 �
 
 11-16 확인: 딩-동-댕·환희의 송가 잘 들림. `PARKED` 뒤에는 `RESET` 전까지 소리를 내지 않음 (주차 뒤 멜로디가 끊기거나 반복되지 않게).
 
-아직 확인할 것: 실주행(C 주행 프로그램과 함께)에서 정지 위치·반응이 달라지지 않는지 → 그 전까지 launch 기본은 꺼짐
+- **C가 `car_control.launch.py led:=true`로 주행하면 저절로 켜진다** (C launch가 이 `car_comm.launch.py`를 불러옴). 따로 켤 것 없음
+- 출발 버튼(확장보드 KEY1, C `config.py`와 같은 값) 또는 `/start_switch`를 누르면 초기화 → 주행마다 다시 소리가 난다 (C 코드는 주차 뒤 `RESET`을 안 보냄)
+- 보드 노드는 C launch(controller.launch.py)가 켠다. **따로 또 켜지 않기** (시리얼 충돌)
+
+아직 확인할 것: 실주행(C 주행 프로그램과 함께)에서 소리가 나는지, 정지 위치·반응이 달라지지 않는지
 
 ## 상차 통신
 
