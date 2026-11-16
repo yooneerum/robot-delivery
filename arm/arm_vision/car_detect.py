@@ -107,6 +107,13 @@ CAR_SHAPE_RATIO = 0.07     # 자동차 모습(색 없는 넓적한 변화)이 �
                            # → 7%로 낮춤 (그림자는 오른쪽 진입 확인 ENTRY_CHECK가 거름)  # TODO: 대회장에서 다시 확인
 CAR_KEEP_FACTOR = 0.75     # "자동차 같음"이 한 번 시작되면 기준의 75%(7%→약 5%)까지 떨어져도 계속 자동차로 봄
                            # (2026-11-10 실측: 자동차 모습이 12.0~12.9%로 기준 근처를 오가서 확인이 계속 처음부터 → 도착까지 3.6초)
+# 사람 거르기 (2026-11-16 추가): 자동차보다 큰 변화는 자동차가 아니라고 본다
+#   실기 11-16: 차가 화면에 없는데 자동차 모습 33%(전체 56%)로 도착 → 차를 따라 걷는 사람·그림자로 추정
+#   (검은 바지·그림자는 색이 없고, 자동차처럼 오른쪽에서 들어와서 다른 거름망을 다 통과함)
+#   자동차 실측: 자동차만 7~10%(11-10), 상차 자리 도착 때 20%(11-16) → 그 사이 27%를 넘으면 사람·그림자로 봄
+#   주의: 자동차 옆에 사람이 같이 서 있으면 합쳐서 넘어 자동차도 못 알아봄 → 대회 때 팔 카메라 근처에 서지 않기
+#   도착 기록([car_detect] 도착 판단)의 '자동차 모습' 값을 보고 조정한다. 문제 생기면 None 으로 끄면 예전과 같음
+CAR_SHAPE_MAX = 0.27       # TODO: 실기 확인 필요 (진짜 자동차 최댓값보다 크게, 사람보다 작게)
 CHECK_BALL = False         # True면 반쪽 공이 꼭 보여야 도착 (예전 방식). False면 자동차 모습(색 없는 변화)만으로도 도착
 CAR_BALL_MIN_AREA_PX = 1500  # 공 덩어리가 이 넓이(픽셀) 이상이어야 함 (A와 같은 값: 자동차 빨간 LED 거르기)  # TODO: 실기 확인 필요
 CAR_RED_S_MIN = 145        # 빨간 덩어리는 가운데 진하기(S)가 이 이상이어야 공. 2026-11-09 실측: 빨간 공 178, 손 98~117 → 중간값  # TODO: 경기장 조명에서 다시 확인
@@ -250,6 +257,7 @@ class CarDetector:
         self._next_view = 0.0       # 다음에 화면을 그릴 시각
         self.learned_at = None      # 빈 도로를 마지막으로 기억한 시각 (도착 기록용)
         self._start_frame = None    # '자동차 같음'이 처음 시작된 사진 (도착 기록용)
+        self._next_big_note = 0.0   # '사람·그림자로 보고 무시' 글을 다음에 찍을 수 있는 시각
 
     def _push_view(self, frame, car, now):
         """감지 화면에 지금 판단을 그려 보낸다 (DETECT_VIEW_SEC 마다). 실패해도 감지에는 영향 없음."""
@@ -369,6 +377,12 @@ class CarDetector:
             self.entered = True
         self.right_empty = self.right_ratio < ENTRY_MIN_RIGHT
         if ENTRY_CHECK and not self.entered and self.since is None and not self.arrived:
+            car_like = False
+        # 사람 거르기: 자동차보다 큰 변화(사람·그림자)는 자동차로 세지 않는다 (도착 판단에만. 떠났는지 볼 때는 안 씀)
+        if CAR_SHAPE_MAX is not None and car > CAR_SHAPE_MAX and not self.arrived:
+            if car_like and now >= self._next_big_note:
+                print(f"[car_detect] 자동차 모습 {car:.0%} > 상한 {CAR_SHAPE_MAX:.0%} → 사람·그림자로 보고 무시", flush=True)
+                self._next_big_note = now + 2.0      # 같은 글을 2초에 한 번만
             car_like = False
         if car_like:
             self.streak += 1
