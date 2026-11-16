@@ -64,11 +64,12 @@ from car_control.motion import stop_overshoot_m   # noqa: E402 (정지 자리 �
 #   주차 다가가기·옆이동, 출발 직후 선 찾기
 SPEED_STAGE = 3                    # 2026-11-16 0단계 주행(상차 정지 성공·주행 괜찮음) 뒤 0 → 1, 1단계 주행 뒤 1 → 2 (사용자)
 #   2026-11-16 저녁: 처음 만든 3단계(기본 0.5·서행 0.3)가 전체로 너무 느림 (사용자) → dev(2단계)에서 3단계를 새로: 기본 0.5·서행 0.4·화살표 0.3
-SLOW_FLOOR = 0.4 if SPEED_STAGE >= 3 else 0.3   # 사용자: 서행도 0.3 아래로는 내리지 않음 (1단계부터). 3단계는 0.4 (2026-11-16 저녁)
+# 2026-11-16 밤 (사용자): 서행을 없애고 주행 속도와 통일 (흔들려도 일단 전체 0.5) → 3단계 서행 0.4 → 0.5 (= 기본 속도)
+SLOW_FLOOR = 0.5 if SPEED_STAGE >= 3 else 0.3   # 사용자: 서행도 0.3 아래로는 내리지 않음 (1단계부터). 3단계는 0.4 (2026-11-16 저녁)
 # 바닥 화살표 우회전 중 속도는 이 값을 넘지 않음 (14:41: 0.4 로 커브에 들어가 벽 앞 선 놓침·멈칫 → 화살표는 0.3 유지, 사용자 결정)
 # 2026-11-16 밤 (사용자): 서행 모두 0.4 로 → 화살표도 0.3 → 0.4. 바닥 우회전은 이제 '직진 → 제자리' 라 화살표 앞 미리 감속 속도와
 #   상차 뒤(2번째) 차선 따라 돌기 속도에만 쓰임. 바닥 우회전 직진은 달리던 속도로 늦음 보정이 다시 계산됨 (0.3: 0.69m → 0.4: 0.61m)
-ARROW_SPEED_CAP = 0.4
+ARROW_SPEED_CAP = 0.5               # 2026-11-16 밤: 0.4 → 0.5 (서행 없애기, 사용자)
 _STAGE_CRUISE = {1: 0.3, 2: 0.4, 3: 0.5}
 _STAGE_SPIN = {1: 1.8, 2: 1.8, 3: 1.8}   # 제자리 회전 rad/s. 1.8 은 11-11 1.5배 때 '회전 좋음' 확인한 값
 
@@ -667,7 +668,8 @@ PARK_FORWARD_RUN_M = max(0.0, PARK_FORWARD_M - stop_overshoot_m(PARK_APPROACH_SP
 PARK_STRAFE_STOP_X_BASE = 0.04
 PARK_STRAFE_X_PER_M = 4.0     # 옆이동 중 표지판은 0.1 m/s 에서 1초에 화면 x 0.4 쯤 움직임 (12:44 영상)
 PARK_STRAFE_Y = -_slow(0.2)           # 2026-11-16 단계 표: 서행 (1단계부터 -0.3, 정지 기준 0.84) ← 음수 = 오른쪽. 2배 때 -0.2 → 16:24 뒤 되돌림 -0.1 → 2026-11-16 다시 -0.2 (정지 기준 아래 식으로 0.64)
-PARK_STRAFE_STOP_X = PARK_STRAFE_STOP_X_BASE + PARK_STRAFE_X_PER_M * abs(PARK_STRAFE_Y) * PARK_BOX_LAG_SEC   # 0.2 → 0.64
+# 2026-11-16 밤: 옆이동 0.5 면 식이 1.04 (화면 밖) → 표지판을 보자마자 멈춤 → 0.90 을 넘지 않게 (거리 상한 PARK_STRAFE_MAX_M 이 주로 멈춤)
+PARK_STRAFE_STOP_X = min(0.90, PARK_STRAFE_STOP_X_BASE + PARK_STRAFE_X_PER_M * abs(PARK_STRAFE_Y) * PARK_BOX_LAG_SEC)   # 0.2 → 0.64
 PARK_STRAFE_MIN_SCORE = 0.2
 PARK_STRAFE_MIN_H = 0.15
 # 2026-11-16 21:00 주행 뒤 (사용자): 옆이동 6cm 덜 → 0.60·0.50 → 0.43 둘 다 (지난 두 번 0.51·0.49m 에서 멈춤).

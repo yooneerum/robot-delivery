@@ -204,6 +204,7 @@ ros2 launch car_control car_control.launch.py video:=true
   - 첫 주행 뒤 (사용자): 15cm 더 직진 후 45° → `ARROW_LEAD_M` 0.85, `ARROW_SPIN_ANGLE` 45° (실기 미시험)
 - 서행 모두 0.4 (`ARROW_SPEED_CAP` 0.4, 사용자). 바닥 우회전 직진은 늦음 보정으로 0.61m (실기 미시험)
 - 상차 뒤 바닥 우회전도 직진 → 45° (`ARROW_MANEUVER_AFTER_LOAD`, 직진 `ARROW_LEAD_AFTER_LOAD_M` 1.10m 어림값, 실기 미시험)
+- 서행 없앰, 전체 0.5 (`SLOW_FLOOR`·`ARROW_SPEED_CAP` 0.5, 사용자: 흔들려도 일단). 정지·직진 거리는 늦음 보정 식으로 다시 계산됨 (실기 미시험)
 
 자세한 현재 상태(환경, 원본 분석, 구현 내용, 실기 결과, 할 일, 커밋 기록)는 **`PROGRESS.md`** 에 있다. 작업을 시작할 때 먼저 읽는다.
 
