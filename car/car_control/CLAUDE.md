@@ -78,6 +78,11 @@ ros2 launch car_control car_control.launch.py video:=true
 | 코너에서 자주 멈춤 (`차선 놓침` 로그) | `LANE_MAX_JUMP_PX` ↑, `LANE_LOST_TURN_SEC` ↑ |
 | 다른 노란 선으로 끌려감 | `LANE_MAX_JUMP_PX` ↓ |
 | 차가 선에 너무 붙음 / 너무 떨어짐 | `LANE_SETPOINT_X` |
+| 속도 단계 올리기·내리기 | `SPEED_STAGE` (0~3) |
+| 정해진 동작이 덜/더 감·돎 (전부 비슷하게) | `ODOM_LINEAR_SCALE`·`ODOM_ANGULAR_SCALE` (실제 ÷ 로그 값) |
+| 출발·정지 때 바퀴가 미끄러짐 / 굼뜸 | `ACCEL_LINEAR`·`DECEL_LINEAR` ↓ / ↑ |
+| 빠른 단계에서 횡단보도를 지나침 | `CROSSWALK_STOP_B_REF` ↓ (또는 `CROSSWALK_B_PER_M` ↑) |
+| 주차 다가가기 좌우 흔들림 | `PARK_STEER_LAG_COMP` 확인, `PARK_STEER_K` ↓ |
 
 한 번에 한 값만 바꾸고, 바꾼 값과 결과를 기록한다.
 
@@ -168,6 +173,8 @@ ros2 launch car_control car_control.launch.py video:=true
 - 09:52 주행: 우회전 표지판 일찍 돌아 노란 선 밟음, 주차는 횡단보도 줄을 못 찾아 직진만 하다 표지판 오른쪽으로 비껴감 → 줄이 보일 때만 수직 맞추기·아니면 표지판 조향(K 1.5), `RIGHT_SIGN_AFTER_STOP_M` 0.67, `SIGN_SPIN_ANGLE` 87° (사용자 결정, 실기 미시험)
 - 10:28 주행 2번: 주차 동작은 끝까지 됨, 옆이동 전 직진 15cm 많음 → `PARK_FORWARD_M` 0.50 → 0.35 (사용자 결정, 실기 미시험)
 - 10:40 주행: 주차 잘함. 상차 뒤 바닥 우회전 바깥 선 밟음 = 상차 중 받은 /car/arrow 를 버린 탓 → 기억했다가 출발할 때 적용 (`ARROW_PENDING_SEC`, 실기 미시험)
+- 속도 올리기 결정 (사용자): 전체 기본 속도 0.5 까지, 서행도 최소 0.3, 정지 밀림·흔들림 최소화, 시간 기반 계산은 거리 기반으로. 단계 `SPEED_STAGE` 0(지금 값)·1(0.3)·2(0.4)·3(0.5), 한 단계씩 주행 확인
+- 0단계 구조 (실기 미시험): `motion.py` — 정해진 동작은 센 거리·각도가 목표에 닿으면 끝(끝에서 감속, 시간 상한), 가속 1.0·감속 2.0 m/s² 기울기, 시간으로 재던 것 대부분 거리로, 빠른 다가가기면 횡단보도 b 를 일찍(`stop_overshoot_m`), 주차 표지판 조향에 상자 늦음(0.5초) 동안 돈 각도 보정. 거리는 아직 보낸 명령으로 센 추정값 → 줄자로 `ODOM_*_SCALE`
 
 자세한 현재 상태(환경, 원본 분석, 구현 내용, 실기 결과, 할 일, 커밋 기록)는 **`PROGRESS.md`** 에 있다. 작업을 시작할 때 먼저 읽는다.
 
