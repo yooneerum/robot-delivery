@@ -455,9 +455,47 @@ class Arm:
         print(f"[arm] 맞추기를 끝냈지만 목표에 못 들어왔습니다 (가장 가까웠던 오차 {best[0]:.0f}px)")
         return None
 
-    def locate_basket(self):
+    def guess_basket_base(self, car_x):
+        """자동차 앞쪽 끝 x(화면 픽셀) → 바구니가 있을 몸통 값 가늠.
+        지난 기록 (x, 찾은 몸통) 들을 직선으로 맞춰서 계산한다. 쓸 수 없으면 None (이유를 기록에 남김)."""
+        if car_x is None or not cfg.BASKET_HINT_FROM_CAR:
+            return None
+        points = (load_camera_setting(cfg.BASKET_TARGET) or {}).get("hint_points") or []
+        if len(points) < cfg.BASKET_HINT_MIN_POINTS:
+            print(f"[arm] 자동차 위치 가늠: 기록이 아직 {len(points)}개라 쓰지 않습니다 "
+                  f"({cfg.BASKET_HINT_MIN_POINTS}개부터)")
+            return None
+        xs = np.array([p[0] for p in points], dtype=float)
+        bases = np.array([p[1] for p in points], dtype=float)
+        if xs.max() - xs.min() < cfg.BASKET_HINT_MIN_SPREAD_PX:
+            # 자동차가 늘 비슷한 곳에 섰다 → 기울기를 알 수 없음. 이때는 '지난번 자리'와 거의 같으니 그쪽을 쓴다
+            print(f"[arm] 자동차 위치 가늠: 기록의 x 가 {xs.min():.0f}~{xs.max():.0f}px 로 비슷해서 쓰지 않습니다")
+            return None
+        slope, intercept = np.polyfit(xs, bases, 1)     # 몸통 = 기울기 × x + 절편 (가장 잘 맞는 직선)
+        return float(slope * car_x + intercept)
+
+    def _hint_spots(self, hint, last):
+        """가늠한 몸통 값(hint) 둘레를 가까운 순서로 둘러볼 자리 목록.
+        뻗기는 지난번 뻗기 줄부터 보고, 그다음 BASKET_SEARCH_REACH 의 나머지 줄."""
+        last_reach = float(last[1]) if last is not None else 0.0
+        reaches = [last_reach] + [r for r in cfg.BASKET_SEARCH_REACH if abs(r - last_reach) > 1e-6]
+        edge = max(abs(b) for b in cfg.BASKET_SEARCH_BASE)    # 둘러보기는 예전과 같은 범위(±300) 안에서만
+        spots = []
+        for reach in reaches:
+            for step in cfg.BASKET_HINT_NEAR_STEPS:
+                base = hint + step
+                if step == 0:
+                    base = max(-cfg.MAX_BASE_CORRECTION, min(cfg.MAX_BASE_CORRECTION, base))   # 첫 자리는 가늠값 그대로
+                elif abs(base) > edge:
+                    continue
+                spots.append((round(base), reach))
+        return spots
+
+    def locate_basket(self, car_x=None):
         """빈 손으로 바구니 위에 가서 카메라로 바구니 위치를 맞춘다.
 
+        car_x: 자동차가 멈춘 뒤 대기 자세 사진에서 잰 자동차 앞쪽 끝 x (없으면 None).
+               기록이 충분하면 이 값으로 바구니 자리를 가늠해 그 자리부터, 가까운 순서로 둘러본다.
         못 찾으면: 주변 몇 군데를 옮겨 가며 보고 → 잠깐 기다렸다 한 번 더 →
                    그래도 없으면 티칭한 위치(NO_SHIFT)를 쓴다 (BASKET_FALLBACK_TAUGHT).
         돌려주는 값: 바구니 '옮김' (몸통, 뻗기). 마지막 수단을 끈 상태에서 못 찾으면 None.
@@ -469,18 +507,25 @@ class Arm:
             print("[arm] 카메라 없이 티칭한 바구니 위치를 씁니다")
             return NO_SHIFT
 
-        # 둘러볼 자리: ① 지난번에 바구니를 찾은 자리 (자동차는 보통 비슷한 곳에 선다 → 둘러보기 시간 절약)
-        #              ② 뻗기 줄마다 몸통을 오른쪽 끝 → 왼쪽 끝으로 (자동차가 오른쪽에서 들어온다)
-        spots = [(base, reach) for reach in cfg.BASKET_SEARCH_REACH for base in cfg.BASKET_SEARCH_BASE]
         last = (load_camera_setting(target) or {}).get("last_shift")
-        if last is not None:
-            spots.insert(0, (float(last[0]), float(last[1])))
+        hint = self.guess_basket_base(car_x)
+        if hint is not None:
+            # 둘러볼 자리: 자동차 위치로 가늠한 자리 → 그 둘레를 가까운 순서로
+            spots = self._hint_spots(hint, last)
+            first_note = f"자동차 위치(앞쪽 끝 x {car_x:.0f}px)로 가늠한 바구니 자리부터 봅니다"
+        else:
+            # 둘러볼 자리: ① 지난번에 바구니를 찾은 자리 (자동차는 보통 비슷한 곳에 선다 → 둘러보기 시간 절약)
+            #              ② 뻗기 줄마다 몸통을 오른쪽 끝 → 왼쪽 끝으로 (자동차가 오른쪽에서 들어온다)
+            spots = [(base, reach) for reach in cfg.BASKET_SEARCH_REACH for base in cfg.BASKET_SEARCH_BASE]
+            if last is not None:
+                spots.insert(0, (float(last[0]), float(last[1])))
+            first_note = "지난번 바구니 자리부터 봅니다" if last is not None else None
         # 그리퍼를 열면서 첫 자리로 간다 (티칭 때와 같이 집게를 연 모습으로 본다)
         self.bot.gripper(cfg.GRIPPER_OPEN, speed=cfg.GRIPPER_SPEED)
         for round_no in range(1, cfg.BASKET_SEARCH_ROUNDS + 1):
             for i, offset in enumerate(spots):
-                if i == 0 and last is not None:
-                    print(f"[arm] 지난번 바구니 자리부터 봅니다: 몸통 {offset[0]:+.0f}, 뻗기 {offset[1] * 100:+.1f}cm")
+                if i == 0 and first_note is not None:
+                    print(f"[arm] {first_note}: 몸통 {offset[0]:+.0f}, 뻗기 {offset[1] * 100:+.1f}cm")
                 elif offset != NO_SHIFT:
                     print(f"[arm] 바구니 둘러보기: 몸통 {offset[0]:+.0f}, 뻗기 {offset[1] * 100:+.0f}cm")
                 self.go_shifted(f"above_{target}", offset, target, precise=False,
@@ -497,7 +542,7 @@ class Arm:
                                     tolerance=cfg.LOOK_TOLERANCE_DEG)
                     shift = self.center_on(target, start=retry)
                 if shift is not None:
-                    self._remember_basket(shift)
+                    self._remember_basket(shift, car_x)
                     return shift
             if round_no < cfg.BASKET_SEARCH_ROUNDS:
                 print(f"[arm] 바구니가 안 보입니다. {cfg.BASKET_SEARCH_WAIT_SEC}초 기다렸다 다시 봅니다")
@@ -510,11 +555,18 @@ class Arm:
             return NO_SHIFT
         return None
 
-    def _remember_basket(self, shift):
-        """찾은 바구니 '옮김'을 저장해 두고 다음번에 그 자리부터 본다"""
+    def _remember_basket(self, shift, car_x=None):
+        """찾은 바구니 '옮김'을 저장해 두고 다음번에 그 자리부터 본다.
+        car_x 가 있으면 (자동차 앞쪽 끝 x, 찾은 몸통) 기록도 쌓는다 (다음번 가늠에 씀, 최근 BASKET_HINT_MAX_POINTS 개)"""
         setting = load_camera_setting(cfg.BASKET_TARGET)
         if setting is not None:
             setting["last_shift"] = [float(shift[0]), float(shift[1])]
+            if car_x is not None:
+                points = setting.get("hint_points") or []
+                points.append([float(car_x), float(shift[0])])
+                setting["hint_points"] = points[-cfg.BASKET_HINT_MAX_POINTS:]
+                print(f"[arm] 자동차 위치 기록: 앞쪽 끝 x {car_x:.0f}px → 몸통 {shift[0]:+.0f} "
+                      f"(기록 {len(setting['hint_points'])}개)")
             save_camera_setting(cfg.BASKET_TARGET, setting)
 
     # ── 1.4 공 집기·넣기 ─────────────────────────────────────────────
