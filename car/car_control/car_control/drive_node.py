@@ -158,6 +158,7 @@ class DriveNode(Node):
         self.light_stop_at_start = False  # 지금 신호 대기가 출발 자리(START_CHECK)에서 시작됐는지 (횡단보도 앞이 아님)
         self.crosswalk_after_light = False  # 출발 확인·출발 자리 신호 대기 중 받은 횡단보도 신호 → 출발하면 다가가 섬
         self.last_green_time = -1e9       # 마지막으로 초록불에 출발한 시각
+        self.crosswalk_stops = 0          # 횡단보도 정지 횟수 (상차 구간 판단, in_load_zone)
         self.turn_right_count = 0         # lane_x > LANE_TURN_RIGHT_X 연속 프레임 수
         self.curve_hold_count = 0         # lane_x > 목표 + RIGHT_CURVE_HOLD_MARGIN 연속 프레임 수 (커브 앞 직진 구간)
         self.lane_lost = False            # 마지막으로 처리한 프레임에서 차선을 못 찾았는지
@@ -226,6 +227,11 @@ class DriveNode(Node):
             if self.state == DRIVE:
                 self.clear_curve_led()    # 차선 주행을 벗어나면 커브 깜빡이 끔
             self.get_logger().info(f'{self.state} -> {new_state}')
+            if new_state == CROSSWALK_STOP:
+                self.crosswalk_stops += 1
+                if C.LANE_LOAD_SETPOINT_X > 0 and not self.loaded_done and self.crosswalk_stops == C.LOAD_ZONE_AFTER_CROSSWALKS:
+                    self.get_logger().warn(f'횡단보도 정지 {self.crosswalk_stops}번째 → 상차 구간: 노란 선 목표 '
+                                           f'{C.LANE_LOAD_SETPOINT_X} (왼쪽 선 가까이)')
             if new_state == TRAFFIC_STOP:
                 self.traffic_backed = 0.0
                 self.light_stop_at_start = self.state == START_CHECK
@@ -284,7 +290,14 @@ class DriveNode(Node):
             return C.LANE_START_SETPOINT_X
         if self.arrow_led_off_odom is not None:
             return C.LANE_ARROW_SETPOINT_X
+        if self.in_load_zone():
+            return C.LANE_LOAD_SETPOINT_X
         return C.LANE_SETPOINT_X
+
+    def in_load_zone(self):
+        """상차 전, 횡단보도 정지를 LOAD_ZONE_AFTER_CROSSWALKS 번 한 뒤 (상차 구역 앞 → 왼쪽 노란 선에 가까이)."""
+        return (C.LANE_LOAD_SETPOINT_X > 0 and not self.loaded_done
+                and self.crosswalk_stops >= C.LOAD_ZONE_AFTER_CROSSWALKS)
 
     def steer_gain(self):
         """차선 PID 게인에 곱할 값: (속도 ÷ SPEED_REF) ** STEER_GAIN_EXP. 한계(steer_scale)보다 덜 키움 (15:02 주행 흔들림)."""
@@ -484,6 +497,8 @@ class DriveNode(Node):
             state = 'DRIVE(NO LEFT)'
         if self.right_sign_pending is not None and self.state != MANEUVER:
             state += ' +RIGHT'            # 우회전 표지판 기억 중 (횡단보도 정지 뒤 47cm → 90°)
+        if self.state == DRIVE and self.in_load_zone():
+            state += ' LOADZONE'          # 상차 구간: 왼쪽 노란 선 가까이
         if C.ARM_LINK_CHECK and self.arm_seen is False and not self.loaded_done:
             state += ' ARM?'              # 로봇팔이 ROS 2 로 안 보임 → 상차 정지 요청을 못 받음
         if self.cmd_conflict:
