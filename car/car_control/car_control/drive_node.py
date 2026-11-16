@@ -39,6 +39,8 @@
 - Ctrl+C 시 정지 명령을 보내고 끝낸다 (CLAUDE.md 11-4)
 - LED 는 직접 켜지 않는다. /led_cmd 로만 요청한다 (녹/적은 D 노드가 속도를 보고 자동 처리)
 """
+import os
+import signal
 import time
 
 import cv2
@@ -173,6 +175,12 @@ class DriveNode(Node):
         self.last_follow_twist = Twist()
         self.last_lane_twist = Twist()
         self.last_lane_time = 0.0
+        # 차선 놓침 되찾기 (2026-11-17, C.LOST_RECOVER)
+        self.lost_rec = None              # 되찾는 중이면 {'phase': 'back'|'spin'|'done', ...}, 아니면 None
+        self.lost_rec_count = 0           # 이어서 되찾기를 한 횟수 (LOST_RECOVER_MAX)
+        self.lost_rec_end_m = -1e9        # 마지막으로 되찾은 때의 odom_m
+        self.last_seen_x = float(C.LANE_SETPOINT_X)   # 마지막으로 찾은 선 위치 (어느 쪽으로 돌며 찾을지)
+        self.parent_pid = os.getppid()    # launch 가 죽어 고아가 되면 스스로 정지·종료 (2026-11-17)
 
         # ----- state -----
         self.state = WAIT_START
@@ -261,6 +269,7 @@ class DriveNode(Node):
             if self.right_sign_pending is not None and new_state in (CROSSWALK_APPROACH, CROSSWALK_STOP, TRAFFIC_STOP):
                 self.right_sign_cw = True
                 self.right_sign_stopped = self.right_sign_stopped or new_state != CROSSWALK_APPROACH
+            self.lost_rec = None          # 되찾기는 DRIVE 안에서만. 상태가 바뀌면 처음부터
             self.state = new_state
             self.state_since = time.monotonic()
             self.state_since_m = self.odom_m
@@ -1139,6 +1148,7 @@ class DriveNode(Node):
     def on_timer(self):
         now = time.monotonic()
         twist = Twist()  # 기본값은 정지
+        self.check_parent_alive()
 
         if now - self.last_cmd_check >= C.CMD_CONFLICT_CHECK_SEC:
             self.check_cmd_publishers(now)
@@ -1426,6 +1436,12 @@ class DriveNode(Node):
                 self.arrow_spin_used += abs(self.odom.yaw - self.arrow_spin_start)   # 찾기로 돈 각도는 합쳐서 셈
             self.arrow_spin_start = None
             self.last_lane_m = self.odom_m
+            self.last_seen_x = lane_x
+            if self.lost_rec is not None:
+                self.get_logger().warn(f'[차선 되찾기] 선 찾음 ({self.lost_rec["phase"]} 단계, x={lane_x:.0f}) → 차선 주행')
+                self.lost_rec = None
+                self.lost_rec_end_m = self.odom_m
+                self.pid.clear()
         if lane_x < 0:
             if no_left:
                 # 우회전 뒤 갈림길 앞: 왼쪽 선이 끊겨 있으므로 서지 않고 직진 (AFTER_RIGHT_NO_LEFT_M 안에서만)
@@ -1472,6 +1488,10 @@ class DriveNode(Node):
                 t.linear.x = C.LANE_LOST_TURN_LINEAR
                 t.angular.z = C.TURN_RIGHT_ANGULAR
                 return t
+            if C.LOST_RECOVER and self.state == DRIVE:
+                t = self.lost_recover_twist()
+                if t is not None:
+                    return t
             self.get_logger().warn(f'차선 놓침 {lost_for:.1f}초 → 정지', throttle_duration_sec=1.0)
             self.pid.clear()
             return Twist()
@@ -1525,6 +1545,48 @@ class DriveNode(Node):
         self.last_lane_time = now
         return twist
 
+    def lost_recover_twist(self):
+        """차선 놓침 되찾기 (2026-11-17, config LOST_* 설명). 낼 명령, 또는 포기면 None (→ 정지)."""
+        r = self.lost_rec
+        if r is None:
+            if self.odom_m - self.lost_rec_end_m > C.LOST_RECOVER_RESET_M:
+                self.lost_rec_count = 0       # 되찾은 뒤 충분히 달렸으면 새로 셈
+            if self.lost_rec_count >= C.LOST_RECOVER_MAX:
+                self.get_logger().warn(f'[차선 되찾기] {C.LOST_RECOVER_MAX}번 해도 같은 곳에서 또 놓침 → 정지',
+                                       throttle_duration_sec=2.0)
+                return None
+            self.lost_rec_count += 1
+            left = self.last_seen_x < self.pid.setpoint
+            r = self.lost_rec = {'phase': 'back', 'back0': self.odom.backward_m, 'yaw0': self.odom.yaw,
+                                 'dir': 1.0 if left else -1.0}
+            self.lane.reset()                 # 추적을 버리고 바깥 선(가장 왼쪽)부터 다시
+            self.pid.clear()
+            self.get_logger().warn(f'[차선 되찾기] {self.lost_rec_count}번째 (마지막 선 x={self.last_seen_x:.0f}): '
+                                   f'뒤로 {C.LOST_BACK_M:.2f}m → 없으면 {"왼" if left else "오른"}쪽으로 '
+                                   f'{C.LOST_SPIN_ANGLE * 57.3:.0f}° 돌며 찾기')
+        if r['phase'] == 'back':
+            if self.odom.backward_m - r['back0'] < C.LOST_BACK_M:
+                t = Twist()
+                t.linear.x = -abs(C.LOST_BACK_SPEED)
+                return t
+            r['phase'] = 'spin'
+            r['yaw0'] = self.odom.yaw
+            self.get_logger().warn('[차선 되찾기] 뒤로 가도 선 없음 → 제자리 회전')
+        if r['phase'] == 'spin':
+            if abs(self.odom.yaw - r['yaw0']) < C.LOST_SPIN_ANGLE:
+                t = Twist()
+                t.angular.z = r['dir'] * abs(C.LOST_SPIN_ANGULAR)
+                return t
+            r['phase'] = 'done'
+            self.get_logger().warn('[차선 되찾기] 돌아도 선 없음 → 정지')
+        return None
+
+    def check_parent_alive(self):
+        """launch 가 먼저 죽으면(예: Ctrl+C 때 tee 가 죽어 launch 가 멈춤) 이 노드만 남아 계속 달릴 수 있음 → 정지·종료."""
+        if os.getppid() != self.parent_pid:
+            self.get_logger().error('launch(부모 프로세스)가 사라짐 → 정지하고 종료')
+            raise KeyboardInterrupt
+
     @staticmethod
     def pivot_right_twist():
         """오른쪽 바퀴를 축으로 우회전: 오른쪽 바퀴 속도가 0 이 되게 앞 속도 = |회전| × PIVOT_OFFSET_M."""
@@ -1572,13 +1634,26 @@ def main():
     # rclpy 기본 SIGINT 처리는 컨텍스트를 먼저 닫아서 finally 의 정지 명령이 안 나갈 수 있다.
     # → rclpy 신호 처리를 끄고 파이썬 KeyboardInterrupt 로 받은 뒤 정지 명령을 보낸다.
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+
+    def on_signal(signum, _frame):
+        # 2026-11-17: Ctrl+C 뒤에도 차가 계속 달림 (로그: launch 'user interrupted' 뒤 4초 넘게 drive_node 가 주행·상태 바꿈)
+        # → 신호를 받았는지 로그로 남기고, launch 가 5초 뒤 보내는 SIGTERM 에도 정지 명령을 보낸 뒤 끝냄 (예전에는 SIGTERM 이면 정지 없이 죽음)
+        print(f'[car_drive] 종료 신호 {signal.Signals(signum).name} 받음 → 정지', flush=True)
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGINT, on_signal)
+    signal.signal(signal.SIGTERM, on_signal)
     node = DriveNode()
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
         pass
     finally:
+        # 정지 명령을 보내는 동안 두 번째 신호(launch 가 다시 보내는 SIGINT 등)에 끊기지 않게
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
         node.stop_robot()  # Ctrl+C 시 반드시 정지
+        print('[car_drive] 정지 명령 보냄', flush=True)
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

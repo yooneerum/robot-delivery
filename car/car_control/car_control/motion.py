@@ -33,6 +33,7 @@ class Odometry:
         self.side_scale = side_scale
         self.angular_scale = angular_scale
         self.forward_m = 0.0
+        self.backward_m = 0.0             # 뒤로 간 거리 합 (크기. 2026-11-17 차선 놓침 되찾기)
         self.side_m = 0.0
         self.yaw = 0.0
         self.history_sec = history_sec
@@ -41,6 +42,7 @@ class Odometry:
     def integrate(self, vx, vy, wz, dt, now):
         if dt > 0:
             self.forward_m += max(0.0, vx) * dt * self.linear_scale
+            self.backward_m += max(0.0, -vx) * dt * self.linear_scale
             self.side_m += abs(vy) * dt * self.side_scale
             self.yaw += wz * dt * self.angular_scale
         self.yaw_hist.append((now, self.yaw))

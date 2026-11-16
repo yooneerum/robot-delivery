@@ -305,6 +305,20 @@ LANE_LOST_GRACE_SEC = 0.75
 # 2026-11-16 거리 기준 추가: 놓친 채 이 거리(m)를 가면 위 시간이 안 됐어도 정지/찾기로 (0.2 에서 0.75초 = 15cm 와 같게).
 #   0.5 m/s 면 0.3초. 서 있거나 천천히 갈 때는 위 시간이 상한
 LANE_LOST_GRACE_M = 0.15
+# 2026-11-17 차선 놓침 되찾기 (사용자 요청: 선을 놓쳐 27초 넘게 서 있었음, 실기 미시험)
+#   DRIVE 에서 위 유예(LANE_LOST_GRACE_*)를 넘겨도 바로 서지 않고
+#   ① 왔던 길로 LOST_BACK_M 뒤로 (방금까지 보이던 선이 다시 화면에 들어오게. 왔던 길이라 도로 밖으로 안 나감, 규정 1)
+#   ② 그래도 없으면 마지막으로 선이 보였던 쪽으로 제자리 LOST_SPIN_ANGLE 까지 회전
+#      (선이 목표보다 왼쪽에 있다 사라짐 → 왼쪽으로, 오른쪽에 있다 사라짐 → 오른쪽으로)
+#   ③ 그래도 없으면 예전처럼 정지. 어느 단계에서든 선이 보이면 바로 차선 주행으로
+#   되찾은 뒤 LOST_RECOVER_RESET_M 도 못 가서 또 놓치면 횟수를 이어 셈 → LOST_RECOVER_MAX 번 넘으면 정지 (같은 자리 왕복 방지)
+LOST_RECOVER = True
+LOST_BACK_M = 0.20            # 유예 동안 마지막 명령으로 간 15cm 보다 조금 더. TODO: 실측
+LOST_BACK_SPEED = 0.10        # m/s (뒤로는 천천히)
+LOST_SPIN_ANGLE = 0.52        # rad (약 30°). TODO: 실기 확인
+LOST_SPIN_ANGULAR = 0.6       # rad/s
+LOST_RECOVER_MAX = 2
+LOST_RECOVER_RESET_M = 0.5
 # 카메라 영상이 이 시간 넘게 안 오면 정지. 그 전까지는 직전 명령으로 계속 감
 # 2026-11-09: 1.0 → 3.0 (yolov5 부하로 영상이 늦을 때 멈추지 않게)
 IMAGE_TIMEOUT_SEC = 3.0
