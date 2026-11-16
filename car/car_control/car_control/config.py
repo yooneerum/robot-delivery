@@ -57,7 +57,7 @@ from car_control.motion import stop_overshoot_m   # noqa: E402 (정지 자리 �
 #   1: 모두 0.3 (서행 = 기본)          2: 기본 0.4, 서행 0.3          3: 기본 0.5, 서행 0.3
 # '기본' = 차선 주행(상차 전·뒤), 정해진 동작 직진. '서행' = 횡단보도 다가가기·교차로 앞 미리 감속, 화살표 우회전 중,
 #   주차 다가가기·옆이동, 출발 직후 선 찾기
-SPEED_STAGE = 0
+SPEED_STAGE = 1                    # 2026-11-16 0단계 주행(상차 정지 성공·주행 괜찮음) 뒤 0 → 1 (사용자)
 SLOW_FLOOR = 0.3                   # 사용자: 서행도 0.3 아래로는 내리지 않음 (1단계부터)
 _STAGE_CRUISE = {1: 0.3, 2: 0.4, 3: 0.5}
 _STAGE_SPIN = {1: 1.8, 2: 1.8, 3: 1.8}   # 제자리 회전 rad/s. 1.8 은 11-11 1.5배 때 '회전 좋음' 확인한 값
@@ -345,7 +345,8 @@ CROSSWALK_STOP_B_REF = 0.655       # 건너편 횡단보도 기준 (다가가기
 # 2026-11-16 0단계 주행 2번 (사용자): 횡단보도에서 약 18cm 떨어져 섬. 새 세부 규정 '횡단보도 15cm 이내에서 정지' → 8cm 더 (약 10cm)
 #   0.05 → 0.13 (0.15 m/s 에서 실제 더 가기 0.005 → 0.085m). 빠른 단계에서도 아래 식이 같은 자리를 유지하게 b 를 보정함
 #   선·횡단보도를 밟으면 ↓, 아직 15cm 넘게 멀면 ↑
-CROSSWALK_STOP_EXTRA_BASE_M = 0.13
+# 2026-11-16 그 뒤 주행 (사용자): 5cm 더 가까이 서도 좋겠음 → 0.13 → 0.18
+CROSSWALK_STOP_EXTRA_BASE_M = 0.18
 CROSSWALK_STOP_EXTRA_M = max(0.0, CROSSWALK_STOP_EXTRA_BASE_M - (CROSSWALK_APPROACH_SPEED - 0.06) * CROSSWALK_BOX_LAG_SEC)
 _CW_EXTRA_AT_REF = max(0.0, CROSSWALK_STOP_EXTRA_BASE_M - (CROSSWALK_REF_SPEED - 0.06) * CROSSWALK_BOX_LAG_SEC)
 # 2026-11-16 속도 올리기: 다가가기가 0.15 보다 빠르면 (상자 늦음 + 제동 + 위 더 가기 차이) 만큼 더 가므로 그만큼 b 를 일찍(작게).
