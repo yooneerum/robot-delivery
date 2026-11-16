@@ -309,6 +309,8 @@ class DriveNode(Node):
         """차선 따라 달리는 속도 (DRIVE). 상차 전/뒤 따로 (상차 전은 로봇팔 정지 자리 때문에 느리게)."""
         if self.arrow_led_off_odom is not None:
             return C.ARROW_TURN_SPEED     # 바닥 화살표 우회전(차선 추종) 중: 14:43 처럼 0.1 (17:24 주행: 0.2 로는 돌다 벽 앞에서 섬)
+        if self.in_load_zone():
+            return min(C.LANE_SPEED_BEFORE_LOAD, C.LOAD_ZONE_SPEED)   # 2026-11-16: 로봇팔이 자동차를 알아볼 수 있게
         return C.LANE_SPEED_AFTER_LOAD if self.loaded_done else C.LANE_SPEED_BEFORE_LOAD
 
     def steer_scale(self):
@@ -1197,6 +1199,13 @@ class DriveNode(Node):
             # 신호등 불빛 색 검출 (상태가 바뀔 수 있음: RED → 다가가기/정지, 초록 → 출발)
             self.update_lamps(now)
 
+        if (self.state == DRIVE and self.right_sign_pending is not None and not self.right_sign_cw
+                and not self.crosswalk_ignored()):
+            b = self.crosswalk_b(now)
+            if b is not None and b >= C.RIGHT_SIGN_CW_STOP_B:
+                # 2026-11-16 22:07: 우회전 표지판 앞 횡단보도 신호가 안 와서 지나침 → 가까운 횡단보도 상자로 직접 정지 (규정 6)
+                self.get_logger().warn(f'우회전 표지판 기억 중 횡단보도 b={b:.2f} ≥ {C.RIGHT_SIGN_CW_STOP_B} (신호 없음) → 정지')
+                self.set_state(CROSSWALK_STOP)
         if (self.state == DRIVE and self.right_sign_pending is not None and not self.right_sign_cw
                 and self.odom_m - self.right_sign_pending_m >= C.SIGN_LEAD_M):   # 2026-11-16: 시간 환산 → 간 거리
             # 우회전 표지판 뒤 횡단보도 정지가 없었음: 예전처럼 SIGN_LEAD_M 만큼 간 자리에서 돎

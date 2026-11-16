@@ -205,6 +205,7 @@ ros2 launch car_control car_control.launch.py video:=true
 - 서행 모두 0.4 (`ARROW_SPEED_CAP` 0.4, 사용자). 바닥 우회전 직진은 늦음 보정으로 0.61m (실기 미시험)
 - 상차 뒤 바닥 우회전도 직진 → 45° (`ARROW_MANEUVER_AFTER_LOAD`, 직진 `ARROW_LEAD_AFTER_LOAD_M` 1.10m 어림값, 실기 미시험)
 - 서행 없앰, 전체 0.5 (`SLOW_FLOOR`·`ARROW_SPEED_CAP` 0.5, 사용자: 흔들려도 일단). 정지·직진 거리는 늦음 보정 식으로 다시 계산됨 (실기 미시험)
+- 22:07·22:09 (전체 0.5): 바닥 우회전 완벽, 2번째 주차까지 ✅. 상차 두 번 다 실패(팔이 정지 요청 안 보냄) → 상차 구간만 `LOAD_ZONE_SPEED` 0.3. 우회전 표지판 앞 횡단보도 지나침 → 표지판 기억 중 가까운 횡단보도 b ≥ `RIGHT_SIGN_CW_STOP_B` 0.88 이면 정지 (실기 미시험)
 
 자세한 현재 상태(환경, 원본 분석, 구현 내용, 실기 결과, 할 일, 커밋 기록)는 **`PROGRESS.md`** 에 있다. 작업을 시작할 때 먼저 읽는다.
 
