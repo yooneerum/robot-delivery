@@ -39,6 +39,7 @@
 - Ctrl+C 시 정지 명령을 보내고 끝낸다 (CLAUDE.md 11-4)
 - LED 는 직접 켜지 않는다. /led_cmd 로만 요청한다 (녹/적은 D 노드가 속도를 보고 자동 처리)
 """
+import os
 import time
 
 import cv2
@@ -127,6 +128,10 @@ class DriveNode(Node):
         self.board_log_t = 0.0
         if MotorsState is not None:
             self.create_subscription(MotorsState, C.MOTOR_TOPIC, self.on_motor, 10)
+            self.get_logger().info(f'[보드 진단] 켜짐: {C.MOTOR_TOPIC} 바퀴 명령을 들음')
+        else:
+            self.get_logger().warn('[보드 진단] 꺼짐: MotorsState 메시지를 불러오지 못함 (형식 확인: ros2 topic info '
+                                   f'{C.MOTOR_TOPIC})')
         self.battery_mv = None
         self.battery_time = 0.0
         self.detections = []              # [(받은 시각, class_name, score, box)] 결과 영상 표시용
@@ -953,6 +958,9 @@ class DriveNode(Node):
         align = self.park_align_steer(now) if C.PARK_ALIGN_CROSSWALK else None
         if align is not None:
             t.angular.z = align           # 도착 뒤 50cm 직진 중에도 보이면 계속 맞춤
+            # 2026-11-16 20:23 분석: '[주차 각도] 는 찍히는데 보정 로그가 없음' → 실제로 쓰는 조향도 남김
+            self.get_logger().info(f'[주차 정렬] 횡단보도 줄 평균 {self.park_align[1]:+.1f}° → 조향 {align:+.2f} '
+                                   f'(도착 뒤={self.park_near})', throttle_duration_sec=0.3)
         elif not self.park_near and seen is not None and now - seen[0] <= C.PARK_STEER_SEEN_SEC:
             # 표지판 옆을 일직선으로 지나가는 길: 표지판 크기(h)로 정한 목표 x 에 표지판을 둠 (들이받지 않게)
             target = self.park_target_x(seen[2])
@@ -1074,6 +1082,15 @@ class DriveNode(Node):
             rgb = np.asarray(self.bridge.imgmsg_to_cv2(img_msg, 'rgb8'), dtype=np.uint8)
             band = bottom_band(self.lane.get_binary(rgb), C.PARK_LINE_ROI_X, C.PARK_LINE_ROI_Y, C.PARK_LINE_MIN_FRAC)
             y = None if band is None else band[0]          # 가장 아래 노란 띠의 위 끝
+            if band is None and self.state == PARK_LINE and C.PARK_LINE_SAVE_DIR and not getattr(self, 'park_line_saved', False):
+                # 2026-11-16 20:23: 마무리 때 '띠 없음' 만 반복 → 그 사진을 남겨 기준(ROI·색)을 점검
+                self.park_line_saved = True
+                path = os.path.join(C.PARK_LINE_SAVE_DIR, time.strftime('park_line_%m%d_%H%M%S.jpg'))
+                try:
+                    cv2.imwrite(path, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+                    self.get_logger().warn(f'[주차 선] 띠가 안 보여 사진 저장: {path}')
+                except Exception as e:  # 저장 실패는 주행에 영향 없게
+                    self.get_logger().warn(f'[주차 선] 사진 저장 실패: {e}')
             self.park_line = (now, y)
             txt = '없음' if band is None else f'위 {band[0]:.3f} 아래 {band[1]:.3f}'
             self.get_logger().info(f'[주차 선] 띠 {txt} (목표 위 끝 {C.PARK_LINE_TARGET_Y}, '
@@ -1545,6 +1562,8 @@ class DriveNode(Node):
         self.check_board_motion(now, vx)
 
     def on_motor(self, msg):
+        if self.motor_last_t < 0:
+            self.get_logger().info(f'[보드 진단] 바퀴 명령 첫 수신 (바퀴 {len(getattr(msg, "data", []))}개)')
         self.motor_last_t = time.monotonic()
         self.motor_count += 1
         vals = [abs(float(getattr(m, 'rps', 0.0))) for m in getattr(msg, 'data', [])]
