@@ -18,6 +18,7 @@ RESULT_IMAGE_TOPIC = '~/image_result'
 # 보드 진단 (2026-11-16 저녁): 'DRIVE 인데 안 움직임' 때 /controller/cmd_vel 은 0.5 가 나가는데 바퀴가 안 돎 (부저 켠 주행에서 3번).
 #   odom_publisher 가 바꿔 보내는 바퀴 명령(set_motor)을 같이 듣고, 우리가 앞으로 가라고 하는데 바퀴 명령이 안 오거나 0 이면 로그.
 #   메시지 형식은 Pi 에서 ros2 topic info 로 확인 필요 (MotorsState 로 추정, 못 불러오면 이 진단만 꺼짐). TODO: 실기 확인 필요
+MOTOR_IDS = (1, 2, 3, 4)           # 끌 때 보드에 '바퀴 0' 을 보낼 바퀴 번호 (보드 진단 로그 '바퀴 4개'). TODO: 실기 확인 필요
 MOTOR_TOPIC = '/ros_robot_controller/set_motor'   # ros2 topic list 로 확인 (2026-11-16)
 BOARD_CHECK_SEC = 1.0              # 앞으로 명령이 이 시간 넘게 이어지는데 바퀴 명령이 안 오거나 0 이면 경고
 BATTERY_TOPIC = '/ros_robot_controller/battery'   # std_msgs/UInt16. TODO: 실기 확인 필요 (ros2 topic info 로 타입)

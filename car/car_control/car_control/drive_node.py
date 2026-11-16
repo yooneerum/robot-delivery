@@ -55,6 +55,10 @@ try:
     from ros_robot_controller_msgs.msg import MotorsState   # 바퀴 명령 (보드 진단용, 형식 추정)
 except ImportError:
     MotorsState = None
+try:
+    from ros_robot_controller_msgs.msg import MotorState    # 바퀴 하나 (종료할 때 보드에 직접 정지 명령)
+except ImportError:
+    MotorState = None
 from sensor_msgs.msg import Image
 from std_msgs.msg import Bool, Empty, String, UInt16
 
@@ -127,8 +131,13 @@ class DriveNode(Node):
         self.motor_count = 0              # 받은 개수 (1초마다 몇 개 오는지)
         self.forward_since = None         # 앞으로 가라는 명령이 이어진 시작 시각
         self.board_log_t = 0.0
+        self.motor_stop_pub = None
         if MotorsState is not None:
             self.create_subscription(MotorsState, C.MOTOR_TOPIC, self.on_motor, 10)
+            if MotorState is not None:
+                # 2026-11-16 밤: Ctrl+C 로 끄면 odom_publisher 가 먼저 꺼져 cmd_vel 정지 명령이 바퀴까지 안 가고
+                #   보드가 마지막 바퀴 명령으로 계속 굴러감 → 끌 때 보드(set_motor)에도 직접 '바퀴 0' 을 보냄
+                self.motor_stop_pub = self.create_publisher(MotorsState, C.MOTOR_TOPIC, 10)
             self.get_logger().info(f'[보드 진단] 켜짐: {C.MOTOR_TOPIC} 바퀴 명령을 들음')
         else:
             self.get_logger().warn('[보드 진단] 꺼짐: MotorsState 메시지를 불러오지 못함 (형식 확인: ros2 topic info '
@@ -1679,13 +1688,22 @@ class DriveNode(Node):
                 f'→ odom_publisher 쪽. (바퀴 명령이 정상인데 안 움직이면 이 줄이 안 뜸 → 보드·모터 쪽)')
 
     def stop_robot(self):
-        for _ in range(3):
+        """끌 때 정지: cmd_vel 0 + 보드 바퀴 명령(set_motor)에도 직접 0 (odom_publisher 가 먼저 꺼져도 멈추게, 2026-11-16)."""
+        zero_motor = None
+        if self.motor_stop_pub is not None:
             try:
+                zero_motor = MotorsState(data=[MotorState(id=i, rps=0.0) for i in C.MOTOR_IDS])
+            except Exception as e:
+                print(f'[car_drive] 바퀴 0 명령 만들기 실패: {e}')
+        for _ in range(5):
+            try:
+                if zero_motor is not None:
+                    self.motor_stop_pub.publish(zero_motor)   # 먼저 보드에 직접 (odom_publisher 를 거치지 않음)
                 self.cmd_pub.publish(Twist())
             except Exception as e:  # 컨텍스트가 이미 닫힌 경우
                 print(f'[car_drive] 정지 명령 전송 실패: {e}')
                 return
-            time.sleep(0.05)
+            time.sleep(0.03)
 
 
 def main():
