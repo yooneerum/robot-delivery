@@ -63,7 +63,9 @@ LEARN_FRAMES = 20          # 빈 도로 기준 사진을 만들 때 모을 장�
 DIFF_THRESHOLD = 35        # 기준 사진과 밝기 차이가 이보다 크면 "달라진 점"  # TODO: 실기 확인 필요
 CAR_AREA_RATIO = 0.25      # 전체 변화(색 상관없이)가 이 비율 이상 + 반쪽 공이 보이면 "자동차 같음" (공이 보일 때의 경로)
                            # 2026-11-10 실측: 자동차 도착 때 37~41% (차체+회색 바구니), 손+빨간 볼펜 12~16% → 25%로 거름
-CONFIRM_SEC = 0.5          # "자동차 같음"이 이 시간(초) 동안 계속돼야 도착 (1.5→0.5: 손·LED·볼펜은 색·크기·모양 기준이 이미 거름)
+CONFIRM_SEC = 0.3          # "자동차 같음"이 이 시간(초) 동안 계속돼야 도착 (1.5→0.5: 손·LED·볼펜은 색·크기·모양 기준이 이미 거름)
+                           # 0.5→0.3 (2026-11-16, #95): 자동차 0.5 m/s 에서 0.5초 확인이 끝났을 때 앞쪽 끝이 이미 97px.
+                           #   카메라 약 14장/초 → 0.3초 = 약 4장 (#95 제안 0.2~0.3 중 착각을 더 거르는 쪽)
                            # 너무 길면 자동차가 그만큼 더 지나가서 멈춤 → C의 APPROACH 속도와 맞춰 조정  # TODO: 실기 확인 필요
 BG_UPDATE_RATE = 0.02      # 자동차가 없을 때 기준 사진을 새 사진 쪽으로 얼마나 섞을지 (조명 변화 따라가기)
 BG_UPDATE_MAX_RATIO = 0.03 # 달라진 비율이 이보다 작을 때만 섞음 (자동차가 들어오는 중 5~25%일 때 섞으면 자동차가 빈 도로에 묻힘)
@@ -161,9 +163,11 @@ LOAD_SIM_SEC = 3.0         # --result 시험: 자동차가 멈춘 뒤 결과를 
 #   착각 도착 때 앞쪽 끝: 0·0·0·0px (18:05·18:12·18:27·20:13, 밝기 보정 x0.60~0.92 = 화면 왼쪽 끝까지 한꺼번에 바뀜)
 #   자동차는 오른쪽에서 들어와 정지선을 넘는 순간 도착하므로, 그 순간 앞쪽 끝이 왼쪽 끝에 있을 수 없다
 #   → 앞쪽 끝이 STOP_LINE_MIN_X ~ STOP_LINE_X 사이일 때만 도착. None 이면 끔 (예전과 같음)
+#   예외 (2026-11-16 21:53, 자동차 0.5 m/s): 이번 car? 동안 앞쪽 끝이 STOP_LINE_MIN_X 이상에 있었으면(오른쪽에서 지나옴) 왼쪽이어도 도착
 STOP_LINE_MIN_X = 150      # TODO: 실기 확인 필요 (진짜 253~271px 보다 넉넉히 왼쪽, 착각 0px 보다 오른쪽)
-STOP_LINE_X = 287          # 정지선 x 픽셀 (None이면 끔). 2026-11-10 실측: 팔 정면 좋은 자리에서 앞쪽 끝 267px
-                           # + 밀리는 거리 임시 20px. 자동차가 달릴 수 있게 되면 --stop의 slid 값으로 다시 정함  # TODO: slid 실측
+STOP_LINE_X = 417          # 정지선 x 픽셀 (None이면 끔). 2026-11-10 실측: 팔 정면 좋은 자리에서 앞쪽 끝 267px
+                           # + 밀리는 거리. 처음엔 임시 20px(→287), 2026-11-16 #95 실측: 정지 요청 뒤 앞쪽 끝 270 → 117~131px
+                           #   = 약 150px 밀림 (그때 속도) → 267 + 150 = 417. 0.5 m/s 면 더 밀릴 수 있음  # TODO: 0.5 m/s 실기 확인
 # ===== 오른쪽 진입 확인 (2026-11-10 추가): 그림자 거르기 =====
 ENTRY_CHECK = True         # True면 화면 오른쪽에서 들어온 덩어리만 자동차로 봄. 문제 생기면 False로 끄면 예전과 같음
 ENTRY_RIGHT_FRAC = 0.8     # 감지 영역의 오른쪽 20% 띠 = 자동차가 들어오는 입구  # TODO: 팔 실제 자리에서 확인
@@ -281,6 +285,7 @@ class CarDetector:
         self._next_left_note = 0.0  # '앞쪽 끝 너무 왼쪽' 글을 다음에 찍을 수 있는 시각
         self._ghost_until = None    # 이 시각까지만 잔상 지우기 (learn() 에서 정함)
         self._stuck_x = None        # car? 동안 앞쪽 끝 기준 위치 (안 움직이면 잔상)
+        self._seen_right = False    # 이번 car? 동안 앞쪽 끝이 STOP_LINE_MIN_X 이상(오른쪽)에 한 번이라도 있었는지
         self._stuck_since = None   # '사람·그림자로 보고 무시' 글을 다음에 찍을 수 있는 시각
 
     def _push_view(self, frame, car, now):
@@ -415,6 +420,7 @@ class CarDetector:
             self.streak += 1
             if self.since is None:
                 self.since = now         # "자동차 같음"이 시작된 시각 기억
+                self._seen_right = False # 새로 셀 때마다 '오른쪽에 있었음'도 처음부터
                 if SAVE_ARRIVAL:
                     self._start_frame = frame.copy()   # 무엇 때문에 시작됐는지 도착 때 같이 저장
         else:
@@ -457,9 +463,16 @@ class CarDetector:
                 self._stuck_x = self._stuck_since = None
         else:
             self._stuck_x = self._stuck_since = None
+        # 2026-11-16 21:53 실기: 0.5 m/s 진짜 자동차가 0.5초 확인 동안 앞쪽 끝 97px 까지 가서 아래 규칙에 막혀 정지 요청 안 나감.
+        #   밝기 착각은 처음부터 왼쪽 끝(0px 등)이지만, 진짜 자동차는 오른쪽(150px 이상)에서 지나온다.
+        #   → 이번 car? 동안 앞쪽 끝이 STOP_LINE_MIN_X 이상에 한 번이라도 있었으면 왼쪽이어도 도착으로 본다.
+        if (self.since is not None and STOP_LINE_MIN_X is not None and self.front_x is not None
+                and self.front_x >= STOP_LINE_MIN_X):
+            self._seen_right = True          # 오른쪽에 있었던 것 기억 (since 가 끊기면 새로 셀 때 지워짐)
         past_line = STOP_LINE_X is None or (self.front_x is not None and self.front_x <= STOP_LINE_X)
         if (past_line and STOP_LINE_MIN_X is not None and self.front_x is not None
-                and self.front_x < STOP_LINE_MIN_X and self.since is not None and not self.arrived):
+                and self.front_x < STOP_LINE_MIN_X and self.since is not None and not self.arrived
+                and not self._seen_right):   # 오른쪽에서 지나온 자동차는 막지 않음
             # 정지선 넘었는데 앞쪽 끝이 너무 왼쪽(0px 등) = 화면 왼쪽 끝까지 바뀜 → 자동차가 아님 (밝기 변화 등)
             past_line = False
             if now >= self._next_left_note:
