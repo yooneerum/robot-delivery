@@ -15,6 +15,11 @@ RESULT_IMAGE_TOPIC = '~/image_result'
 
 # ===== 배터리 표시 (결과 영상 우측 상단, 시험용 화면에만 쓰고 주행 판단에는 안 씀) =====
 # 2026-11-09 실기: 'ros2 topic echo' 로 'data: 6422' 확인 → mV 단위
+# 보드 진단 (2026-11-16 저녁): 'DRIVE 인데 안 움직임' 때 /controller/cmd_vel 은 0.5 가 나가는데 바퀴가 안 돎 (부저 켠 주행에서 3번).
+#   odom_publisher 가 바꿔 보내는 바퀴 명령(set_motor)을 같이 듣고, 우리가 앞으로 가라고 하는데 바퀴 명령이 안 오거나 0 이면 로그.
+#   메시지 형식은 Pi 에서 ros2 topic info 로 확인 필요 (MotorsState 로 추정, 못 불러오면 이 진단만 꺼짐). TODO: 실기 확인 필요
+MOTOR_TOPIC = '/ros_robot_controller/set_motor'   # ros2 topic list 로 확인 (2026-11-16)
+BOARD_CHECK_SEC = 1.0              # 앞으로 명령이 이 시간 넘게 이어지는데 바퀴 명령이 안 오거나 0 이면 경고
 BATTERY_TOPIC = '/ros_robot_controller/battery'   # std_msgs/UInt16. TODO: 실기 확인 필요 (ros2 topic info 로 타입)
 # 2셀 리튬(완충 8.4V) 가정. TODO: 배터리 사양 확인 필요
 BATTERY_OK_MV = 7400       # 이상이면 초록

@@ -50,6 +50,10 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 from ros_robot_controller_msgs.msg import ButtonState
+try:
+    from ros_robot_controller_msgs.msg import MotorsState   # 바퀴 명령 (보드 진단용, 형식 추정)
+except ImportError:
+    MotorsState = None
 from sensor_msgs.msg import Image
 from std_msgs.msg import Bool, Empty, String, UInt16
 
@@ -115,6 +119,14 @@ class DriveNode(Node):
         self.create_subscription(String, T['TOPIC_SIGN'], self.on_sign, 10)
         self.create_subscription(String, T['TOPIC_ARROW'], self.on_arrow, 10)
         self.create_subscription(UInt16, C.BATTERY_TOPIC, self.on_battery, 1)
+        # 보드 진단: odom_publisher → 보드로 가는 바퀴 명령을 들음 (2026-11-16 'DRIVE 인데 안 움직임')
+        self.motor_last_t = -1e9          # 바퀴 명령을 마지막으로 받은 시각
+        self.motor_last_max = 0.0         # 그 명령의 바퀴 회전 크기 최댓값 (rps)
+        self.motor_count = 0              # 받은 개수 (1초마다 몇 개 오는지)
+        self.forward_since = None         # 앞으로 가라는 명령이 이어진 시작 시각
+        self.board_log_t = 0.0
+        if MotorsState is not None:
+            self.create_subscription(MotorsState, C.MOTOR_TOPIC, self.on_motor, 10)
         self.battery_mv = None
         self.battery_time = 0.0
         self.detections = []              # [(받은 시각, class_name, score, box)] 결과 영상 표시용
@@ -1530,6 +1542,35 @@ class DriveNode(Node):
         out = Twist()                     # 받은 twist 는 last_lane_twist 등으로 다시 쓰이므로 고치지 않음
         out.linear.x, out.linear.y, out.angular.z = float(vx), float(vy), float(wz)
         self.cmd_pub.publish(out)
+        self.check_board_motion(now, vx)
+
+    def on_motor(self, msg):
+        self.motor_last_t = time.monotonic()
+        self.motor_count += 1
+        vals = [abs(float(getattr(m, 'rps', 0.0))) for m in getattr(msg, 'data', [])]
+        self.motor_last_max = max(vals) if vals else 0.0
+
+    def check_board_motion(self, now, vx):
+        """우리가 앞으로 가라고 하는데(vx > 0.05) 바퀴 명령이 안 오거나 0 이면 [보드 진단] 로그 (원인 가르기용, 동작은 안 바꿈)."""
+        if MotorsState is None:
+            return
+        if vx <= 0.05:
+            self.forward_since = None
+            return
+        if self.forward_since is None:
+            self.forward_since = now
+            self.motor_count = 0
+            return
+        if now - self.forward_since < C.BOARD_CHECK_SEC or now - self.board_log_t < 2.0:
+            return
+        no_msg = now - self.motor_last_t > 0.5
+        zero = self.motor_last_max < 0.05
+        if no_msg or zero:
+            self.board_log_t = now
+            self.get_logger().error(
+                f'[보드 진단] 앞으로 {vx:.2f} 명령 {now - self.forward_since:.1f}초째인데 바퀴 명령 '
+                f'{"안 옴 (마지막 " + f"{now - self.motor_last_t:.1f}초 전)" if no_msg else "0 (rps " + f"{self.motor_last_max:.2f})"} '
+                f'→ odom_publisher 쪽. (바퀴 명령이 정상인데 안 움직이면 이 줄이 안 뜸 → 보드·모터 쪽)')
 
     def stop_robot(self):
         for _ in range(3):

@@ -194,6 +194,7 @@ ros2 launch car_control car_control.launch.py video:=true
 - 저녁: 3단계(기본 0.5·서행 0.3)가 너무 느림 → dev 에서 새 브랜치 `feature/C-stage3`: 부저 기본 꺼짐 + **기본 0.5·서행 0.4·화살표 0.3** (`ARROW_SPEED_CAP`) (사용자 결정, 실기 미시험). 진단 로그·서행 나누기·시험 패널은 `feature/C-drive-tune` 에만
 - 새 3단계 첫 주행: 전반적으로 빨라짐·횡단보도 좋음 ✅. 주차 10cm·교차로 5cm 밀림 → `PARK_LOST_M` 0.10, `RIGHT_SIGN_AFTER_STOP_M` 0.56 (실기 미시험)
 - 주차 마무리: 노란 띠 안 보이면 0.08 m/s 후진하며 찾기 (`PARK_LINE_BACK_SPEED`, 사용자 요청, 실기 미시험)
+- 'DRIVE 인데 안 움직임' 원인 가르기: `[보드 진단]` (cmd_vel 은 나가는데 set_motor 가 안 오거나 0 이면 기록). 부저는 원인 확인 전까지 기본 꺼짐
 
 자세한 현재 상태(환경, 원본 분석, 구현 내용, 실기 결과, 할 일, 커밋 기록)는 **`PROGRESS.md`** 에 있다. 작업을 시작할 때 먼저 읽는다.
 
