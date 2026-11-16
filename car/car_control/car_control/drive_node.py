@@ -184,6 +184,8 @@ class DriveNode(Node):
         self.arrow_spin_used = 0.0        # 이번 화살표 우회전에서 찾기로 돈 각도 합 (ARROW_LOST_SPIN_TOTAL)
         self.arrow_settle = 0             # 화살표 우회전 중 노란 선이 목표 근처에 연속으로 들어온 프레임 수
         self.arrow_start_m = 0.0          # 화살표 모드 시작 거리 (ARROW_LED_MAX_M)
+        self.arrow_yaw0 = 0.0             # 화살표 모드 시작 때 yaw (ARROW_MAX_TURN)
+        self.arrow_cap_hit = False        # 화살표 우회전이 회전 상한에 닿았는지
         self.right_raw_times = []         # yolov5 right 상자를 본 시각들 (브리지 확정이 안 올 때 예비 판단)
         self.right_sign_done = False      # 우회전 표지판 동작을 이미 했는지
         self.park_total_start_odom = 0.0  # 주차 다가가기를 시작한 자리 (PARK_TOTAL_M 계산)
@@ -303,6 +305,12 @@ class DriveNode(Node):
         if self.in_load_zone():
             return C.LANE_LOAD_SETPOINT_X
         return C.LANE_SETPOINT_X
+
+    def arrow_turned(self):
+        """화살표 모드 시작 뒤 오른쪽으로 돈 각도 (rad, 센 yaw). 화살표 모드가 아니면 0."""
+        if self.arrow_led_off_odom is None:
+            return 0.0
+        return self.arrow_yaw0 - self.odom.yaw
 
     def in_load_zone(self):
         """상차 전, 횡단보도 정지를 LOAD_ZONE_AFTER_CROSSWALKS 번 한 뒤 (상차 구역 앞 → 왼쪽 노란 선에 가까이)."""
@@ -1100,6 +1108,8 @@ class DriveNode(Node):
             self.arrow_spin_start = None
             self.arrow_settle = 0
             self.arrow_start_m = self.odom_m
+            self.arrow_yaw0 = self.odom.yaw
+            self.arrow_cap_hit = False
             self.get_logger().warn(f'바닥 화살표 {arrow} → {led} 점멸, 차선 따라 회전 ({C.ARROW_LED_M:.1f}m 뒤 끔)')
             return
         # 2026-11-10 밤 (사용자 결정): 화살표 위로 직진 → 제자리 ARROW_SPIN_ANGLE(45°) (예전: 0.15m 뒤 반지름 0.13m 로 52° 돌기)
@@ -1416,11 +1426,17 @@ class DriveNode(Node):
                 if self.arrow_spin_start is None:
                     self.arrow_spin_start = self.odom.yaw
                 spun = abs(self.odom.yaw - self.arrow_spin_start)
-                if spun < C.ARROW_LOST_SPIN_ANGLE and self.arrow_spin_used + spun < C.ARROW_LOST_SPIN_TOTAL:   # 시간 → 돈 각도, 합 상한
+                if (spun < C.ARROW_LOST_SPIN_ANGLE and self.arrow_spin_used + spun < C.ARROW_LOST_SPIN_TOTAL   # 시간 → 돈 각도, 합 상한
+                        and self.arrow_turned() < C.ARROW_MAX_TURN):
                     self.get_logger().warn('화살표 우회전 중 차선 놓침 → 제자리 오른쪽으로 찾기', throttle_duration_sec=1.0)
                     t = Twist()
                     t.angular.z = -abs(C.ARROW_LOST_SPIN_ANGULAR)
                     return t
+                # 2026-11-16: 찾기·회전 상한을 다 써도 서 있지 않음 (서 있으면 화살표 모드가 안 끝나 DRIVE 인 채로 멈춤) → 천천히 직진
+                self.get_logger().warn('화살표 우회전 중 차선 놓침 (회전 상한) → 천천히 직진하며 찾기', throttle_duration_sec=1.0)
+                t = Twist()
+                t.linear.x = C.ARROW_LOST_CREEP_SPEED
+                return t
             if C.LANE_RIGHT_TURN and self.turn_right_count >= C.LANE_TURN_RIGHT_COUNT and lost_for < C.LANE_LOST_TURN_SEC:
                 # 오른쪽 커브 도중에 놓침: 서면 화면이 안 바뀌어 다시 못 찾으므로 천천히 계속 돈다
                 self.get_logger().warn('우회전 중 차선 놓침 → 천천히 계속 회전', throttle_duration_sec=1.0)
@@ -1454,9 +1470,19 @@ class DriveNode(Node):
                                     -k * C.PID_OUTPUT_LIMIT, k * C.PID_OUTPUT_LIMIT)
             if self.arrow_led_off_odom is not None:
                 self.arrow_settle = self.arrow_settle + 1 if abs(lane_x - setpoint) <= C.ARROW_SETTLE_PX else 0
+                if self.arrow_turned() >= C.ARROW_MAX_TURN:
+                    # 2026-11-16: 이미 110° 넘게 돎 → 더 오른쪽으로 꺾지 않음. 처음 닿을 때 잡고 있던 선을 버리고 바깥 선부터 다시
+                    if not self.arrow_cap_hit:
+                        self.arrow_cap_hit = True
+                        self.get_logger().warn(f'화살표 우회전 {self.arrow_turned() * 57.3:.0f}° 돎 (상한) → 오른쪽 조향 멈춤, '
+                                               f'선 다시 잡기 (x={lane_x:.0f})')
+                        self.lane.reset()
+                        self.pid.clear()
+                    twist.angular.z = max(twist.angular.z, 0.0)
                 # 2026-11-16 15:01: 상차 뒤 화살표 우회전에서 벽 쪽 먼 노란 선을 잡고 크게 꺾어 길을 잃음 → 다음 주행에서 원인 보려고 기록
                 self.get_logger().info(f'[화살표 차선] x={lane_x:.0f} 목표={setpoint} 조향={twist.angular.z:+.2f} '
-                                       f'남은 {self.arrow_led_off_odom - self.odom_m:.2f}m 자리잡음 {self.arrow_settle}',
+                                       f'남은 {self.arrow_led_off_odom - self.odom_m:.2f}m 자리잡음 {self.arrow_settle} '
+                                       f'돈 각도 {self.arrow_turned() * 57.3:.0f}°',
                                        throttle_duration_sec=0.2)
         hold_x = C.LANE_SETPOINT_X + C.RIGHT_CURVE_HOLD_MARGIN
         self.curve_hold_count = self.curve_hold_count + 1 if lane_x > hold_x else 0
