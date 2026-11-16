@@ -4,73 +4,133 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>주행 시험 패널</title>
+<!-- 글꼴: 인터넷이 되면 Pretendard·JetBrains Mono, 안 되면 Windows 기본 글꼴로 -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap">
 <style>
-/* 주행 시험 패널 (C) — drive_panel.py 가 Pi 에서 보내 주는 페이지. 인터넷 없이도 열리게 글꼴·라이브러리를 안 씀 */
+/* 주행 시험 패널 (C) — drive_panel.py 가 Pi 에서 보내 주는 페이지.
+   어두운 관제 화면 바탕 + 차선 노랑 하나만 강조색. 밝은 테마는 시스템 설정이 밝을 때. */
 :root{
-  --bg:#f1f2ee; --surface:#fff; --sunk:#e8eae4; --ink:#1c2024; --muted:#5d646b; --line:#d6d9d1;
-  --lane:#e2ad00; --lane-ink:#7a5c00; --ok:#2f7d4a; --ok-soft:#dff0e4; --warn:#b2541a; --warn-soft:#fbe9dd;
-  --stop:#c0392b; --code-bg:#1d2125; --code-ink:#e9ece6; --code-dim:#8e969d;
-  --f-body:system-ui,"Malgun Gothic","Apple SD Gothic Neo",sans-serif; --f-mono:ui-monospace,Consolas,"D2Coding",monospace;
+  --bg:#0d0f13; --bg2:#12151b; --surface:#171b22; --raise:#1e232c; --line:#262c36; --line2:#323a46;
+  --ink:#eef1f5; --ink2:#c3c9d3; --muted:#8a93a2;
+  --accent:#f5b81f; --accent-ink:#1a1405; --accent-soft:rgba(245,184,31,.14);
+  --ok:#3ecf8e; --ok-soft:rgba(62,207,142,.14); --warn:#ff9f5a; --warn-soft:rgba(255,159,90,.14);
+  --stop:#f2545b; --stop-soft:rgba(242,84,91,.14);
+  --con:#0a0c10; --con-ink:#d9dee6; --con-dim:#5f6878;
+  --f-body:"Pretendard Variable",Pretendard,-apple-system,"Segoe UI","Malgun Gothic",sans-serif;
+  --f-mono:"JetBrains Mono",ui-monospace,Consolas,"D2Coding",monospace;
+  --r:14px; color-scheme:dark;
 }
-@media (prefers-color-scheme:dark){:root{
-  --bg:#14171a; --surface:#1c2024; --sunk:#111416; --ink:#e7e9e4; --muted:#9aa1a7; --line:#2e343a;
-  --lane:#f0c23a; --lane-ink:#f0c23a; --ok:#6cc68c; --ok-soft:#1b3324; --warn:#f0a06a; --warn-soft:#3a2516;
-  --stop:#ef6b5d; --code-bg:#0d0f11; color-scheme:dark}}
+@media (prefers-color-scheme:light){:root{
+  --bg:#f4f5f7; --bg2:#eceef1; --surface:#fff; --raise:#f7f8fa; --line:#e3e6eb; --line2:#d3d8df;
+  --ink:#14171c; --ink2:#363c46; --muted:#6b7380;
+  --accent:#f2b20c; --accent-ink:#1a1405; --accent-soft:rgba(242,178,12,.16);
+  --ok:#16a06a; --ok-soft:rgba(22,160,106,.12); --warn:#d26a1c; --warn-soft:rgba(210,106,28,.12);
+  --stop:#e0383f; --stop-soft:rgba(224,56,63,.10);
+  --con:#11141a; --con-ink:#d9dee6; --con-dim:#6b7484; color-scheme:light}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}   /* display:flex 가 hidden 을 이겨서 로그인 창이 안 닫히던 문제 */
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--f-body)}
-header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--surface)}
-h1{font-size:18px;margin:0;font-weight:700}
-.pills{display:flex;gap:6px;flex-wrap:wrap;font-size:13px}
-.pill{border:1px solid var(--line);border-radius:999px;padding:1px 10px;background:var(--sunk);font-family:var(--f-mono);font-size:12.5px}
-.pill.warn{background:var(--warn-soft);color:var(--warn);border-color:transparent;font-family:var(--f-body)}
-.pill.ok{background:var(--ok-soft);color:var(--ok);border-color:transparent;font-family:var(--f-body)}
-main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:16px;padding:16px;max-width:1400px;margin:0 auto}
-@media (max-width:860px){main{grid-template-columns:1fr}}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:12px;min-width:0}
-.cam{position:relative;background:#000;border-radius:8px;aspect-ratio:4/3;overflow:hidden;display:flex;align-items:center;justify-content:center}
-.cam img{width:100%;height:100%;object-fit:contain;display:block}
-.cam .ph{position:absolute;color:#aab;font-size:14px;text-align:center;padding:16px}
-.cam .rec{position:absolute;top:10px;right:10px;background:rgba(0,0,0,.65);color:#fff;font:600 13px var(--f-mono);padding:3px 10px;border-radius:999px;display:flex;gap:6px;align-items:center}
-.cam .rec i{width:9px;height:9px;border-radius:50%;background:#e74c3c;animation:blink 1s infinite}
-@keyframes blink{50%{opacity:.25}}
-.big{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-button,.btn{font:inherit;font-weight:600;border-radius:8px;padding:9px 14px;border:1px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer;text-decoration:none;text-align:center}
-button:hover,.btn:hover{border-color:var(--ink)}
-button:disabled{opacity:.45;cursor:default}
-button:focus-visible,.btn:focus-visible{outline:2px solid var(--lane);outline-offset:2px}
-.go{background:var(--lane);border-color:var(--lane);color:#1c1a12;font-size:17px;padding:14px}
-.stop{background:var(--stop);border-color:var(--stop);color:#fff;font-size:17px;padding:14px}
-.small{display:flex;gap:8px;flex-wrap:wrap}
-.small button{font-weight:500;font-size:13.5px;padding:6px 12px}
-label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600}
-select,input[type=text],input[type=password]{font:inherit;font-weight:400;width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--sunk);color:var(--ink)}
-.checks{display:flex;gap:14px;flex-wrap:wrap;font-size:14px}
-.checks label{display:flex;gap:6px;align-items:center;cursor:pointer}
-details summary{cursor:pointer;font-size:14px;font-weight:600}
-.opts{display:flex;flex-direction:column;gap:10px;margin-top:10px}
-.hint{font-size:13px;color:var(--muted);margin:0}
-.after{border:1px solid var(--ok);background:var(--ok-soft);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px}
-.after .row{display:flex;gap:8px;flex-wrap:wrap}
-.console{background:var(--code-bg);color:var(--code-ink);font:12.5px/1.5 var(--f-mono);border-radius:8px;padding:10px 12px;height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
-.console .t{color:var(--code-dim)}
-.console .s{color:#ffd34d;font-weight:600}
-.console .e{color:#ff8a7a}
-.console .k{color:#8fd19e}
-.head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
-h2{font-size:15px;margin:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--f-body);letter-spacing:-.01em;-webkit-font-smoothing:antialiased}
+code{font-family:var(--f-mono);font-size:.88em;background:var(--raise);border:1px solid var(--line);padding:1px 6px;border-radius:6px}
+
+/* 상단 */
+header{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;
+  padding:14px 24px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px}
+.brand .mark{width:12px;height:28px;border-radius:3px;background:repeating-linear-gradient(var(--accent) 0 8px,transparent 8px 12px)}
+h1{font-size:22px;line-height:1.2;margin:0;font-weight:700;letter-spacing:-.02em}
+.pills{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:999px;padding:4px 12px;background:var(--surface);
+  font-size:14px;font-weight:500;color:var(--ink2);white-space:nowrap}
+.pill.mono{font-family:var(--f-mono);font-size:13px}
+.pill.warn{background:var(--warn-soft);color:var(--warn);border-color:transparent}
+.pill.ok{background:var(--ok-soft);color:var(--ok);border-color:transparent}
+.pill.ok::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+
+/* 배치 */
+main{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(360px,1fr);gap:20px;padding:20px 24px 40px;max-width:1500px;margin:0 auto}
+@media (max-width:980px){main{grid-template-columns:1fr;padding:16px}header{padding:12px 16px}}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:20px;display:flex;flex-direction:column;gap:16px;min-width:0}
 .full{grid-column:1/-1}
-.runs{display:flex;gap:6px;flex-wrap:wrap}
-.runs a{font:12.5px var(--f-mono);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:3px 8px;text-decoration:none}
-.runs a:hover{border-color:var(--lane)}
-#login{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:16px}
-#login form{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:24px;display:flex;flex-direction:column;gap:12px;width:min(340px,100%)}
-.err{color:var(--warn);font-size:13.5px;min-height:1.2em;margin:0}
+h2{font-size:18px;margin:0;font-weight:650;letter-spacing:-.015em}
+.head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.hint{font-size:15px;color:var(--muted);margin:0;line-height:1.6}
+.hint b{color:var(--ink2)}
+
+/* 카메라 */
+.cam{position:relative;background:#000;border-radius:10px;aspect-ratio:4/3;overflow:hidden;display:flex;align-items:center;justify-content:center;border:1px solid var(--line)}
+.cam img{width:100%;height:100%;object-fit:contain;display:block}
+.cam .ph{position:absolute;color:#7d8696;font-size:16px;text-align:center;padding:24px;display:flex;flex-direction:column;gap:8px;align-items:center}
+.cam .ph::before{content:"";width:44px;height:44px;border-radius:50%;border:2px solid #2c333e;border-top-color:var(--accent);animation:spin 1.2s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.cam .rec{position:absolute;top:14px;left:14px;background:rgba(10,12,16,.72);backdrop-filter:blur(6px);color:#fff;font:600 15px var(--f-mono);
+  padding:6px 14px;border-radius:999px;display:flex;gap:8px;align-items:center}
+.cam .rec i{width:10px;height:10px;border-radius:50%;background:var(--stop);animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.3}}
+
+/* 버튼 */
+button,.btn{font:inherit;font-weight:600;font-size:16px;border-radius:10px;padding:10px 16px;border:1px solid var(--line2);background:var(--raise);
+  color:var(--ink);cursor:pointer;text-decoration:none;text-align:center;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:background .15s,border-color .15s,transform .05s}
+button:hover,.btn:hover{border-color:var(--muted)}
+button:active{transform:translateY(1px)}
+button:disabled{opacity:.4;cursor:default;transform:none}
+button:focus-visible,.btn:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.big{display:grid;grid-template-columns:1.4fr 1fr;gap:12px}
+.big button{white-space:nowrap}
+.go{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.go:hover{border-color:var(--accent);filter:brightness(1.06)}
+.stop{background:var(--stop-soft);border-color:transparent;color:var(--stop)}
+.stop:hover{background:var(--stop);color:#fff;border-color:var(--stop)}
+.big button{font-size:20px;font-weight:700;padding:20px 16px;border-radius:var(--r)}
+.small{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.small button{font-weight:500;font-size:15px;padding:10px 8px;background:transparent}
+@media (max-width:420px){.small{grid-template-columns:1fr}}
+
+/* 설정 */
+details{border:1px solid var(--line);border-radius:12px;background:var(--bg2)}
+details>summary{cursor:pointer;font-size:16px;font-weight:600;padding:14px 16px;list-style:none;display:flex;justify-content:space-between;align-items:center}
+details>summary::-webkit-details-marker{display:none}
+details>summary::after{content:"";width:9px;height:9px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);transition:transform .15s;margin-right:4px}
+details[open]>summary::after{transform:rotate(-135deg)}
+.opts{display:flex;flex-direction:column;gap:16px;padding:4px 16px 16px}
+label.f{display:flex;flex-direction:column;gap:6px;font-size:15px;font-weight:600;color:var(--ink2)}
+select,input[type=text],input[type=password]{font:inherit;font-size:16px;font-weight:400;width:100%;padding:11px 14px;border-radius:10px;border:1px solid var(--line2);background:var(--surface);color:var(--ink)}
+.checks{display:flex;gap:10px 20px;flex-wrap:wrap;font-size:16px}
+.checks label{display:flex;gap:8px;align-items:center;cursor:pointer;color:var(--ink2)}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);margin:0}
+
+/* 주행 뒤 */
+.after{border:1px solid color-mix(in srgb,var(--ok) 45%,transparent);background:var(--ok-soft);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.after b{font-size:17px}
+.after .row{display:flex;gap:10px;flex-wrap:wrap}
+
+/* 로그 창 */
+.console{background:var(--con);color:var(--con-ink);font:14px/1.65 var(--f-mono);border-radius:10px;padding:14px 16px;height:300px;overflow:auto;
+  white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--line)}
+.console:empty::before{content:"아직 기록이 없어요";color:var(--con-dim);font-family:var(--f-body)}
+.console .t{color:var(--con-dim);margin-right:6px;font-variant-numeric:tabular-nums}
+.console .s{color:var(--accent);font-weight:600}
+.console .e{color:#ff7b7b}
+.console .k{color:#5ee0a4}
+#driveLog{height:380px}
+.runs{display:flex;gap:8px;flex-wrap:wrap}
+.runs a{font:500 14px var(--f-mono);color:var(--ink2);border:1px solid var(--line2);border-radius:8px;padding:6px 12px;text-decoration:none;background:var(--raise)}
+.runs a:hover{border-color:var(--accent);color:var(--ink)}
+
+/* 로그인 */
+#login{position:fixed;inset:0;z-index:10;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:16px}
+#login form{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:32px;display:flex;flex-direction:column;gap:16px;width:min(400px,100%)}
+#login h1{font-size:24px}
+#pin{font:600 26px var(--f-mono);letter-spacing:.4em;text-align:center;padding:14px}
+#login button{font-size:18px;padding:14px}
+.err{color:var(--stop);font-size:15px;min-height:1.2em;margin:0}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <header>
-  <h1>주행 시험 패널</h1>
+  <div class="brand"><span class="mark" aria-hidden="true"></span><h1>주행 시험 패널</h1></div>
   <div class="pills" id="pills"></div>
 </header>
 
@@ -81,21 +141,21 @@ h2{font-size:15px;margin:0}
       <div class="ph" id="camPh">주행 프로그램이 켜지면 화면이 여기에 나와요</div>
       <div class="rec" id="rec" hidden><i></i><span id="recTxt">기록 중</span></div>
     </div>
-    <p class="hint">화면 왼쪽 위 글자가 주행 상태예요. "대기 중"이면 차의 <b>KEY1</b> 버튼을 눌러 출발하세요. 주행 중 장면은 0.5초마다 Pi에 저장돼서 따로 녹화하지 않아도 돼요.</p>
+    <p class="hint">화면 왼쪽 위 글자가 주행 상태예요. <b>대기 중</b>이면 차의 <b>KEY1</b> 버튼을 눌러 출발하세요. 주행 장면은 0.5초마다 Pi에 저장돼서 따로 녹화하지 않아도 돼요.</p>
   </section>
 
   <section class="card">
     <div class="big">
-      <button class="go" id="goBtn" type="button">▶ 주행 시작</button>
-      <button class="stop" id="stopBtn" type="button">■ 멈추기</button>
+      <button class="go" id="goBtn" type="button">▶&nbsp; 주행 시작</button>
+      <button class="stop" id="stopBtn" type="button">■&nbsp; 멈추기</button>
     </div>
-    <p class="hint" id="goHint">코드 받기 → 빌드 → 자동 실행 앱 끄기 → 주행 프로그램 켜기를 차례로 해요 (1~2분).</p>
+    <p class="hint" id="goHint">코드 받기 → 빌드 → 자동 실행 앱 끄기 → 주행 프로그램 켜기 (1~2분)</p>
 
     <div class="after" id="after" hidden>
       <b id="afterTitle">주행 기록이 준비됐어요</b>
       <div class="row">
-        <a class="btn go" id="bundleLink" href="#" style="font-size:15px;padding:9px 14px">분석 묶음 받기</a>
-        <a class="btn" href="https://claude.ai/artifact/4kVgdsy236hvW9recvwrqX" target="_blank" rel="noopener">Claude 분석 페이지 열기</a>
+        <a class="btn go" id="bundleLink" href="#">분석 묶음 받기</a>
+        <a class="btn" href="https://claude.ai/artifact/4kVgdsy236hvW9recvwrqX" target="_blank" rel="noopener">Claude 분석 페이지 열기 ↗</a>
       </div>
       <p class="hint">받은 <code>drive_….json</code> 파일을 분석 페이지에 끌어다 놓고 [Claude로 분석]을 누르세요.</p>
     </div>
@@ -105,21 +165,21 @@ h2{font-size:15px;margin:0}
       <div class="opts">
         <label class="f">Pi 브랜치
           <select id="base"></select></label>
-        <label class="f">같이 시험할 브랜치 (커밋하지 않고 잠깐 합침)
+        <label class="f">같이 시험할 브랜치 <span class="hint" style="font-weight:400;font-size:14px">커밋하지 않고 잠깐 합쳐요</span>
           <select id="test"><option value="">없음</option></select></label>
         <div class="checks">
-          <label><input type="checkbox" id="signs" checked> 표지판 (signs)</label>
-          <label><input type="checkbox" id="led" checked> LED·부저 (led)</label>
-          <label><input type="checkbox" id="video" checked disabled> 화면 (video)</label>
+          <label><input type="checkbox" id="signs" checked> 표지판</label>
+          <label><input type="checkbox" id="led" checked> LED·부저</label>
+          <label><input type="checkbox" id="video" checked disabled> 화면</label>
         </div>
-        <label class="f">추가 옵션 (예: <code>status:=false model:=traffic_signs_d_rf3</code>)
-          <input type="text" id="extra" spellcheck="false" autocomplete="off"></label>
+        <label class="f">추가 옵션
+          <input type="text" id="extra" spellcheck="false" autocomplete="off" placeholder="예: status:=false model:=traffic_signs_d_rf3"></label>
         <div class="checks"><label><input type="checkbox" id="skip"> 코드 받기·빌드 건너뛰기 (같은 코드로 다시 주행)</label></div>
       </div>
     </details>
 
     <div class="small">
-      <button id="restoreBtn" type="button">임시 합치기 되돌리기</button>
+      <button id="restoreBtn" type="button">합치기 되돌리기</button>
       <button id="cmdvelBtn" type="button">모터 명령 보기</button>
       <button id="checkBtn" type="button">점검</button>
     </div>
@@ -130,11 +190,11 @@ h2{font-size:15px;margin:0}
 
   <section class="card full">
     <div class="head">
-      <h2>주행 로그 <span class="hint" id="logInfo"></span></h2>
+      <h2>주행 로그 <span class="hint" id="logInfo" style="font-weight:400;margin-left:8px"></span></h2>
       <div class="checks"><label><input type="checkbox" id="onlyImp"> 중요한 줄만</label><label><input type="checkbox" id="follow" checked> 맨 아래 따라가기</label></div>
     </div>
-    <div class="console" id="driveLog" style="height:320px"></div>
-    <div class="head"><h2>지난 주행 기록</h2></div>
+    <div class="console" id="driveLog"></div>
+    <div class="head"><h2>지난 주행 기록</h2><span class="hint">누르면 분석 묶음을 받아요</span></div>
     <div class="runs" id="runs"><span class="hint">아직 없어요</span></div>
   </section>
 </main>
@@ -143,7 +203,7 @@ h2{font-size:15px;margin:0}
   <form id="loginForm">
     <h1>접속 번호</h1>
     <p class="hint">Pi 본체에서 <code>cat ~/.drive_panel_pin</code> 으로 볼 수 있어요. 한 번 넣으면 이 브라우저는 7일 동안 기억해요.</p>
-    <input type="password" id="pin" inputmode="numeric" autocomplete="off" placeholder="6자리 번호">
+    <input type="password" id="pin" inputmode="numeric" autocomplete="off" placeholder="••••••" maxlength="6">
     <button class="go" type="submit">들어가기</button>
     <p class="err" id="loginErr"></p>
   </form>
@@ -208,21 +268,21 @@ function camStart() {
   clearTimeout(camRetry);
   $('cam').src = '/stream?ts=' + Date.now();
 }
-$('cam').onload = () => { $('camPh').hidden = true; };
-$('cam').onerror = () => { $('camPh').hidden = false; clearTimeout(camRetry); camRetry = setTimeout(camStart, 2000); };
+$('cam').onload = () => { $('camPh').hidden = true; $('cam').style.visibility = 'visible'; };
+$('cam').onerror = () => { $('camPh').hidden = false; $('cam').style.visibility = 'hidden'; clearTimeout(camRetry); camRetry = setTimeout(camStart, 2000); };
 
 /* ---- 화면 갱신 ---- */
 function lineClass(t) { return /^▶/.test(t) ? 's' : /^❌|ERROR|실패/.test(t) ? 'e' : /^✅/.test(t) ? 'k' : ''; }
 function jobAppend(lines) {
   const el = $('jobLog');
   const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 30;
-  el.insertAdjacentHTML('beforeend', lines.map(([t, x]) => `<div class="${lineClass(x)}"><span class="t">${hhmmss(t)}</span> ${esc(x)}</div>`).join(''));
+  el.insertAdjacentHTML('beforeend', lines.map(([t, x]) => `<div class="${lineClass(x)}"><span class="t">${hhmmss(t)}</span>${esc(x)}</div>`).join(''));
   if (atEnd) el.scrollTop = el.scrollHeight;
 }
 function logHtml(items) {
   const only = $('onlyImp').checked;
   return items.filter(([, x]) => !only || IMPORTANT.test(x))
-    .map(([t, x]) => `<div class="${/ERROR|process has died/.test(x) ? 'e' : /WARN/.test(x) ? 's' : ''}"><span class="t">${st.run ? '+' + mmss(t - st.run.start) : hhmmss(t)}</span> ${esc(x)}</div>`).join('');
+    .map(([t, x]) => `<div class="${/ERROR|process has died/.test(x) ? 'e' : /WARN/.test(x) ? 's' : ''}"><span class="t">${st.run ? '+' + mmss(t - st.run.start) : hhmmss(t)}</span>${esc(x)}</div>`).join('');
 }
 function redrawLog() { $('driveLog').innerHTML = logHtml(st.logLines); if ($('follow').checked) $('driveLog').scrollTop = 1e9; }
 
@@ -231,9 +291,10 @@ async function poll() {
   try { s = await api(`/api/state?job=${st.jobOff}&log=${st.logOff}`); } catch { return; }
   // 상단 상태
   const g = s.git || {};
-  $('pills').innerHTML = `<span class="pill">${esc(g.branch || '?')}</span><span class="pill">${esc((g.head || '').slice(0, 60))}</span>`
+  $('pills').innerHTML = (g.branch ? `<span class="pill">${esc(g.branch)}</span>` : '')
+    + (g.head ? `<span class="pill mono" title="${esc(g.head)}">${esc(g.head.slice(0, 7))}</span>` : '')
     + (g.merging ? '<span class="pill warn">임시 합치기 중</span>' : '')
-    + (s.container ? `<span class="pill">컨테이너 ${esc(s.container)}</span>` : '<span class="pill warn">컨테이너 못 찾음 → [점검]</span>')
+    + (s.container ? `<span class="pill">컨테이너 ${esc(s.container)}</span>` : '<span class="pill warn">컨테이너 못 찾음 → 점검</span>')
     + (s.run && s.run.active ? '<span class="pill ok">주행 프로그램 켜짐</span>' : '');
   // 작업
   const j = s.job;
@@ -259,11 +320,11 @@ async function poll() {
     }
     $('logInfo').textContent = `${r.id} · ${r.n}줄 · 장면 ${r.frames}장`;
     $('rec').hidden = !r.active;
-    if (r.active) $('recTxt').textContent = `기록 중 ${mmss(Date.now() / 1000 - r.start)} · ${r.frames}장`;
+    if (r.active) $('recTxt').textContent = `REC ${mmss(Date.now() / 1000 - r.start)} · ${r.frames}장`;
     $('after').hidden = r.active || !r.frames;
     $('bundleLink').href = `/api/bundle?id=${encodeURIComponent(r.id)}`;
     $('bundleLink').setAttribute('download', `drive_${r.id}.json`);
-    $('afterTitle').textContent = `주행 기록이 준비됐어요 (장면 ${r.frames}장, 로그 ${r.n}줄)`;
+    $('afterTitle').textContent = `주행 기록이 준비됐어요 · 장면 ${r.frames}장, 로그 ${r.n}줄`;
     if (!r.active && wasActive) loadRuns();
     wasActive = r.active;
   }
