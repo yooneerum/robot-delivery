@@ -36,11 +36,8 @@
 #                                               (팔 없이 "감지 → 정지 → 출발"을 한 번에 시험. 자동차는 상차를 한 번만 받으므로
 #                                                다시 하려면 자동차 프로그램을 껐다 켜야 함)
 #   python3 car_detect.py --camera --debug   ← 공을 못 잡을 때: 3초마다 "왜 탈락했는지" 출력 + 사진 저장
-#   (--camera로 켜면 기본으로 웹 카메라 화면이 켜진다. 터미널에 나온 http://...?k=... 주소를
-#    같은 와이파이 노트북 브라우저에 붙여 넣으면 보임: 바뀐 곳 빨강, 공 초록 동그라미, 자동차 앞쪽 끝 보라색 선, 상태 글자.
-#    ?k= 뒤는 켤 때마다 바뀌는 비밀 열쇠라 팀 밖에 공유하지 않는다.
-#    도착해도 안 끝나고 자동차가 떠나면 다시 기다림. Ctrl+C로 끄면 화면도 스스로 닫힘)
-#   python3 car_detect.py --camera --local   ← 웹 화면을 Pi 안에서만 (VS Code 포트 연결로 볼 때)
+#   (--camera로 켜면 기본으로 내 컴퓨터에 카메라 창이 뜬다: 바뀐 곳 빨강, 공 초록 동그라미, 상태 글자.
+#    도착해도 안 끝나고 자동차가 떠나면 다시 기다림. Ctrl+C로 끄면 화면 창도 스스로 닫힘)
 #   python3 car_detect.py --camera --no-view ← 화면 없이 (도착하면 바로 끝남)
 # 끝낼 때는 Ctrl+C
 #
@@ -543,12 +540,9 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     if args and args[0] == "--camera":
         live = None
-        if "--no-view" not in args:                 # 기본으로 카메라 화면을 띄움 (--no-view면 안 띄움)
+        if "--no-view" not in args:                 # 기본으로 내 컴퓨터에 카메라 화면 (--no-view면 안 띄움)
             from camera_stream import LiveView
-            # 기본: 같은 와이파이 노트북 브라우저에서 바로 볼 수 있게 연다 (2026-11-16 사용자 요청: 시험 때 매번 --lan 치기 불편)
-            #   주소에 켤 때마다 바뀌는 비밀 열쇠(?k=...)가 붙어서, 열쇠를 모르는 기기는 못 본다
-            # --local: 예전처럼 Pi 안에서만 열기 (VS Code 포트 연결로 볼 때)
-            live = LiveView(lan="--local" not in args)
+            live = LiveView(lan="--lan" in args)
         result = args[args.index("--result") + 1] if "--result" in args else None
         if result is not None and (result not in ("success", "fail") or "--stop" not in args):
             print("--result는 --stop과 같이, success 또는 fail로 써요 (예: --stop --result success)")
@@ -556,4 +550,4 @@ if __name__ == "__main__":
         run_on_camera(save="--save" in args, send_stop="--stop" in args, debug="--debug" in args,
                       view=live, result=result)
     else:
-        print("사용법: python3 car_detect.py --camera [--save] [--stop [--result success|fail]] [--debug] [--no-view] [--local]")
+        print("사용법: python3 car_detect.py --camera [--save] [--stop [--result success|fail]] [--debug] [--no-view] [--lan]")
