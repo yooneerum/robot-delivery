@@ -134,6 +134,11 @@ STILL_MOTION = 2.0         # 앞 사진과의 평균 밝기 차이가 이보다 
 #   예전(~11-10)에는 "앞 사진과 차이 > 12면 팔이 움직이는 중"으로 짐작했는데, 자동차가 들어올 때도
 #   화면이 크게 바뀌어서 팔이 가만히 있는데도 감지를 1초 넘게 쉬었다 → 정지 요청이 늦어 자동차가 지나감.
 #   연주님 run_mission은 팔이 대기 자세에 멈춰 있을 때만 update()를 부르므로 따로 알려 줄 것도 없다.
+# '자동차 같음'(car?)인데 앞쪽 끝이 안 움직이면 자동차가 아님 (2026-11-16 저녁 실기 화면: 차·사람 없는데
+#   오른쪽 바닥이 26초째 car?, 앞쪽 끝 404px 그대로, 밝기 보정 x0.98 → 빈 도로 사진에 무언가(자동차 등)가 찍혀 있던 '잔상')
+#   진짜 자동차는 정지 요청 전까지 계속 움직이므로 앞쪽 끝이 STUCK_MOVE_PX 안에서 STUCK_SEC 동안 그대로면 빈 도로를 다시 기억
+STUCK_SEC = 4.0            # TODO: 실기 확인 필요
+STUCK_MOVE_PX = 15         # 앞쪽 끝이 이 픽셀보다 덜 움직이면 '그대로'
 CAMERA_SETTLE_SEC = 1.0    # 팔이 "멈췄다"고 알려 준 뒤 흔들림이 가라앉을 때까지 기다리는 시간
 PRINT_INTERVAL_SEC = 0.5   # 카메라 시험 때 상태를 몇 초마다 보여 줄지
 LOAD_SIM_SEC = 3.0         # --result 시험: 자동차가 멈춘 뒤 결과를 보내기까지 기다리는 시간 (상차하는 척)
@@ -257,7 +262,9 @@ class CarDetector:
         self._next_view = 0.0       # 다음에 화면을 그릴 시각
         self.learned_at = None      # 빈 도로를 마지막으로 기억한 시각 (도착 기록용)
         self._start_frame = None    # '자동차 같음'이 처음 시작된 사진 (도착 기록용)
-        self._next_big_note = 0.0   # '사람·그림자로 보고 무시' 글을 다음에 찍을 수 있는 시각
+        self._next_big_note = 0.0
+        self._stuck_x = None        # car? 동안 앞쪽 끝 기준 위치 (안 움직이면 잔상)
+        self._stuck_since = None   # '사람·그림자로 보고 무시' 글을 다음에 찍을 수 있는 시각
 
     def _push_view(self, frame, car, now):
         """감지 화면에 지금 판단을 그려 보낸다 (DETECT_VIEW_SEC 마다). 실패해도 감지에는 영향 없음."""
@@ -416,6 +423,19 @@ class CarDetector:
                       f"→ 지금 화면을 빈 도로로 다시 기억 ({self.relearned}번째)", flush=True)
         else:
             self.still_since = None
+        # 잔상 지우기: car? 인데 앞쪽 끝이 STUCK_SEC 동안 그대로 → 자동차가 아님 → 지금 화면을 빈 도로로
+        if self.since is not None and not self.arrived and self.front_x is not None:
+            if self._stuck_x is None or abs(self.front_x - self._stuck_x) > STUCK_MOVE_PX:
+                self._stuck_x, self._stuck_since = self.front_x, now
+            elif now - self._stuck_since >= STUCK_SEC:
+                print(f"[car_detect] car? 인데 앞쪽 끝이 {STUCK_SEC:.0f}초째 {self.front_x}px 그대로 "
+                      f"(자동차 모습 {car:.0%}, 밝기 보정 x{self.gain:.2f}) → 자동차 아님, 빈 도로 다시 기억", flush=True)
+                self.background = gray.copy()
+                self.relearned += 1
+                self.streak, self.since, self.entered = 0, None, False
+                self._stuck_x = self._stuck_since = None
+        else:
+            self._stuck_x = self._stuck_since = None
         past_line = STOP_LINE_X is None or (self.front_x is not None and self.front_x <= STOP_LINE_X)
         if self.since is not None and now - self.since >= CONFIRM_SEC and past_line and not self.arrived:
             self.arrived = True
