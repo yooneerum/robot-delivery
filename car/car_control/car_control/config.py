@@ -424,6 +424,9 @@ ARROW_LATENCY_SEC = 0.8
 #   True : 예전처럼 ARROW_LEAD_M 직진 → 제자리 ARROW_SPIN_ANGLE (16:24: 벽 앞까지 가서 멈칫 뒤 45°)
 ARROW_MANEUVER = False
 ARROW_LED_M = 1.0                  # 화살표 점멸 유지 거리 (커브를 다 돌 때까지). 일찍 꺼지면 ↑. TODO: 실측
+# 상차 중 받은 바닥 화살표는 출발할 때 적용 (2026-11-16 10:40 주행). 이보다 오래전에 받은 것은 버림.
+#   화살표가 계속 보이면 브리지가 5초(SB_COOLDOWN_SEC)마다 다시 보내므로 그보다 조금 길게
+ARROW_PENDING_SEC = 6.0
 
 # ===== 주차 (규정 10) — Mecanum 옆이동 =====
 # 2026-11-11 2차 (사용자 결정, 11:45 영상 + 사진 2장):

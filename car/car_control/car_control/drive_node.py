@@ -165,6 +165,7 @@ class DriveNode(Node):
         self.state_since = time.monotonic()
         self.loaded_done = False          # 상차는 한 번만
         self.arrow_led_off_odom = None    # 바닥 화살표 점멸 중이면 끌 거리(odom_m), 아니면 None
+        self.arrow_pending = None         # (받은 시각, 'RIGHT'|'LEFT') 상차 중 받은 바닥 화살표 (출발할 때 적용)
         self.arrow_spin_start = None      # 화살표 우회전 중 선을 놓쳐 제자리에서 오른쪽으로 찾기 시작한 시각
         self.right_raw_times = []         # yolov5 right 상자를 본 시각들 (브리지 확정이 안 올 때 예비 판단)
         self.right_sign_done = False      # 우회전 표지판 동작을 이미 했는지
@@ -545,6 +546,11 @@ class DriveNode(Node):
         self.loaded_done = True
         self.stopped_pub.publish(Bool(data=False))
         self.set_state(DRIVE)
+        pending, self.arrow_pending = self.arrow_pending, None
+        if pending is not None and time.monotonic() - pending[0] <= C.ARROW_PENDING_SEC:
+            self.get_logger().warn(f'상차 중 받은 바닥 화살표 {pending[1]} → 출발하며 적용')
+            self.sign_last_time['arrow:' + pending[1]] = time.monotonic()   # 곧 다시 오는 같은 화살표로 두 번 켜지 않게
+            self.apply_arrow(pending[1])
 
     def on_crosswalk(self, msg):
         # 규정 6: 교차로 앞 횡단보도만 True 로 온다고 보고 멈춘다 (구분은 인식 쪽 담당)
@@ -867,8 +873,18 @@ class DriveNode(Node):
 
     def on_arrow(self, msg):
         arrow = msg.data.strip().upper()
+        if self.state == LOADING:
+            # 2026-11-16 10:40 주행: 상차 자리 바로 앞에 바닥 화살표가 있어 브리지가 상차 중 5초마다 보냈는데 모두 버림
+            #   (마지막은 출발 0.18초 전) → 출발 뒤 커브를 화살표 모드(LED·목표 125) 없이 돌아 바깥 선 밟음.
+            #   → 상차 중 받은 것은 기억했다가 출발할 때 적용 (finish_loading)
+            self.arrow_pending = (time.monotonic(), arrow)
+            self.get_logger().info(f'상차 중 바닥 화살표 {arrow} 기억 (출발할 때 적용)', throttle_duration_sec=5.0)
+            return
         if self.state != DRIVE or not self._sign_ready('arrow:' + arrow):
             return
+        self.apply_arrow(arrow)
+
+    def apply_arrow(self, arrow):
         # 규정 7: 노란 LED 점멸(D) → 그 방향으로 주행
         # D 의 인식은 화살표를 지나기 몇 초 전에 보내므로, LED 는 바로 켜고
         # ARROW_LEAD_M 만큼 직진한 뒤 회전한다 (점멸 → 회전 순서도 함께 지켜짐)
@@ -877,7 +893,7 @@ class DriveNode(Node):
         elif arrow == 'RIGHT':
             sign, led = -1.0, 'TURN RIGHT'
         else:
-            self.get_logger().warn(f'알 수 없는 arrow: {msg.data!r}')
+            self.get_logger().warn(f'알 수 없는 arrow: {arrow!r}')
             return
         if not C.ARROW_MANEUVER:
             # 2026-11-11 16:24 뒤 (사용자 결정): 회전은 차선 추종이 노란 선 커브를 따라 부드럽게 함 (15:02·15:20 처럼).
