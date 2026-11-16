@@ -26,8 +26,9 @@
         yolov5 RED 는 사진에 빨간 불빛이 있을 때만 믿음 (벽 오인식), 빨간 불빛이 보이는 동안 GREEN 무시
   DRIVE --(/car/sign STRAIGHT)--> MANEUVER(STRAIGHT_THROUGH_M 직진) --> DRIVE
         (우회전 표지판으로 돈 뒤 AFTER_RIGHT_NO_LEFT_M 거리 동안은 왼쪽으로 꺾지 않음)
-  DRIVE --(우회전 표지판 뒤 park 점수 ≥ 0.2, 또는 /car/sign PARKING)--> PARK_APPROACH(표지판 옆을 지나가는 방향으로 표지판이 충분히 커질 때까지 → 45cm 직진)
-        --> PARK_STRAFE(오른쪽 옆이동, park 상자가 화면 왼쪽 x ≤ 0.24 또는 약 45cm 면 정지) --> PARKED (/led_cmd PARKED)
+  DRIVE --(우회전 표지판 뒤 park 점수 ≥ 0.2, 또는 /car/sign PARKING)--> PARK_APPROACH(횡단보도와 수직이 되게 맞추며 직진,
+        표지판이 오른쪽에 충분히 커지면(사진 1 자리) → 50cm 직진)
+        --> PARK_STRAFE(오른쪽 옆이동, park 상자가 화면 왼쪽(사진 2 자리) 또는 상한 거리면 정지) --> PARKED (/led_cmd PARKED)
         (둘 다 차선·다른 표지판·횡단보도·신호등을 무시)
 
 안전 규칙
@@ -55,6 +56,7 @@ from std_msgs.msg import Bool, Empty, String, UInt16
 from car_control import config as C
 from car_control.lane_detector import LaneDetector
 from car_control.pid import PID
+from car_control.crosswalk_angle import measure as measure_crosswalk_angle
 from car_control.traffic_light_color import find_lamp
 from car_control.topics import SOURCE as TOPICS_SOURCE
 from car_control.topics import T
@@ -126,6 +128,8 @@ class DriveNode(Node):
         self.park_near = False            # PARK_APPROACH: 표지판 도착 자리를 지나 45cm 더 가는 중
         self.park_seen = None             # (시각, x, h) PARK_APPROACH 중 마지막으로 본 가장 큰 park 상자
         self.park_strafe_seen = None      # (시각, x) PARK_STRAFE 중 마지막으로 본 가까운 park 상자
+        self.park_align_image = None      # 횡단보도 각도를 마지막으로 잰 카메라 프레임 (같은 프레임 두 번 안 잼)
+        self.park_align = None            # (시각, 평균 낸 기운 각도 deg, 이번 프레임 측정 결과) PARK_ALIGN_CROSSWALK
         self.last_light_seen = 0.0       # red/green 상자를 마지막으로 받은 시각 (신호 대기 중 신호등이 화면에 있는지)
         self.traffic_backed = 0.0         # 이번 신호 대기에서 뒤로 간 시간 합
         self.viewed_image = None          # 서 있을 때 결과 영상으로 마지막에 보낸 프레임
@@ -458,6 +462,17 @@ class DriveNode(Node):
             # park 상자 가운데가 이 세로선 왼쪽으로 가면 옆이동 정지
             tx = int(C.PARK_STRAFE_STOP_X * img.shape[1])
             cv2.line(img, (tx, 0), (tx, img.shape[0]), OVERLAY_PARK_LINE, 1)
+        elif self.state == PARK_APPROACH and C.PARK_ALIGN_CROSSWALK:
+            # 주차 다가가기 방향: 찾은 횡단보도 줄무늬(점)와 그 줄(선), 기운 각도
+            al = self.park_align
+            if al is not None and now - al[0] <= C.PARK_ALIGN_KEEP_SEC and al[2] is not None:
+                deg, a, y_r, _n, pts = al[2]
+                for x, y in pts:
+                    cv2.circle(img, (int(x), int(y)), 4, OVERLAY_PARK_LINE, -1)
+                w, yc = img.shape[1], y_r * img.shape[0]
+                cv2.line(img, (0, int(yc - a * w / 2)), (w, int(yc + a * w / 2)), OVERLAY_PARK_LINE, 1)
+                cv2.putText(img, f'ALIGN {al[1]:+.1f}deg', (10, img.shape[0] - 12), font, 0.6,
+                            OVERLAY_PARK_LINE, 2, cv2.LINE_AA)
         elif self.state == PARK_APPROACH and not self.park_near and self.park_seen is not None:
             # 주차 다가가기: 표지판을 둘 목표 가로 위치 (표지판 크기로 정함)
             tx = int(self.park_target_x(self.park_seen[2]) * img.shape[1])
@@ -741,6 +756,7 @@ class DriveNode(Node):
         self.park_seek = False
         self.park_near = False
         self.park_seen = None
+        self.park_align = None
         self.park_start_odom = self.odom_m
         self.park_total_start_odom = self.odom_m
         self.set_state(PARK_APPROACH)
@@ -778,13 +794,40 @@ class DriveNode(Node):
         t = Twist()
         t.linear.x = C.PARK_APPROACH_SPEED
         seen = self.park_seen
-        if not self.park_near and seen is not None and now - seen[0] <= C.PARK_STEER_SEEN_SEC:
+        if C.PARK_ALIGN_CROSSWALK:
+            # 2026-11-16 (사용자 결정): 표지판 쪽이 아니라 횡단보도와 수직이 되게. 도착 뒤 50cm 직진 중에도 보이면 계속 맞춤
+            t.angular.z = self.park_align_steer(now)
+        elif not self.park_near and seen is not None and now - seen[0] <= C.PARK_STEER_SEEN_SEC:
             # 표지판 옆을 일직선으로 지나가는 길: 표지판 크기(h)로 정한 목표 x 에 표지판을 둠 (들이받지 않게)
             target = self.park_target_x(seen[2])
             t.angular.z = clamp(-C.PARK_STEER_K * (seen[1] - target), -C.PARK_STEER_LIMIT, C.PARK_STEER_LIMIT)
             self.get_logger().info(f'[주차 방향] park x={seen[1]:.2f} h={seen[2]:.3f} 목표 x={target:.2f} '
                                    f'→ 조향 {t.angular.z:+.2f}', throttle_duration_sec=0.5)
         return t
+
+    def park_align_steer(self, now):
+        """새 카메라 프레임마다 횡단보도 줄이 기운 각도를 재서(crosswalk_angle) 평균 내고, 수직이 되게 할 회전 속도.
+        횡단보도가 안 보이거나(차 밑으로 들어감) 무감대 안이면 0 (직진)."""
+        img_msg = self.latest_image
+        if (img_msg is not None and img_msg is not self.park_align_image
+                and now - self.latest_image_time <= C.IMAGE_TIMEOUT_SEC):
+            self.park_align_image = img_msg
+            rgb = np.asarray(self.bridge.imgmsg_to_cv2(img_msg, 'rgb8'), dtype=np.uint8)
+            r = measure_crosswalk_angle(rgb)
+            if r is not None:
+                prev = self.park_align
+                if prev is None or now - prev[0] > C.PARK_ALIGN_KEEP_SEC:
+                    avg = r[0]
+                else:
+                    avg = prev[1] + C.PARK_ALIGN_SMOOTH * (r[0] - prev[1])
+                self.park_align = (now, avg, r)
+                self.get_logger().info(f'[주차 각도] 횡단보도 줄 {r[0]:+.1f}° (평균 {avg:+.1f}°, 줄무늬 {r[3]}개, '
+                                       f'y={r[2]:.2f})', throttle_duration_sec=0.3)
+        al = self.park_align
+        if al is None or now - al[0] > C.PARK_ALIGN_KEEP_SEC or abs(al[1]) < C.PARK_ALIGN_DEADBAND_DEG:
+            return 0.0
+        # 각도 + = 차가 왼쪽으로 기움 → 오른쪽(음수)으로 돌림
+        return clamp(-C.PARK_ALIGN_SIGN * C.PARK_ALIGN_K * al[1], -C.PARK_ALIGN_LIMIT, C.PARK_ALIGN_LIMIT)
 
     @staticmethod
     def park_target_x(h):
