@@ -9,6 +9,7 @@ LED·인식 노드는 D의 launch에서 켜기로 했다 (C launch 파일 설명
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -22,6 +23,11 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('cmd_vel_topic', default_value='/controller/cmd_vel'),
         DeclareLaunchArgument('output', default_value='gpio'),
+        # 작은 화면·부저 상태 표시. 실기 확인 전이라 기본 꺼짐 → status:=true 로 켠다
+        DeclareLaunchArgument('status', default_value='false'),
         Node(package='car_comm', executable='led_node', output='screen',
              parameters=[{'cmd_vel_topic': cmd_vel_topic, 'output': led_output}]),
+        Node(package='car_comm', executable='status_node', output='screen',
+             condition=IfCondition(LaunchConfiguration('status')),
+             parameters=[{'cmd_vel_topic': cmd_vel_topic}]),
     ])
