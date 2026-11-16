@@ -32,7 +32,8 @@ LED_CMD_TOPIC = T['TOPIC_LED_CMD']                    # interfaces/topics.py에�
 
 GREEN = (0, 255, 0)
 RED = (255, 0, 0)
-YELLOW = (255, 200, 0)    # 실기 확인: 255,255,0은 초록빛, 255,150,0은 주황빛
+YELLOW = (255, 85, 0)     # 11-16 빵판 LED(마스킹테이프 덮개) 실기 확인: 100·90은 연두빛, 80은 살짝 주황
+                          # (예전 확장보드 LED에서는 255,200,0이었음)
 OFF = (0, 0, 0)
 PARKED_COLOR = YELLOW     # 주차 완료 때 깜빡일 색. TODO: 심사 기준에 색 지정이 있는지 확인
 BLINK_SEC = 0.5           # 0.5초 켜짐, 0.5초 꺼짐  # TODO: 실기 확인 필요

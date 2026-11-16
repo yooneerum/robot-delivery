@@ -80,7 +80,8 @@ ros2 launch car_comm car_comm.launch.py
 - 저항 없이 꽂으면 LED나 Pi 핀이 상할 수 있다. 저항은 6개 필요.
 - 공통 다리를 GND에 꽂아 `--test` 했는데 안 켜지면 "공통 양극" LED → 공통 다리를 3.3V(물리 1번)로 옮기고 `COMMON_ANODE = True`.
 - 다리 순서는 LED마다 다를 수 있다. `--test`에서 빨강이 초록으로 나오면 그 LED의 핀 번호(`LEFT_PINS`/`RIGHT_PINS`)를 바꾼다.
-- 노랑 (255,200,0)은 확장보드 기준. 빵판 LED에서 초록빛·주황빛이면 `led_node.py`의 `YELLOW`를 조정.
+- 노랑: 확장보드는 (255,200,0)이었지만, **빵판 LED는 (255,85,0)** (11-16 실기 확인. 100·90은 연두빛, 80은 살짝 주황).
+- **덮개 필요 (11-16):** 빵판 LED는 렌즈가 투명해서 빨강·초록 빛이 섞이지 않고 따로 보인다 → LED 머리에 **마스킹테이프**를 씌워 빛을 퍼뜨림. 투명테이프는 효과 없음. 덮개를 바꾸면 노랑을 다시 맞춘다.
 
 실행 순서 (Pi 팀 폴더 `H=~/docker/shared/team_ws/src/robot-delivery/car/car_comm/host` 기준. 성완 개인 폴더는 `~/docker/shared/d_ws/src/car_comm/host`)
 
@@ -112,7 +113,7 @@ sudo bash $H/install_led_service.sh --remove    # 자동 실행 지우기
 노랑 맞추기 (눈으로 보며 숫자 조정 → 맞는 값을 `led_node.py`의 `YELLOW`에 적기)
 
 ```bash
-python3 $H/led_gpio_server.py --color 255 200 0   # 초록빛이면 가운데 숫자를 줄이고, 주황빛이면 늘린다
+python3 $H/led_gpio_server.py --color 255 85 0    # 초록빛이면 가운데 숫자를 줄이고, 주황빛이면 늘린다
 ```
 
 연결 확인: 서버는 쪽지마다 `ok`로 대답한다. led_node는 3초 동안 대답이 없으면
