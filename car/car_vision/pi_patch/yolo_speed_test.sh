@@ -1,11 +1,11 @@
 #!/bin/bash
 # AI 노드를 트랙 사진 1장으로 잠깐 켜서 설정이 먹는지·초당 몇 장 처리하는지 확인 (D 성완)
-# 사용 (컨테이너 안, 차가 서 있을 때만): bash yolo_speed_test.sh <img_size> <queue_depth> [모델이름]
+# 사용 (컨테이너 안, 차가 서 있을 때만): bash yolo_speed_test.sh <img_size> <queue_depth> [모델이름] [.pt|.onnx] [threads]
 source /opt/ros/humble/setup.bash; source ~/ros2_ws/install/setup.bash
 export ROS_DOMAIN_ID=77   # 시험 전용 번호 → 팀 번호(4) 쪽 노드와 섞이지 않음
-SZ=$1; QD=$2; M=${3:-traffic_signs_d_rf3}
+SZ=$1; QD=$2; M=${3:-traffic_signs_d_rf3}; EXT=${4:-.pt}; TH=${5:-0}   # EXT·TH 는 11-16 onnx 패치 뒤에만
 python3 ~/ros2_ws/install/yolov5_ros2/lib/yolov5_ros2/yolo_detect --ros-args -p device:=cpu -p model:=$M \
-  -p image_topic:=/test_img -p img_size:=$SZ -p queue_depth:=$QD > /tmp/yolo_test.log 2>&1 &
+  -p image_topic:=/test_img -p img_size:=$SZ -p queue_depth:=$QD -p model_ext:=$EXT -p threads:=$TH > /tmp/yolo_test.log 2>&1 &
 P=$!
 trap "kill $P 2>/dev/null" EXIT   # 끝나면 시험 노드를 반드시 끔
 sleep 12
