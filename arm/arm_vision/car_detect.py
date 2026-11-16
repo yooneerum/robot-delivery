@@ -81,6 +81,15 @@ BRIGHT_REF_ROI = (0.0, 0.65, 1.0, 1.0)  # 밝기 기준 영역 (왼쪽, 위, 오
 BRIGHT_GAIN_MIN = 0.6                   # 보정 배율 한계: 이 밖이면 이상한 상황(손·그림자로 기준 영역이 가려짐 등)이라 한계까지만
 BRIGHT_GAIN_MAX = 1.6
 
+# ===== 자동차 감지 화면 (2026-11-16 추가): arm-auto(run_mission) 중에도 감지 화면 보기 =====
+# 연주님 run_mission 이 CarDetector 를 쓰면, 감지할 때마다 이 화면(빨간 달라진 곳·보라색 앞쪽 끝·정지선·숫자)을
+# 별도 주소로 띄운다. 연주님 코드는 안 바꿔도 된다. '자동차 안 왔는데 도착' 같은 착각을 눈으로 확인하는 용도.
+# Pi 안에서만 열림(localhost) → 노트북 VS Code(Remote-SSH)가 자기 컴퓨터로 연결해서 보여 줌. 와이파이에 공개 안 됨.
+# 대회 때 노트북 연결이 문제 되면 None 으로 끈다 (감지 자체는 그대로)  # TODO: 대회 전 팀 확인
+DETECT_VIEW_PORT = 8081   # 화면 주소 http://localhost:8081  (None 이면 끔). arm-auto 화면(8080)과 겹치지 않게
+DETECT_VIEW_SEC = 0.2     # 화면을 몇 초마다 새로 그릴지 (자주 그리면 Pi 가 바빠져 감지가 늦어질 수 있음)
+STANDALONE_VIEW = False   # car_detect.py --camera 로 직접 켤 때는 자기 화면(8080)이 있으니 이 화면은 안 띄움
+
 # ===== 반쪽 공 확인 설정 (자동차가 들어오면 바구니 안 반쪽 공이 카메라에 보임) =====
 CAR_SAT_MAX = 70           # 진하기(S)가 이보다 작으면 "색 없는 점"(검정·회색·은색) → 자동차 모습으로 셈 (손 S 96~117은 빠짐)  # TODO: 실기 확인 필요
 CAR_SOLID_PX = 25           # 이 크기(픽셀)보다 가는 변화는 지움: 팔이 살짝 옮겨지면 트랙 선 가장자리가 가는 띠로 바뀜 (자동차는 넓적한 덩어리)  # TODO: 실기 확인 필요
@@ -227,6 +236,24 @@ class CarDetector:
         self.stop_sent_x = None     # --stop 시험: 정지 요청을 보낸 순간의 앞쪽 끝 x
         self.right_empty = True     # 바로 앞 사진에서 오른쪽 입구 띠가 비어 있었는지
         self.gain = 1.0             # 마지막 밝기 보정 배율 (1.0 = 보정 없음, 표시용)
+        self._view = None           # 감지 화면 (DETECT_VIEW_PORT, 처음 필요할 때 켬)
+        self._view_failed = False   # 감지 화면을 못 켰으면 다시 시도하지 않음 (감지는 계속)
+        self._next_view = 0.0       # 다음에 화면을 그릴 시각
+
+    def _push_view(self, frame, car, now):
+        """감지 화면에 지금 판단을 그려 보낸다 (DETECT_VIEW_SEC 마다). 실패해도 감지에는 영향 없음."""
+        if DETECT_VIEW_PORT is None or STANDALONE_VIEW or self._view_failed or now < self._next_view:
+            return
+        self._next_view = now + DETECT_VIEW_SEC
+        try:
+            if self._view is None:
+                from camera_stream import LiveView      # 필요할 때만 가져옴 (시험 코드가 웹 서버 없이도 돌게)
+                self._view = LiveView(port=DETECT_VIEW_PORT)
+                print(f"[car_detect] 자동차 감지 화면: http://localhost:{DETECT_VIEW_PORT}/ (VS Code가 노트북으로 연결)", flush=True)
+            self._view.update(draw_status(frame, self, car, self.arrived, now))
+        except Exception as e:                          # 포트가 이미 쓰이는 중 등
+            self._view_failed = True
+            print(f"[car_detect] 감지 화면을 못 켰어요 ({e}). 감지는 그대로 계속합니다", flush=True)
 
     def learn(self, frames):
         """빈 도로 사진 여러 장의 평균을 기준 사진으로 기억한다."""
@@ -353,6 +380,7 @@ class CarDetector:
         past_line = STOP_LINE_X is None or (self.front_x is not None and self.front_x <= STOP_LINE_X)
         if self.since is not None and now - self.since >= CONFIRM_SEC and past_line:
             self.arrived = True
+        self._push_view(frame, car, now)             # 감지 화면 (arm-auto 중에도 보이게)
         return self.arrived, car
 
     def present(self, frame):
@@ -361,7 +389,9 @@ class CarDetector:
         if self.background is None:
             raise RuntimeError("먼저 learn()으로 빈 도로를 기억해야 해요")
         ratio, mask = self.changed_ratio(frame)
-        return self._car_like(frame, ratio, mask, use_line=False, keep=True)[0]   # 이미 와 있는 자동차라 낮춘 기준
+        like, car, _ball = self._car_like(frame, ratio, mask, use_line=False, keep=True)   # 이미 와 있는 자동차라 낮춘 기준
+        self._push_view(frame, car, time.time())     # 자동차가 떠나는 동안에도 감지 화면 갱신
+        return like
 
     def set_arm_moving(self, moving, now=None):
         """팔 프로그램이 팔(카메라)이 움직이기 시작/멈춘 것을 직접 알려 준다.
@@ -458,7 +488,10 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None, result=No
     """빈 도로를 기억한 뒤 자동차를 기다린다. Ctrl+C로 안전하게 끝난다.
     view(camera_stream.LiveView)를 주면 내 컴퓨터로 화면을 보내고, 도착해도 끝내지 않고
     자동차가 떠나면 다시 기다린다 (여러 번 시험하기 좋게).
+    (직접 켤 때는 이 화면(8080)이 있으니 CarDetector 의 감지 화면(DETECT_VIEW_PORT)은 안 띄운다)
     send_stop=True면 도착했을 때만 정지 요청을 보낸다. result("success"/"fail")를 주면 멈춘 뒤 결과도 보낸다."""
+    global STANDALONE_VIEW
+    STANDALONE_VIEW = True                          # 이 함수가 자기 화면을 띄우므로 감지 화면(8081)은 끔
     comm = None
     if send_stop:                                   # --stop: 실제로 정지 요청을 보낼 때만 ROS 2를 켬
         # 통신 노드는 카메라보다 먼저 만든다: 빈 도로를 기억하는 몇 초 동안 자동차와 서로 찾아 둬야
