@@ -24,9 +24,12 @@ from car_comm.topics import T
 
 BUZZER_TOPIC = "/ros_robot_controller/set_buzzer"
 
-BEEP = (1900, 0.08)             # (높이 Hz, 길이 초). 1900은 보드 예제 코드 값  # TODO: 실기 확인 필요
+# 11-16 실기: 0.2초는 울리고 0.08초·0.05초는 안 울림 → 모든 소리를 0.2초 이상으로
+BEEP = (1900, 0.2)              # (높이 Hz, 길이 초). 실기 확인
 SAME_LABEL_COOLDOWN = 3.0       # 같은 인식은 3초 안에 다시 울리지 않음 (AI가 계속 같은 결과를 보내므로)
-PARK_MELODY = [(1047, 0.15), (1319, 0.15), (1568, 0.15), (2093, 0.35)]   # 도-미-솔-도
+PARK_MELODY = [(1047, 0.2), (1319, 0.2), (1568, 0.2), (2093, 0.4)]   # 도-미-솔-도
+                                # TODO: 실기 확인 필요 (높이가 다르게 들리는지)
+NO_BOARD_GRACE_SEC = 3.0        # 켜자마자는 보드 노드를 찾는 중이라 3초 기다린 뒤 경고
 
 
 class StatusNode(Node):
@@ -47,7 +50,10 @@ class StatusNode(Node):
         self.last_beep = {}             # 인식 이름 → 마지막으로 울린 시각
         self.notes = []                 # 앞으로 울릴 음 [(높이, 길이), ...]
         self.next_note_time = 0.0
+        self.start_time = time.monotonic()
+        self.board_ok = None            # 보드 노드 연결 상태 (바뀔 때만 알림)
         self.create_timer(0.05, self.update)
+        self.create_timer(1.0, self.check_board)
         self.get_logger().info("부저 상태 알림 시작 (보드 노드가 켜져 있어야 소리가 납니다)")
 
     def on_led_cmd(self, msg):
@@ -83,10 +89,25 @@ class StatusNode(Node):
             self.buzz(freq, sec)
             self.next_note_time = now + sec + 0.03     # 음 사이 아주 짧게 쉼
 
+    def check_board(self):
+        # 1초마다: 부저 명령을 받아 줄 보드 노드가 있는지 확인
+        if time.monotonic() - self.start_time < NO_BOARD_GRACE_SEC:
+            return                       # 막 켜진 참이라 아직 판단하지 않음
+        ok = self.buzzer_pub.get_subscription_count() > 0
+        if ok and self.board_ok is not True:
+            self.get_logger().info("보드 노드 연결됨 → 소리가 납니다")
+        if not ok:                       # 끊겨 있는 동안 10초마다 다시 알림
+            self.get_logger().error(
+                "보드 노드(ros_robot_controller)가 꺼져 있어 소리가 안 납니다. 켜세요: "
+                "ros2 launch ros_robot_controller ros_robot_controller.launch.py",
+                throttle_duration_sec=10.0)
+        self.board_ok = ok
+
     def shutdown(self):
-        # 종료할 때 소리 멈추기 (CLAUDE.md 11-4 안전 종료)
+        # 종료할 때: 남은 음만 버린다 (CLAUDE.md 11-4 안전 종료)
+        # 11-16 실기: "높이 0, 길이 0" 명령은 소리를 끄지 못하고 오히려 계속 울림 → 보내지 않는다
+        # 모든 소리가 0.4초 이하라 저절로 멈춘다
         self.notes = []
-        self.buzz(0, 0.0)                # TODO: 실기 확인 필요 (높이 0이 "조용히"인지)
 
 
 def main():
@@ -98,7 +119,6 @@ def main():
         pass
     finally:
         node.shutdown()
-        time.sleep(0.2)                  # 끄는 메시지가 나갈 시간
         node.destroy_node()
         rclpy.shutdown()
 
