@@ -125,6 +125,7 @@ class DriveNode(Node):
         self.last_pub_t = None
         self.state_since_m = 0.0          # 지금 상태에 들어올 때의 odom_m (상태 안에서 간 거리)
         self.preslow_until_m = -1.0       # 교차로 앞 미리 감속을 이 거리까지 유지
+        self.arrow_preslow_until_m = -1.0  # 바닥 화살표 미리 감속을 이 거리까지 유지 (ARROW_PRESLOW)
         self.last_lane_m = 0.0            # 차선을 마지막으로 찾은 때의 odom_m (놓친 채 간 거리)
         self.park_seen_m = 0.0            # park_seen 을 받은 때의 odom_m (오른쪽 끝에서 안 보인 채 간 거리)
         self.park_strafe_start = 0.0      # 옆이동 시작 때의 odom.side_m
@@ -378,6 +379,13 @@ class DriveNode(Node):
                 self.watch_approach_park(obj, now)
             elif obj.class_name == 'park' and self.park_seek and self.state in (DRIVE, CROSSWALK_APPROACH):
                 self.seek_park(obj, now)
+            if (C.ARROW_PRESLOW and obj.class_name == 'turn_right' and obj.score >= C.ARROW_PRESLOW_MIN_SCORE
+                    and self.state == DRIVE and self.arrow_led_off_odom is None):
+                img_h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
+                if float(obj.box[3]) / img_h >= C.ARROW_PRESLOW_B:
+                    if self.odom_m >= self.arrow_preslow_until_m:
+                        self.get_logger().info(f'바닥 화살표 보임 (점수 {obj.score:.2f}) → 미리 감속')
+                    self.arrow_preslow_until_m = self.odom_m + C.ARROW_PRESLOW_HOLD_M
             if obj.class_name == 'crosswalk' and obj.score >= C.CROSSWALK_B_MIN_SCORE:
                 img_h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
                 b = float(obj.box[3]) / img_h
@@ -1092,6 +1100,11 @@ class DriveNode(Node):
                 # 조향도 같은 비율로 줄여 같은 길을 감 (조향은 차선 속도에 비례해 키워 둠)
                 # 2026-11-16: 한 번 줄이면 CROSSWALK_PRESLOW_HOLD_M 동안 유지 (인식 3Hz 라 프레임마다 출렁이지 않게)
                 ratio = C.CROSSWALK_PRESLOW_SPEED / twist.linear.x
+                twist.linear.x *= ratio
+                twist.angular.z *= ratio
+            if self.odom_m < self.arrow_preslow_until_m and twist.linear.x > C.ARROW_TURN_SPEED:
+                # 2026-11-16: 바닥 화살표가 보이면 /car/arrow 를 기다리지 않고 화살표 우회전 속도로 (조향도 같은 비율 → 같은 길)
+                ratio = C.ARROW_TURN_SPEED / twist.linear.x
                 twist.linear.x *= ratio
                 twist.angular.z *= ratio
             if self.arrow_led_off_odom is None:
