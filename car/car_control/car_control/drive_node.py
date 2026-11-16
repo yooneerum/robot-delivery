@@ -1316,7 +1316,27 @@ class DriveNode(Node):
             # 차선 추종이 안 도는 상태에서도 결과 영상(상태 글)을 계속 보냄
             # 2026-11-10: 서 있거나 회전 중이면 영상이 마지막 DRIVE 장면에서 멈춰 상태가 항상 DRIVE 로 보였음
             self.publish_view(now)
+        self.log_drive_stall(now, twist)
         self.publish_cmd(twist)
+
+    def log_drive_stall(self, now, twist):
+        """2026-11-16 16:38 영상: 출발 신호등 초록 뒤 DRIVE 이고 노란 선도 잡혔는데 안 움직임 (원인 미확인).
+        DRIVE 인데 앞으로 가는 명령이 1.5초 넘게 거의 0 이면 그 순간의 판단 재료를 2초마다 로그로 남김."""
+        if self.state != DRIVE or abs(twist.linear.x) > 0.02:
+            self.stall_since = None
+            return
+        if getattr(self, 'stall_since', None) is None:
+            self.stall_since = now
+            return
+        if now - self.stall_since < 1.5:
+            return
+        self.get_logger().error(
+            f'[멈춤 진단] DRIVE 인데 {now - self.stall_since:.1f}초째 정지 명령: '
+            f'명령 x={twist.linear.x:+.2f} z={twist.angular.z:+.2f}, 차선 놓침={self.lane_lost} '
+            f'(마지막 선 {now - self.last_lane_time:.1f}초 전), 영상 {now - self.latest_image_time:.1f}초 전, '
+            f'빨간불 기억={self.red_recent(now)}, 화살표 모드={self.arrow_led_off_odom is not None}, '
+            f'출발 뒤 선 찾음={self.lane_found_since_start}, 보낸 명령={tuple(round(v, 2) for v in self.cmd_prev)}, '
+            f'다른 발행자={self.cmd_conflict}', throttle_duration_sec=2.0)
 
     def publish_view(self, now):
         """차선 계산 없이 카메라 영상에 상태·인식 상자·배터리만 그려 보냄 (구독자 있을 때, 새 프레임만)."""
