@@ -122,7 +122,9 @@ def load_once(arm, eye):
     if color is None:
         say("바구니 공 색을 확신하지 못해 공을 싣지 않습니다 (틀린 색 -20 방지)")
         return "fail"
-    before, spot = eye.basket_area(color)    # 넣기 전 넓이 + 그 자리 (넣은 뒤 같은 자리를 잰다)
+    # 넣기 전 넓이 + 그 자리 (넣은 뒤 같은 자리를 잰다).
+    # 팔은 색 투표 때와 같은 자리에 그대로 있으므로, 투표 사진을 다시 써서 새로 찍는 시간(약 0.4초)을 아낀다
+    before, spot = eye.basket_area(color, frames=eye.last_vote_frames)
     say(f"바구니 공 색: {color} → {color} 공을 싣습니다")
 
     def is_loaded():

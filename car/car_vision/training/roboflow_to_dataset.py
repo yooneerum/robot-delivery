@@ -45,6 +45,18 @@ def main():
     ap.add_argument('--keep-split', action='store_true', help='Roboflow가 나눈 train/valid를 그대로 씀 (권장 안 함)')
     ap.add_argument('--no-dark', action='store_true', help='어두운 사본을 만들지 않음')
     ap.add_argument('--repeat', nargs='*', default=[], help='이름표=배수, 예) red=4')
+    # 11-11 추가: 이미 만든 dataset에 새 사진만 더하기
+    ap.add_argument('--only', nargs='*', default=None,
+                    help='원래 이름이 이 글자로 시작하는 사진만 씀 (예: frames9_ frames10_). 밑줄까지 써야 frames1과 frames10이 안 섞임')
+    ap.add_argument('--orig-dir', nargs='*', default=[],
+                    help='원본 사진 폴더들. Roboflow가 크기를 바꿔(예: 512x512) 내보냈을 때 같은 이름의 원본(640x480)을 대신 씀. '
+                         '상자는 0~1 비율이라 크기가 달라도 그대로 맞음')
+    ap.add_argument('--base', default=None,
+                    help='이미 만든 dataset 폴더 (예: dataset_rf1). 그 학습/검사 나누기는 그대로 두고 새 사진만 더함 → 이전 모델과 공정 비교 가능')
+    # 11-11 추가: 사진 전체를 다시 검수해 새로 만들 때, 이전 dataset의 학습/검사 나누기를 그대로 따름
+    ap.add_argument('--split-from', default=None,
+                    help='이전 dataset 폴더 (예: dataset_rf2). 거기 있던 사진은 같은 쪽(학습/검사)에 두고, 새 사진만 새로 나눔 '
+                         '→ 이전 모델의 검사 사진이 새 모델 학습에 섞이지 않아 공정 비교 가능')
     a = ap.parse_args()
 
     src = Path(a.rf_dir)
@@ -60,6 +72,8 @@ def main():
         for img in sorted((src / part / 'images').glob('*')):
             if img.suffix.lower() not in ('.jpg', '.jpeg', '.png'):
                 continue
+            if a.only is not None and not original_stem(img.stem).startswith(tuple(a.only)):
+                continue                                # --only에 없는 묶음은 건너뜀
             items.append((img, src / part / 'labels' / f'{img.stem}.txt', 'train' if part == 'train' else 'val'))
     if not items:
         raise SystemExit(f'{src} 안에 train/images 등이 없어요. "YOLOv5 PyTorch" 형식으로 내려받았는지 확인하세요.')
@@ -70,8 +84,17 @@ def main():
     if a.keep_split:
         split_of = {img: s for img, _, s in items}
     else:
+        fixed = {}                                      # 원래 이름 → 이전 dataset에서 놓였던 쪽
+        if a.split_from:
+            for s in ('train', 'val'):
+                for f in (Path(a.split_from) / 'images' / s).glob('*'):
+                    if not re.search(r'_(dark|rep\d*)$', f.stem):   # 어두운 사본·반복 사본은 원본과 같은 사진
+                        fixed[f.stem] = s
         groups = defaultdict(list)                      # (묶음 이름, 순서 번호 // 묶음 크기) → 사진들
         for img, _, _ in items:
+            if original_stem(img.stem) in fixed:        # 이전 dataset에 있던 사진 → 같은 쪽 그대로
+                split_of[img] = fixed[original_stem(img.stem)]
+                continue
             m = ORIG.match(original_stem(img.stem))
             key = (m.group(1), int(m.group(2)) // (GROUP * 15)) if m else ('기타', len(groups))
             groups[key].append(img)
@@ -84,11 +107,21 @@ def main():
 
     # 3) 번호 바꿔서 복사 + 어두운 사본
     out = Path(a.out)
+    if a.base and Path(a.base).resolve() == out.resolve():
+        raise SystemExit('--base와 --out이 같으면 이전 dataset을 지우게 돼요. --out을 새 이름으로 주세요.')
     if out.exists():
         shutil.rmtree(out)                              # 매번 새로 만듦 (Roboflow 폴더는 건드리지 않음)
+    if a.base:
+        shutil.copytree(a.base, out)                    # 이전 dataset 그대로 복사 (원본 폴더는 안 바뀜)
+        print(f'{a.base} 복사: 학습 {len(list((out / "images" / "train").glob("*")))}장, '
+              f'검사 {len(list((out / "images" / "val").glob("*")))}장')
     for s in ('train', 'val'):
-        (out / 'images' / s).mkdir(parents=True)
-        (out / 'labels' / s).mkdir(parents=True)
+        (out / 'images' / s).mkdir(parents=True, exist_ok=True)
+        (out / 'labels' / s).mkdir(parents=True, exist_ok=True)
+
+    # 원본 사진 찾기표: 원래 이름 → 원본 경로 (--orig-dir)
+    originals = {p.stem: p for d in a.orig_dir for p in Path(d).glob('*.jpg')}
+    n_missing = 0
 
     repeat = {k: int(v) for k, v in (r.split('=') for r in a.repeat)}
     rng = np.random.default_rng(SEED)
@@ -116,6 +149,13 @@ def main():
                 boxes[name] += 1
         text = ''.join(l + '\n' for l in lines)
         stem = original_stem(img.stem)
+        if a.orig_dir:
+            if stem in originals:
+                img = originals[stem]                   # Roboflow가 늘린 사진 대신 원본(640x480) 사용
+            else:
+                n_missing += 1                          # 원본이 없으면 Roboflow 사진 그대로 (끝에 알려 줌)
+        if (out / 'labels' / split / f'{stem}.txt').exists():
+            raise SystemExit(f'{stem}이 이미 dataset에 있어요. --only로 새 묶음만 고르세요 (같은 사진 두 번 방지)')
         shutil.copy(img, out / 'images' / split / f'{stem}{img.suffix}')
         (out / 'labels' / split / f'{stem}.txt').write_text(text)
         n[split] += 1
@@ -140,6 +180,8 @@ def main():
         print(f"다각형을 상자로 바꾼 것: {n['poly']}개")
     if unknown:
         print('우리 목록에 없어서 뺀 이름:', dict(unknown))
+    if a.orig_dir:
+        print(f'원본 사진으로 바꾼 것: {len(items) - n_missing}장, 원본을 못 찾아 Roboflow 사진 그대로: {n_missing}장')
 
 
 if __name__ == '__main__':
