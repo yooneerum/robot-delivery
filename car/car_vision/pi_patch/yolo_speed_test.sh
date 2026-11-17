@@ -14,11 +14,13 @@ import rclpy, cv2, time
 from rclpy.node import Node
 from sensor_msgs.msg import Image
 from cv_bridge import CvBridge
-from interfaces.msg import ObjectsInfo
+from vision_msgs.msg import Detection2DArray
 rclpy.init(); n = Node('test_pub')
 pub = n.create_publisher(Image, '/test_img', 10)
 got = []
-n.create_subscription(ObjectsInfo, '/yolov5_ros2/object_detect', lambda m: got.append(len(m.objects)), 10)
+# /yolov5_ros2/object_detect 는 물체마다 1개씩 와서 사진 수보다 부풀려짐 (11-17 태연 지적, 이슈 #101)
+# /yolo_result 는 사진 1장마다 1개 (물체를 찾은 사진만) → 이것을 센다
+n.create_subscription(Detection2DArray, '/yolo_result', lambda m: got.append(len(m.detections)), 10)
 img = CvBridge().cv2_to_imgmsg(cv2.cvtColor(cv2.imread('/shared/yolo_test_img.jpg'), cv2.COLOR_BGR2RGB), 'rgb8')
 t0 = time.time()
 while time.time() - t0 < 15:
