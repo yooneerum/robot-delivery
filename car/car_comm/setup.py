@@ -28,6 +28,8 @@ setup(
             'fake_arm = car_comm.fake_arm_node:main',
             # 차 위 작은 화면·부저로 상태 표시
             'status_node = car_comm.status_node:main',
+            # 부저로 멜로디 들어 보기: ros2 run car_comm song_test "도4 미4 솔2"
+            'song_test = car_comm.song:main',
         ],
     },
 )
