@@ -371,9 +371,16 @@ class Arm:
             w, h = cfg.FRAME_SIZE
             m = cfg.CENTER_EDGE_PX
             at_edge = seen[0] < m or seen[0] > w - m or seen[1] < m or seen[1] > h - m
+            # ①-2 상자 네모가 화면 가장자리에 붙어 있는지 (= 화면 밖으로 잘림, 2026-11-17 실험)
+            #   가운데 점은 끝에서 멀어도(예: y=92) 상자가 잘려 있으면 잰 위치가 틀리다
+            #   → 그 사진으로는 비율(J)을 고치지 않는다. 오차가 클 때는 절반만 옮긴다
+            #   (목표 가까이에서는 상자가 커서 원래 끝에 닿을 수도 있으니 절반 옮기기는 하지 않는다)
+            clipped = target == cfg.BASKET_TARGET and bool(getattr(self.eye, "last_touch_edge", False))
             how = {"box": " [상자 가운데]", "ball": " [공 가운데]"}.get(getattr(self.eye, "last_found_by", None), "")
             print(f"[arm] 맞추기 {step}: {target} 화면 위치 ({seen[0]:.0f}, {seen[1]:.0f}){how}, "
-                  f"벗어남 ({err[0]:+.0f}, {err[1]:+.0f}){'  [화면 끝]' if at_edge else ''}")
+                  f"벗어남 ({err[0]:+.0f}, {err[1]:+.0f}){'  [화면 끝]' if at_edge else ''}"
+                  f"{'  [상자 잘림]' if clipped and not at_edge else ''}")
+            untrusted = at_edge or clipped              # 이번 사진으로 잰 위치를 비율 고치기에 믿을 수 없음
 
             improving = False
             # 기준(상자/공)이 바뀐 사진은 지난번과 비교할 수 없으므로 비율 고치기·이동량 조절을 건너뛴다
@@ -383,7 +390,7 @@ class Arm:
                 # 화면 끝에서 잰 위치는 틀리므로, 그 위치가 낀 이동으로는 비율을 고치지 않는다
                 moved_px = seen - prev_seen
                 dq = prev_move / scale                     # 비슷한 크기로 맞춘 이동량
-                if np.linalg.norm(dq) > 0.2 and not at_edge and not prev_edge:   # 너무 작게 움직였으면 잡음이 커서 쓰지 않는다
+                if np.linalg.norm(dq) > 0.2 and not untrusted and not prev_edge:   # 너무 작게 움직였으면 잡음이 커서 쓰지 않는다
                     Js = J * scale                         # 같은 단위로 맞춘 비율
                     Js_new = Js + np.outer(moved_px - Js @ dq, dq) / (dq @ dq)
                     J_new = Js_new / scale
@@ -438,7 +445,8 @@ class Arm:
 
             # 화면 오차를 없애는 (몸통, 뻗기) 변화량: J · 변화량 = -오차 를 푼다
             # ① 화면 끝에 걸쳐 있으면 절반만 옮겨 일단 화면 안쪽으로 데려온다
-            step_gain = min(gain, cfg.CENTER_EDGE_GAIN) if at_edge else gain
+            far = np.abs(err).max() > cfg.CENTER_ACCEPT_PX
+            step_gain = min(gain, cfg.CENTER_EDGE_GAIN) if (at_edge or (clipped and far)) else gain
             move = np.linalg.solve(J, -err) * step_gain
             # 최소 이동량 (2026-11-16 실험): 몸통을 고칠 양이 너무 작으면 모터가 거의 안 움직여 화면이 그대로다
             #   → 좌우 오차가 아직 남았으면 CENTER_MIN_BASE_STEP 만큼은 움직인다
@@ -458,7 +466,7 @@ class Arm:
                     return None
             else:
                 stuck = 0
-            prev_move, prev_seen, prev_err, prev_edge = new_shift - shift, seen, err, at_edge
+            prev_move, prev_seen, prev_err, prev_edge = new_shift - shift, seen, err, untrusted
             shift = new_shift
             # 카메라로 볼 자리라 0.5° 안까지 기다린다 (처짐 보정은 하지 않음 — 카메라가 직접 맞추므로)
             self.go_shifted(f"above_{target}", (shift[0], shift[1]), target, cfg.CENTER_SPEED,

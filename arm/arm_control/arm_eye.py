@@ -134,10 +134,13 @@ def find_ball_in(frame):
 
 
 def basket_center_in(frame):
-    """사진 한 장에서 '바구니를 맞출 기준점'. 돌려주는 값: (x, y, "box"/"ball") 또는 None
+    """사진 한 장에서 '바구니를 맞출 기준점'. 돌려주는 값: (x, y, "box"/"ball", 화면 끝에 닿았는지) 또는 None
 
     1) 바구니 상자(회색 네모, find_basket_in)를 찾았고 그 안에 반쪽 공이 있으면 → 상자 가운데 ("box")
     2) 상자를 못 찾으면 → 반쪽 공 가운데 ("ball", 예전 방식)
+    화면 끝에 닿았는지: 상자 네모가 화면 가장자리(BASKET_TOUCH_EDGE_PX 안)에 붙어 있으면 True.
+      그러면 상자가 화면 밖으로 잘린 것이라, 잰 가운데는 '보이는 부분의 가운데'일 뿐 진짜 가운데가 아니다
+      (2026-11-17 05:33 실기: 위쪽이 잘린 채 y=92 → 96, 뻗어도 4px 만 바뀐 것으로 재져 +15cm 로 튀었다)
     반쪽 공은 바구니 안에서 굴러다녀서, 공에만 맞추면 놓는 자리가 공이 치우친 만큼 흔들린다.
     (2026-11-10 한 번 빼 봤다가 다시 씀: 불안정했던 건 상자 인식이 아니라 보정 기준이 놓는 자세와 어긋나서였음)
     """
@@ -151,8 +154,11 @@ def basket_center_in(frame):
             x1, y1 = corners[:, 0].min(), corners[:, 1].min()
             x2, y2 = corners[:, 0].max(), corners[:, 1].max()
             if x1 <= ball[0] <= x2 and y1 <= ball[1] <= y2:      # 공이 든 상자일 때만
-                return cx, cy, "box"
-    return ball[0], ball[1], "ball"
+                h, w = frame.shape[:2]
+                m = cfg.BASKET_TOUCH_EDGE_PX
+                touch = x1 <= m or y1 <= m or x2 >= w - 1 - m or y2 >= h - 1 - m
+                return cx, cy, "box", touch
+    return ball[0], ball[1], "ball", False
 
 
 def _ball_box(frame, found):
@@ -263,6 +269,7 @@ class BallEye:
         self.status = None        # 지금 단계 글자 (예: "WAIT CAR")
         self.car_ball = None      # 자동차 감지로 찾은 반쪽 공 (색, x, y, 반지름)
         self.last_found_by = None  # 마지막 find("basket") 이 상자("box")로 찾았는지 공("ball")으로 찾았는지
+        self.last_touch_edge = False  # 마지막 find 에서 상자가 화면 끝에 닿아(잘려) 있었는지
         self._lock = threading.Lock()
         self._frame = None
         self._count = 0                            # 지금까지 읽은 화면 수 (새 화면인지 구분)
@@ -352,6 +359,9 @@ class BallEye:
         if len(boxes) > cfg.CAMERA_FRAMES // 2:
             found = boxes
         self.last_found_by = "box" if found is boxes else "ball"   # 출력용
+        # 쓴 사진 중 절반 넘게 상자가 화면 끝에 닿아 있었으면 '잘린 상자'로 본다 (맞추기에서 믿지 않게)
+        touches = [pos for pos in found if len(pos) > 3 and pos[3]]
+        self.last_touch_edge = len(touches) > len(found) // 2
         return statistics.median(p[0] for p in found), statistics.median(p[1] for p in found)
 
     def read_basket_color(self):
