@@ -141,9 +141,10 @@ python3 $H/led_gpio_server.py --color 255 85 0    # 초록빛이면 가운데 �
 
 | 언제 | 듣는 신호 | 소리 |
 |---|---|---|
+| 출발 버튼 누름 | 확장보드 KEY1 또는 `/start_switch` (3초 안 두 번째는 무시) | 출발 멜로디 (11-17 성완 악보, 빠르기 135, 약 9초. 16분음표는 0.2초로 늘어남) |
 | 로봇팔과 통신됨 | `/arm/stop_request` | 딩-동 (솔-높은 도) |
-| 공을 잘 받음 | `/arm/load_result` = `success` | 도-미-솔-도 |
-| 주차하는 중 | `/controller/cmd_vel` 오른쪽 옆이동 0.3초 이상 (C의 PARK_STRAFE). 놓치면 `/led_cmd PARKED` 때 | **환희의 송가** 첫 소절 (베토벤, 저작권 끝난 곡. 엘리제를 위하여는 다른 팀이 써서 피함) |
+| 공을 잘 받음 | `/arm/load_result` = `success` | 레이싱 출발 신호 "삐 삐 삐 삐이잉!" |
+| 주차하는 중 | `/controller/cmd_vel` 오른쪽 옆이동 0.3초 이상 (C의 PARK_STRAFE). 놓치면 `/led_cmd PARKED` 때 | 우리 팀 레이싱 멜로디 "로봇 배송 레이스" (11-16 새로 만든 곡, 약 6초) |
 
 - 주행 한 번에 각 소리는 한 번만 (로봇팔은 ACK 올 때까지 결과를 1초마다 다시 보내므로)
 - 11-16: 인식할 때마다 울리던 소리는 시끄러워서 뺐다
@@ -152,6 +153,29 @@ python3 $H/led_gpio_server.py --color 255 85 0    # 초록빛이면 가운데 �
 - 11-16: 처음엔 작은 화면(OLED)도 썼지만 **우리 차에 화면 부품이 없어** 뺐다
 - 메시지 형식 11-16 컨테이너 소스에서 확인: `BuzzerState{freq, on_time, off_time, repeat}`
 - 확장보드 노드(`ros_robot_controller`)가 켜져 있어야 소리가 난다
+
+### 멜로디 글자로 적기 (`car_comm/song.py`)
+
+`status_node.py`의 `ARM_SONG`·`LOADED_SONG`·`PARK_SONG` 글자만 고치면 곡이 바뀐다.
+
+| 적는 것 | 뜻 | 예 |
+|---|---|---|
+| 도 레 미 파 솔 라 시 / 쉼 | 음 이름 / 쉬기 | `도4` `쉼8` |
+| `#` | 반음 올림 | `파#4` |
+| `^` / `_` | 한 옥타브 위 / 아래 | `도^2` `솔_4` |
+| 숫자 1 2 4 8 16 | 온·2분·4분·8분·16분음표 | `미8` |
+| 숫자 뒤 `.` | 1.5배 길이 | `솔4.` |
+
+- 빠르기 `BPM` 150 → 8분음표 0.2초. 부저는 0.2초보다 짧으면 안 울려서 짧은 음은 0.2초로 늘림
+- 잘못 적으면 노드가 꺼지지 않고 빨간 경고 + 기본 멜로디
+- 저작권 있는 곡을 적어 넣으면 팀 안에서만 즐기고, 발표 영상·공개 자료에는 넣지 않기
+
+```bash
+ros2 run car_comm song_test start                         # 출발 멜로디 듣기 (빠르기 135)
+ros2 run car_comm song_test park                          # 우리 팀 주차 멜로디 듣기 (start / arm / loaded / park)ros2 run car_comm song_test "도4 미4 솔4 도^2"             # 아무 멜로디나 들어 보기
+ros2 run car_comm song_test "도4 미4 솔4 도^2" 90          # 빠르기 90으로
+ros2 run car_comm status_node --ros-args -p park_song:="도4 미4 솔2"   # 코드 안 고치고 바꿔 실행
+```
 
 ```bash
 ros2 launch car_comm car_comm.launch.py                   # LED와 함께 켜짐 (기본)
