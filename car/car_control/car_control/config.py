@@ -456,6 +456,14 @@ CROSSWALK_NEAR_SEEN_B = 0.80       # 이 이상이면 '바로 앞 횡단보도'.
 #   건너편(b < NEAR_SEEN_B) 상자가 둘 다 있고 b 차이가 이 값 이상 (한 횡단보도가 두 상자로 잡힌 것과 구분). TODO: 실측
 # 함께 보이지 않은 채 CROSSWALK_APPROACH_MAX_M 을 다 가면 서지 않고 그대로 주행 (빨간불이면 예전처럼 섬)
 CROSSWALK_PAIR_MIN_GAP = 0.08
+# 2026-11-17 11:14 주행 70초 (성완님 분석): 차선을 놓쳤다 되찾은 뒤 비스듬히 들어와 가까운 횡단보도(b 0.82, x 0.87)만 보이고
+#   건너편은 화면에 안 들어옴 → '두 개가 함께 안 보임 → 서지 않고 주행' (규정 6, -10). 첫 4단계 실패 때도 같은 증상
+#   → 다가가기(브리지가 이미 '교차로 앞' 이라고 보낸 뒤)에서 두 개를 못 본 채 CROSSWALK_NEAR_ONLY_AFTER_M 을 갔는데
+#     다가가기 시작 무렵부터 본 가장 가까운 상자가 b ≥ CROSSWALK_NEAR_SEEN_B(0.80, 차 밑 0.95 넘는 것은 뺌)였으면 그 자리에서 정지
+#   (평소에는 다가가기 시작과 같은 순간에 '두 개 함께 보임' 이 떠서 이 예외는 안 씀). 늦게 알아본 것이라 횡단보도를 조금 밟을 수 있음
+#   건너편 횡단보도 앞에서 잘못 서면 False 또는 AFTER_M ↑
+CROSSWALK_NEAR_ONLY_STOP = True
+CROSSWALK_NEAR_ONLY_AFTER_M = 0.10
 # 2026-11-16: 다가가기가 0.15 보다 빠르면 위와 같은 식으로 일찍 (0단계는 0.64 그대로)
 CROSSWALK_RED_STOP_B = 0.64 - CROSSWALK_B_PER_M * max(0.0, stop_overshoot_m(
     CROSSWALK_APPROACH_SPEED, CROSSWALK_REF_SPEED, CROSSWALK_BOX_LAG_SEC, DECEL_LINEAR))   # 빨간불이면 바로 앞 횡단보도(가장 가까운 상자)가 여기 올 때 섬 (더 다가가면 신호등이 화면 밖으로 나감)
