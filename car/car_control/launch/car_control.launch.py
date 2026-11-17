@@ -1,11 +1,15 @@
 """C 주행 노드 + 기존 bringup(카메라, 모터 컨트롤러) 실행.
 
+2026-11-17 (사용자): 주행에 늘 붙이던 signs·onnx·led·status 를 기본 켜짐으로 (video 는 기본 꺼짐 그대로).
+  → 이제 ros2 launch car_control car_control.launch.py 하나로 주행 (= 예전 signs:=true onnx:=true led:=true status:=true)
+  끄려면 각각 :=false. 노트북으로 카메라 화면을 보려면 video:=true (경기 때는 끔: 결과 영상 그리기·압축 CPU)
+
 원본 self_driving.launch.py 에서 self_driving 노드와 yolov5 노드를 뺀 형태.
 - yolov5 / 인식 노드는 D 의 launch 에서 켠다.
 - LED 노드는 D 의 car_comm.launch.py 를 led:=true 일 때 여기서 불러 같이 켠다 (아래 설명).
 - 실행 전 ~/.stop_ros.sh 로 자동 실행 앱을 끈다 (cmd_vel 충돌 방지).
 
-카메라 화면을 노트북 브라우저로 보기 (시험용, 경기 때는 끈다)
+카메라 화면을 노트북 브라우저로 보기 (시험용, 경기 때는 끈다. 기본 꺼짐)
   ros2 launch car_control car_control.launch.py video:=true
   → 노트북 브라우저: http://<자동차 Pi IP>:8080/stream?topic=/car_drive/image_result
   원본 launch 에 주석 처리돼 있던 web_video_server 를 그대로 쓴다. TODO: 실기 확인 필요 (설치 여부, 포트)
@@ -13,7 +17,7 @@
 [시험용] 원본 yolov5 표지판 인식으로 표지판 따라 주행해 보기 (D 인식 노드가 나오기 전까지)
   ros2 launch car_control car_control.launch.py signs:=true video:=true
   → yolov5 노드(원본과 같은 설정) + sign_bridge_test(인식 결과 → /car/sign 등) 를 같이 켠다.
-  D 의 인식 노드를 켤 때는 signs:=false (기본값) 로 둔다.
+  D 의 인식 노드를 켤 때는 signs:=false 로 둔다 (11-17 부터 signs 기본값 true).
   기본값 (11-13, D 성완님 추천): model traffic_signs_d_rf4_416 · img_size 416 · queue_depth 1
     → Pi yolo_detect 패치(car/car_vision/pi_patch/patch_yolo_detect.py)와 모델 파일이 있어야 함. 실기 미시험
   문제가 생기면 되돌리기: ... signs:=true model:=traffic_signs_d_rf3 img_size:=640 queue_depth:=10
@@ -41,7 +45,7 @@ LED 노드(D 성완님 car_comm)도 같이 켜기 — 명령 하나로 주행 + 
   → car/car_comm/launch/car_comm.launch.py 를 그대로 불러온다 (led_node 코드는 D 폴더, 여기선 켜기만 함).
   확장보드 노드(ros_robot_controller)는 위 controller.launch.py 쪽에서 켜지므로 따로 켜지 않는다 (두 번 켜면 시리얼 충돌).
   car_comm 을 빌드해야 한다: colcon build --symlink-install --packages-select car_control car_comm
-  기본값 led:=false 면 car_comm 이 없어도 지금처럼 동작한다.
+  11-17 부터 led 기본값 true → car_comm 을 빌드하지 않은 환경에서는 led:=false 를 붙인다.
 """
 import os
 
@@ -120,9 +124,9 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument('video', default_value='false',
-                              description='true 면 web_video_server 를 켜서 브라우저로 카메라 화면을 본다'),
-        DeclareLaunchArgument('signs', default_value='false',
-                              description='[시험용] true 면 원본 yolov5 + sign_bridge_test 를 켠다'),
+                              description='true 면 web_video_server 를 켜서 브라우저로 카메라 화면을 본다 (시험용, 경기 때는 끔)'),
+        DeclareLaunchArgument('signs', default_value='true',
+                              description='true(기본, 11-17~) 면 yolov5 + sign_bridge_test 를 켠다 (표지판·횡단보도·신호등·바닥 화살표 인식)'),
         # 11-13 기본값을 D 추천으로 (이전: traffic_signs_640s_7_0 · 640 · 10). 되돌리기는 맨 위 설명
         DeclareLaunchArgument('model', default_value='traffic_signs_d_rf4_416',
                               description='signs:=true 일 때 yolov5 모델 이름 (되돌리기: traffic_signs_d_rf3)'),
@@ -138,8 +142,8 @@ def generate_launch_description():
                               description='signs:=true 일 때 yolov5 가 상자 그린 결과 사진도 보낼지 (기본 꺼짐 = 인식에 CPU 집중)'),
         DeclareLaunchArgument('record', default_value='false',
                               description='true 면 drive_node 대신 drive_recorder (조종 기록, 모터 명령 안 보냄)'),
-        DeclareLaunchArgument('led', default_value='false',
-                              description='true 면 D 의 car_comm.launch.py(led_node) 를 같이 켠다'),
+        DeclareLaunchArgument('led', default_value='true',
+                              description='true(기본, 11-17~) 면 D 의 car_comm.launch.py(led_node·부저) 를 같이 켠다 (car_comm 빌드 필요)'),
         DeclareLaunchArgument('status', default_value='true',
                               description='led:=true 일 때 D 의 부저 노드(status_node)도 켤지. 기본 켜짐 (11-17 부저가 멈춤 원인 아님 확인)'),
         DeclareLaunchArgument('bringup', default_value='true',
