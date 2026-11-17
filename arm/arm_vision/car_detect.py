@@ -117,6 +117,12 @@ SAVE_ARRIVAL = True
 
 # ===== 반쪽 공 확인 설정 (자동차가 들어오면 바구니 안 반쪽 공이 카메라에 보임) =====
 CAR_SAT_MAX = 70           # 진하기(S)가 이보다 작으면 "색 없는 점"(검정·회색·은색) → 자동차 모습으로 셈 (손 S 96~117은 빠짐)  # TODO: 실기 확인 필요
+CAR_DARK_V_MAX = 80        # 밝기(V)가 이보다 작은 '아주 어두운 점'도 진하기와 상관없이 자동차 모습으로 셈. None 이면 끔 (예전과 같음)
+                           # 2026-11-17 새 대기 자세(#121) 녹화: 검은 차체가 보라 도로 조명에 '어두운 진한 보라'(밝기 56~78, 진하기 중간 약 150)로
+                           #   찍혀 S<70 에서 빠짐 → 바뀐 곳의 16~18%만 자동차로 세져 car-like 0~4% (도착 판단 0번)
+                           #   같은 녹화로 계산: 빈 도로 0%, 자동차 들어올 때 12~19% (V<100 이면 14~23%), 상한 45%보다 훨씬 아래
+                           #   손(살색)·빨간 공은 밝아서 여전히 빠짐. 그림자·검은 옷은 세질 수 있음 → 오른쪽 진입·상한 45%·150px 규칙이 거름
+                           # TODO: 실기 확인 필요
 CAR_SOLID_PX = 25           # 이 크기(픽셀)보다 가는 변화는 지움: 팔이 살짝 옮겨지면 트랙 선 가장자리가 가는 띠로 바뀜 (자동차는 넓적한 덩어리)  # TODO: 실기 확인 필요
 CAR_SHAPE_RATIO = 0.07     # 자동차 모습(색 없는 넓적한 변화)이 감지 영역의 이 비율 이상이면 "자동차 같음"
                            # 2026-11-10 실제 트랙 실측: 자동차만 있을 때 7~10% → 12%를 못 넘어 그림자가 더해질 때까지 늦게 감지(2.3초)
@@ -179,7 +185,11 @@ LOAD_SIM_SEC = 3.0         # --result 시험: 자동차가 멈춘 뒤 결과를 
 #   → 앞쪽 끝이 STOP_LINE_MIN_X ~ STOP_LINE_X 사이일 때만 도착. None 이면 끔 (예전과 같음)
 #   예외 (2026-11-16 21:53, 자동차 0.5 m/s): 이번 car? 동안 앞쪽 끝이 STOP_LINE_MIN_X 이상에 있었으면(오른쪽에서 지나옴) 왼쪽이어도 도착
 STOP_LINE_MIN_X = 150      # TODO: 실기 확인 필요 (진짜 253~271px 보다 넉넉히 왼쪽, 착각 0px 보다 오른쪽)
-STOP_LINE_X = 310          # 정지선 x 픽셀 (None이면 끔). 이전 값: 287 → 417 → 290 → 360 → 310
+STOP_LINE_X = 330          # 정지선 x 픽셀 (None이면 끔). 이전 값: 287 → 417 → 290 → 360 → 310 → 330
+                           # 2026-11-17 밤 새 대기 자세(#121) 시험값: 그리퍼 빼기 네모(x 83~300) 안은 안 보여서
+                           #   자동차 앞쪽 끝이 네모 오른쪽 옆(약 313px)에 멈춘 것처럼 재짐 → 310 이면 그리퍼를 다 지나간 뒤(4px)에야 도착
+                           #   → 네모 오른쪽 끝(300)보다 오른쪽인 330. 밀림·좋은 자리는 새 화면에서 다시 재야 함  # TODO: 실기 확인 필요
+                           # (아래 기록은 예전 대기 자세 화면 기준)
                            # 2026-11-17 오후 (자동차 속도 4.5, 290 실기 1번): 정지 요청 237px → 155px 밀려 82px 에 섬
                            #   좋은 자리 약 124 + 밀림 약 155 + 판단 늦음 약 30 ≈ 310
                            #   360 은 오전처럼 약 210 밀릴 때 값이라, 지금 속도에선 약 175px 에 서서 목표를 지나침
@@ -375,9 +385,13 @@ class CarDetector:
         return cv2.countNonZero(area) / area.size, mask
 
     def car_mask(self, frame, mask):
-        """달라진 점 중 "색 없는 넓적한 덩어리"(= 자동차 모습)만 남긴 그림 (감지 영역만)."""
-        sat = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)[..., 1]
-        plain = cv2.bitwise_and(mask, ((sat < CAR_SAT_MAX).astype(np.uint8) * 255))
+        """달라진 점 중 "색 없는(또는 아주 어두운) 넓적한 덩어리"(= 자동차 모습)만 남긴 그림 (감지 영역만)."""
+        hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)
+        sat, val = hsv[..., 1], hsv[..., 2]
+        plain_px = sat < CAR_SAT_MAX                       # 색 없는 점 (검정·회색·은색)
+        if CAR_DARK_V_MAX is not None:
+            plain_px |= val < CAR_DARK_V_MAX               # 아주 어두운 점도 (검은 차체가 진한 보라로 찍혀도)
+        plain = cv2.bitwise_and(mask, plain_px.astype(np.uint8) * 255)
         plain = cv2.morphologyEx(plain, cv2.MORPH_OPEN, np.ones((CAR_SOLID_PX, CAR_SOLID_PX), np.uint8))   # 가는 띠는 지우고 넓적한 덩어리만
         ys, xs = roi_slice(mask.shape)
         return plain[ys, xs], xs.start
