@@ -136,16 +136,31 @@ def measure_car_front(eye, detector):
     return car_x
 
 
-def load_once(arm, eye, car_x=None):
+def measure_basket_at_ready(eye):
+    """자동차가 멈춘 뒤, 팔이 움직이기 전 대기 자세 화면에서 바구니 상자 가운데 (x, y) 를 잰다 (2026-11-17 실험).
+    기록이 쌓이면 이 값으로 바구니 첫 자리를 계산한다 (arm.locate_basket 의 ready_xy). 못 재면 None."""
+    if not cfg.READY_BASKET_START:
+        return None
+    t0 = time.time()
+    xy = eye.basket_at_ready()
+    if xy is None:
+        say(f"대기 자세 화면에서 바구니를 못 찾았습니다 ({time.time() - t0:.1f}초)")
+    else:
+        say(f"대기 자세 화면의 바구니 자리 ({xy[0]:.0f}, {xy[1]:.0f})px ({time.time() - t0:.1f}초)")
+    return xy
+
+
+def load_once(arm, eye, car_x=None, ready_xy=None):
     """④ 상차 한 번: 바구니 찾기 → 색 → 같은 색 공 싣기 (최대 3번). 돌려주는 값: "success" / "fail"
-    car_x: 자동차 앞쪽 끝 x (measure_car_front). 바구니 첫 자리를 가늠하는 데 쓴다."""
-    basket_shift = arm.locate_basket(car_x=car_x)
+    car_x: 자동차 앞쪽 끝 x (measure_car_front). ready_xy: 대기 자세 화면의 바구니 자리 (measure_basket_at_ready).
+    둘 다 바구니 첫 자리를 가늠하는 데 쓴다."""
+    basket_shift = arm.locate_basket(car_x=car_x, ready_xy=ready_xy)
     if basket_shift is None:
         say("바구니를 찾지 못해 공을 싣지 않습니다")
         return "fail"
     say(f"바구니 맞춤 (몸통 {basket_shift[0]:+.0f}, 뻗기 {basket_shift[1] * 100:+.1f}cm)")
 
-    color = eye.read_basket_color()
+    color = eye.read_basket_color(reuse=True)   # 맞추며 찍은 사진부터 본다 (모두 같은 색일 때만, 2026-11-17 실험)
     if color is None:
         say("바구니 공 색을 확신하지 못해 공을 싣지 않습니다 (틀린 색 -20 방지)")
         return "fail"
@@ -212,10 +227,11 @@ try:
             continue
         say("자동차가 멈췄습니다 → 상차 시작")
         car_x = measure_car_front(eye, detector)     # 팔이 움직이기 전에 자동차가 선 자리를 잰다
+        ready_xy = measure_basket_at_ready(eye)      # 대기 자세 화면에서 바구니 자리 (새 대기 자세, 2026-11-17)
 
         # ④ 상차: 자동차 쪽(바구니 찾기 자세)으로 가서 바구니 안 공을 찾아 맞추고 → 색 → 같은 색 공 싣기
         eye.status, eye.car_ball = "LOADING", None
-        result = load_once(arm, eye, car_x)
+        result = load_once(arm, eye, car_x, ready_xy)
         if not cfg.SEND_RESULT_BEFORE_READY:
             eye.status = f"LOAD {result.upper()} -> GO READY"
             arm.go_ready()

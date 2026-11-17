@@ -36,7 +36,8 @@ class LiveView:
                 pass
 
             def do_GET(self):
-                if self.path != "/stream":
+                # 주소 뒤 ?... 는 무시한다 (예전에는 /stream?t=1 을 영상이 아닌 안내 페이지로 줘서 판넬에 화면이 안 떴다)
+                if self.path.split("?")[0] != "/stream":
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.end_headers()
