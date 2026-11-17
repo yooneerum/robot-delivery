@@ -78,7 +78,7 @@ ros2 launch car_control car_control.launch.py video:=true
 | 코너에서 자주 멈춤 (`차선 놓침` 로그) | `LANE_MAX_JUMP_PX` ↑, `LANE_LOST_TURN_SEC` ↑ |
 | 다른 노란 선으로 끌려감 | `LANE_MAX_JUMP_PX` ↓ |
 | 차가 선에 너무 붙음 / 너무 떨어짐 | `LANE_SETPOINT_X` |
-| 속도 단계 올리기·내리기 | `SPEED_STAGE` (0~3) |
+| 속도 단계 올리기·내리기 | `SPEED_STAGE` (0~5) |
 | 정해진 동작이 덜/더 감·돎 (전부 비슷하게) | `ODOM_LINEAR_SCALE`·`ODOM_ANGULAR_SCALE` (실제 ÷ 로그 값) |
 | 출발·정지 때 바퀴가 미끄러짐 / 굼뜸 | `ACCEL_LINEAR`·`DECEL_LINEAR` ↓ / ↑ |
 | 빠른 단계에서 횡단보도를 지나침 | `CROSSWALK_STOP_B_REF` ↓ (또는 `CROSSWALK_B_PER_M` ↑) |
@@ -216,6 +216,7 @@ ros2 launch car_control car_control.launch.py video:=true
 - 주행 중 노란 선 놓쳐 27초 넘게 정지, Ctrl+C 뒤에도 차가 안 멈춤 (launch 'user interrupted' 뒤 drive_node 가 4초 넘게 주행)
 - 차선 놓침 되찾기 `LOST_*`: 유예 뒤 왔던 길로 0.20m 뒤로 → 마지막 선 쪽으로 제자리 30° → 정지, 0.5m 안 재발 2번 넘으면 정지 (사용자 요청, 실기 미시험)
 - 종료 안전장치: SIGTERM 에도 정지 명령, 정지 중 두 번째 신호 무시, 신호 받음 출력, launch(부모) 사라지면 정지·종료. 진짜 원인은 미확인 (실기 미시험)
+- 5단계 (`feature/C-stage5`): 직선 0.7·상차 0.45, 서행·동작 0.5 그대로, 횡단보도·화살표 미리 감속 기준 b 0.022 낮춤 (8cm 일찍) (사용자 결정, 실기 미시험)
 
 자세한 현재 상태(환경, 원본 분석, 구현 내용, 실기 결과, 할 일, 커밋 기록)는 **`PROGRESS.md`** 에 있다. 작업을 시작할 때 먼저 읽는다.
 
