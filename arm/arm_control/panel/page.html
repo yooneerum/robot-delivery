@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>로봇팔 판넬</title>
+<style>
+  :root { --bg:#14161a; --card:#1e2127; --line:#2e333b; --text:#e8eaed; --sub:#9aa0a6;
+          --accent:#4f8cff; --ok:#3ecf8e; --warn:#f5a524; --bad:#f2555a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 system-ui, "Malgun Gothic", sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:12px 16px; border-bottom:1px solid var(--line); }
+  h1 { font-size:18px; margin:0 8px 0 0; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  .badge { padding:2px 10px; border-radius:99px; font-weight:600; background:var(--line); }
+  .badge.auto { background:#1f4d36; color:#9ff0c8; } .badge.control { background:#1d3a6b; color:#b9d2ff; }
+  .badge.off { background:#4a2326; color:#ffb8bb; }
+  main { display:grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap:14px; padding:14px 16px; }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .col { display:flex; flex-direction:column; gap:14px; min-width:0; }
+  button { background:#2b3038; color:var(--text); border:1px solid #3a404a; border-radius:8px; padding:7px 12px;
+           font:inherit; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { background:#5a2327; border-color:#7a2f35; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; }
+  select, input { background:#111317; color:var(--text); border:1px solid #3a404a; border-radius:8px; padding:6px 8px; font:inherit; }
+  .cams { display:grid; gap:10px; }
+  .cams img { width:100%; border-radius:8px; background:#000; min-height:120px; display:block; }
+  .cams .cap { color:var(--sub); font-size:12px; margin-bottom:4px; }
+  .jog { display:grid; grid-template-columns: repeat(3, 64px); gap:6px; }
+  .jog button { height:44px; padding:0; }
+  .muted { color:var(--sub); }
+  .warn { color:var(--warn); }
+  .msg { padding:6px 10px; background:#111317; border-radius:8px; min-height:34px; white-space:pre-wrap; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { padding:5px 6px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; }
+  .tablewrap { overflow-x:auto; }
+  td.ok { color:var(--ok); } td.bad { color:var(--bad); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:8px; }
+  .stat { background:#111317; border-radius:8px; padding:8px 10px; }
+  .stat b { display:block; font-size:16px; }
+  .stat span { color:var(--sub); font-size:12px; }
+  pre#log { background:#0c0d10; border-radius:8px; padding:10px; height:280px; overflow:auto; margin:0;
+            font:12px/1.45 ui-monospace, Consolas, monospace; white-space:pre-wrap; }
+  .gallery { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; }
+  .gallery a { color:var(--sub); font-size:11px; text-decoration:none; }
+  .gallery img { width:100%; border-radius:6px; display:block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>로봇팔 판넬</h1>
+  <span id="mode" class="badge">확인 중</span>
+  <span id="viewonly" class="badge" style="display:none">보기 전용</span>
+  <button class="view-only primary" style="display:none" onclick="setMode('auto')">주행 모드 켜기 (화면 켬)</button>
+  <button class="view-only" style="display:none" onclick="setMode('race')">경기 모드 켜기 (화면 끔)</button>
+  <button class="ctrl-only" onclick="setMode('auto')">주행 모드 (화면 켬)</button>
+  <button class="ctrl-only" onclick="setMode('race')">경기 모드 (화면 끔)</button>
+  <button class="ctrl-only primary" onclick="setMode('control')">조작 모드</button>
+  <button class="ctrl-only danger" onclick="setMode('off')">모두 끄기</button>
+  <span id="switching" class="muted"></span>
+  <a id="otherlink" class="muted" style="margin-left:auto" href="/view">보기 전용 화면 →</a>
+</header>
+<div style="padding:8px 16px 0" class="warn ctrl-only">
+  ⚠ 시험·티칭용이에요. 경기 중에는 판넬로 팔을 조작하지 않아요 (규정 '로봇 2': 원격 조종 금지). 모드를 바꾸면 켜져 있던 프로그램은 안전 종료돼요.
+</div>
+
+<main>
+  <div class="col">
+    <div class="card">
+      <h2>카메라</h2>
+      <div class="row">
+        <label class="muted"><input id="hsec" type="number" value="15" min="1" max="60" style="width:56px"> 초 동안</label>
+        <label class="muted">1초에 <input id="hfps" type="number" value="3" min="1" max="5" style="width:48px"> 장</label>
+        <button id="hburst" onclick="screenBurst()">화면 연속 저장</button>
+        <span id="hburstmsg" class="muted" style="font-size:12px">주행 모드에서도 돼요 (보이는 화면 그대로 저장, 팔은 안 건드림)</span>
+      </div>
+      <div class="cams" id="cams"></div>
+    </div>
+    <div class="card">
+      <h2>주행 기록 <span class="muted" style="font-weight:400;font-size:12px">(arm-auto 를 켠 뒤 상차마다, 초)</span></h2>
+      <div class="tablewrap"><table id="runs"></table></div>
+    </div>
+    <div class="card">
+      <h2>실시간 기록 <span id="logname" class="muted" style="font-weight:400;font-size:12px"></span></h2>
+      <pre id="log"></pre>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="card ctrl-only" id="control">
+      <h2>조작 <span class="muted" style="font-weight:400;font-size:12px">(조작 모드에서만, 키보드 ↑↓←→ W S 도 됨)</span></h2>
+      <div class="msg" id="ctlmsg">조작 모드를 켜면 쓸 수 있어요</div>
+      <div class="row muted" id="ctlstate" style="margin-top:6px"></div>
+      <div class="row">
+        <button class="c" onclick="cmd('ready')">대기 자세</button>
+        <button class="c danger" onclick="if(confirm('안전 종료할까요? (대기 → 접힌 자세 → 토크 끄기)')) cmd('shutdown')">안전 종료</button>
+        <button class="c" onclick="cmd('grip',{open:true})">그리퍼 열기</button>
+        <button class="c" onclick="cmd('grip',{open:false})">그리퍼 닫기</button>
+      </div>
+      <div class="row" style="align-items:flex-start;gap:18px">
+        <div class="jog">
+          <span></span><button class="c" onclick="jog('forward')">앞 ↑</button><span></span>
+          <button class="c" onclick="jog('left')">← 왼</button><span></span><button class="c" onclick="jog('right')">오 →</button>
+          <span></span><button class="c" onclick="jog('back')">뒤 ↓</button><span></span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <button class="c" onclick="jog('up')">위 (W)</button>
+          <button class="c" onclick="jog('down')">아래 (S)</button>
+          <label class="muted">한 번에 <select id="step"><option>2</option><option selected>5</option><option>10</option><option>20</option></select> mm</label>
+        </div>
+      </div>
+      <div class="row">
+        <select id="poses"></select>
+        <button class="c" onclick="cmd('goto',{name:$('poses').value})">자세로 이동</button>
+      </div>
+      <div class="row">
+        <input id="savename" list="poselist" placeholder="저장할 자세 이름" size="16">
+        <datalist id="poselist"></datalist>
+        <button class="c" onclick="savePose()">지금 자리 저장</button>
+      </div>
+      <div class="row">
+        <input id="angles" value="0 -10 -20 -30 -40" size="22" title="손목 각도 (도), 띄어쓰기로">
+        <button class="c" onclick="tilt()">고개 각도별 사진</button>
+        <span class="muted" style="font-size:12px">- 값 = 고개 들기 (차·도로 쪽), + 값 = 숙이기 (+16° 정도가 한계)</span>
+      </div>
+      <div class="row">
+        <label class="muted"><input id="bsec" type="number" value="10" min="1" max="30" style="width:56px"> 초 동안</label>
+        <label class="muted">1초에 <input id="bfps" type="number" value="3" min="1" max="5" style="width:48px"> 장</label>
+        <button class="c" onclick="cmd('burst',{seconds:Number($('bsec').value), fps:Number($('bfps').value)})">연속 사진 저장</button>
+        <span class="muted" style="font-size:12px">팔은 그대로. 누른 뒤 자동차를 지나가게 하세요 (정지선 등 감지 기준선이 그려진 사진도 같이 저장)</span>
+      </div>
+      <div class="row">
+        <button class="c primary" onclick="if(confirm('자동차를 상차 자리에 세워 두었나요? 상차를 1번 해 봅니다')) cmd('load_once')">상차 1번 시험</button>
+      </div>
+      <div class="gallery" id="tiltphotos"></div>
+
+      <h2 style="margin-top:14px">모터 하나씩 <span class="muted" style="font-weight:400;font-size:12px">(속도는 판넬에서 움직일 때만, 주행 설정은 아래 칸)</span></h2>
+      <div class="row">
+        <label class="muted">한 번에 <select id="jstep"><option>1</option><option>2</option><option selected>5</option><option>10</option></select> 도</label>
+        <label class="muted">모든 모터 속도 <input id="allspeed" type="number" min="50" max="3000" step="50" style="width:80px"></label>
+        <button class="c" onclick="setAllSpeed()">모두 적용</button>
+      </div>
+      <div class="tablewrap"><table id="motors"></table></div>
+    </div>
+
+    <div class="card ctrl-only">
+      <h2>주행 속도 설정 <span class="muted" style="font-weight:400;font-size:12px">(arm_config.py · 바꾸면 arm-auto·조작 모드를 다시 켜야 적용)</span></h2>
+      <div class="tablewrap"><table id="config"></table></div>
+      <div class="msg" id="cfgmsg" style="margin-top:8px"></div>
+    </div>
+
+    <div class="card">
+      <h2>Pi 상태</h2>
+      <div class="stats" id="stats"></div>
+      <div class="muted" id="motor" style="margin-top:8px;font-size:12px"></div>
+    </div>
+
+    <div class="card">
+      <h2>사진 <span class="muted" style="font-weight:400;font-size:12px">(최근 40장: 도착·고개 각도)</span></h2>
+      <div class="gallery" id="photos"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const HOST = location.hostname;
+const CTL = `http://${HOST}:8090`;
+let mode = null, busy = null, camKey = null;
+// 보기 전용 (/view): 모드 버튼·조작 칸을 숨기고, 버튼·키보드 명령도 보내지 않는다
+const VIEW = location.pathname === "/view";
+if (VIEW) {
+  document.querySelectorAll(".ctrl-only").forEach(el => el.style.display = "none");
+  document.querySelectorAll(".view-only").forEach(el => el.style.display = "");   // 켜기 버튼만 (꺼져 있을 때 눌림)
+  $("viewonly").style.display = "";
+  $("otherlink").href = "/";
+  $("otherlink").textContent = "조작 화면 →";
+  document.title = "로봇팔 판넬 (보기 전용)";
+}
+
+async function getJSON(url, opt) {
+  const r = await fetch(url, opt);
+  return r.json();
+}
+function esc(s) { return String(s ?? "").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+
+// ── 모드 ──────────────────────────────────────────────
+async function setMode(m) {
+  if (VIEW && !(mode === "off" && (m === "auto" || m === "race"))) return;   // 보기 전용: 꺼져 있을 때 켜기만
+  const names = {auto:"주행 모드", race:"경기 모드(화면 없음)", control:"조작 모드", off:"모두 끄기"};
+  if (!confirm(`${names[m]}로 바꿀까요? 지금 켜진 프로그램은 안전 종료돼요.`)) return;
+  const r = await getJSON("/api/mode", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({mode:m})});
+  $("switching").textContent = r.msg;
+}
+
+function showCams() {
+  // 모드에 맞는 화면만 보여 준다 (조작·주행 모두 8080, 주행 모드는 자동차 감지 8081 도)
+  const key = mode;
+  if (key === camKey) return;
+  camKey = key;
+  const cams = [];
+  if (mode === "control" || mode === "auto") cams.push(["arm", "팔 카메라 (8080)"]);
+  if (mode === "auto") cams.push(["car", "자동차 감지 (8081)"]);
+  $("cams").innerHTML = cams.length
+    ? cams.map(([n, label]) => `<div><div class="cap">${label} <span id="age-${n}"></span></div><img id="img-${n}" alt="${label}"></div>`).join("")
+    : `<div class="muted">켜진 화면이 없어요 (경기 모드·모두 끔에서는 화면을 띄우지 않아요)</div>`;
+  cams.forEach(([n]) => camLoop(key, n));
+}
+
+// 화면 연속 저장: 판넬이 보고 있는 화면(8080·8081)을 그대로 저장 (주행 모드·보기 전용에서도 됨)
+async function screenBurst() {
+  const r = await getJSON("/api/burst", {method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({seconds:Number($("hsec").value), fps:Number($("hfps").value)})});
+  $("hburstmsg").textContent = r.msg;
+}
+
+// 카메라: 최신 한 장을 계속 다시 받는다 (영상 연결이 끊겨도 저절로 이어짐, 2026-11-17 화면 멈춤 고침)
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function camLoop(key, name) {
+  let old = null;
+  while (camKey === key) {
+    const img = $(`img-${name}`), age = $(`age-${name}`);
+    let wait = 120;                                          // 1초에 약 6~8장
+    try {
+      const r = await fetch(`/cam/${name}.jpg?t=${Date.now()}`, {cache: "no-store"});
+      if (r.ok) {
+        const sec = parseFloat(r.headers.get("X-Frame-Age") || "0");
+        const url = URL.createObjectURL(await r.blob());
+        if (img) img.src = url;
+        if (old) URL.revokeObjectURL(old);
+        old = url;
+        if (age) age.innerHTML = sec > 2 ? `<span class="warn">⚠ ${sec.toFixed(0)}초째 같은 화면 (카메라 쪽 확인)</span>` : "";
+      } else {
+        if (age) age.innerHTML = `<span class="muted">카메라 기다리는 중...</span>`;
+        wait = 1000;
+      }
+    } catch (e) {
+      if (age) age.innerHTML = `<span class="warn">판넬 연결 끊김, 다시 시도 중</span>`;
+      wait = 1000;
+    }
+    await sleep(wait);
+  }
+}
+
+async function pollStatus() {
+  try {
+    const s = await getJSON("/api/status");
+    mode = s.mode;
+    const label = {auto:"주행 중 (arm-auto)", control:"조작 모드", off:"꺼짐"}[mode] || mode;
+    $("mode").textContent = label;
+    $("mode").className = "badge " + mode;
+    $("switching").textContent = s.switching.busy ? s.switching.msg : (s.switching.msg || "");
+    document.querySelectorAll("button.c, #control select, #control input").forEach(b => b.disabled = mode !== "control");
+    // 보기 전용 켜기 버튼: 꺼져 있고 바꾸는 중이 아닐 때만 누를 수 있다
+    document.querySelectorAll("button.view-only").forEach(b => b.disabled = mode !== "off" || s.switching.busy);
+    showCams();
+    if (s.burst) {                                   // 화면 연속 저장 진행 상황
+      $("hburst").disabled = s.burst.busy || (mode !== "auto" && mode !== "control");
+      if (s.burst.msg) $("hburstmsg").textContent = (s.burst.busy ? "⏳ " : "") + s.burst.msg;
+    }
+    const p = s.pi;
+    const items = [
+      ["CPU 온도", p.cpu_temp != null ? p.cpu_temp + "℃" : "?"],
+      ["CPU 부하 (1분)", `${p.load ?? "?"} / ${p.cpus ?? "?"}코어`],
+      ["메모리 사용", (p.mem_used_pct ?? "?") + "%"],
+      ["디스크 사용", (p.disk_used_pct ?? "?") + "%"],
+      ["전압·과열 (throttled)", p.throttled ?? "?"],
+      ["자동차 통신", p.car_comm],
+      ["카메라 USB 다시 열기", p.camera_reopen + "번"],
+      ["'멈췄음' 못 받아 대기", p.false_wait + "번"],
+    ];
+    $("stats").innerHTML = items.map(([k, v]) => `<div class="stat"><span>${k}</span><b>${esc(v)}</b></div>`).join("");
+    $("motor").textContent = p.motor_temp ? "모터 " + p.motor_temp : "";
+  } catch (e) {
+    $("mode").textContent = "판넬 연결 안 됨";
+  }
+}
+
+// ── 조작 ──────────────────────────────────────────────
+async function cmd(c, args) {
+  if (VIEW || mode !== "control") return;
+  try {
+    const r = await getJSON(`${CTL}/api/cmd`, {method:"POST", headers:{"Content-Type":"application/json"},
+                                                body:JSON.stringify({cmd:c, args:args || {}})});
+    $("ctlmsg").textContent = r.msg;
+  } catch (e) {
+    $("ctlmsg").textContent = "조작 프로그램에 연결이 안 돼요 (켜지는 중이면 몇 초 기다려 주세요)";
+  }
+}
+function jog(dir) { cmd("jog", {direction:dir, step_mm:Number($("step").value)}); }
+function savePose() {
+  const n = $("savename").value.trim();
+  if (!n) { alert("저장할 자세 이름을 적어 주세요"); return; }
+  const exists = [...$("poses").options].some(o => o.value === n);
+  const warn = exists ? `'${n}' 은 이미 있는 자세예요. 덮어쓸까요? (예전 파일은 백업돼요)` : `'${n}' 으로 지금 자리를 저장할까요?`;
+  if (confirm(warn)) cmd("save", {name:n});
+}
+function tilt() {
+  const a = $("angles").value.trim().split(/\s+/).map(Number).filter(x => !isNaN(x));
+  if (!a.length) { alert("각도를 숫자로 적어 주세요 (예: -10 0 10)"); return; }
+  cmd("tilt", {angles:a});
+}
+document.addEventListener("keydown", e => {
+  if (mode !== "control" || ["INPUT", "SELECT"].includes(document.activeElement.tagName)) return;
+  const k = {ArrowUp:"forward", ArrowDown:"back", ArrowLeft:"left", ArrowRight:"right", w:"up", W:"up", s:"down", S:"down"}[e.key];
+  if (k) { e.preventDefault(); jog(k); }
+});
+
+// ── 모터 하나씩 · 모터별 속도 · 모터 상태 ───────────────
+const JOINT_KO = {1:"몸통", 2:"어깨", 3:"팔꿈치", 4:"손목 꺾기", 5:"손목 돌리기", 6:"그리퍼"};
+function joint(j, sign) { cmd("joint", {joint:j, deg:sign * Number($("jstep").value)}); }
+async function setSpeeds(speeds) {
+  if (VIEW || mode !== "control") return;
+  try {
+    const r = await getJSON(`${CTL}/api/cmd`, {method:"POST", headers:{"Content-Type":"application/json"},
+                                                body:JSON.stringify({cmd:"speeds", args:{speeds}})});
+    $("ctlmsg").textContent = r.msg;
+  } catch (e) { $("ctlmsg").textContent = "조작 프로그램에 연결이 안 돼요"; }
+}
+function setAllSpeed() {
+  const v = Number($("allspeed").value);
+  if (!v) { alert("속도를 숫자로 적어 주세요 (50~3000)"); return; }
+  setSpeeds(Object.fromEntries([1,2,3,4,5,6].map(j => [j, v])));
+}
+let motorsBuilt = false;
+function showMotors(s) {
+  const ms = s.motors || [], sp = s.speeds || {};
+  if (!motorsBuilt && ms.length) {
+    // 표는 한 번만 만들고, 이후에는 숫자만 바꾼다 (속도 칸에 적는 중에 지워지지 않게)
+    motorsBuilt = true;
+    $("motors").innerHTML = `<tr><th>모터</th><th>각도</th><th>온도</th><th>부하</th><th>전압</th><th>토크</th><th>돌리기</th><th>속도</th></tr>` +
+      ms.map(m => `<tr><td>${m.id} ${JOINT_KO[m.id] || m.name}</td>
+        <td id="m-ang-${m.id}"></td><td id="m-tmp-${m.id}"></td><td id="m-load-${m.id}"></td><td id="m-volt-${m.id}"></td><td id="m-tq-${m.id}"></td>
+        <td><button class="c" onclick="joint(${m.id},-1)">−</button> <button class="c" onclick="joint(${m.id},1)">+</button></td>
+        <td><input class="c" id="m-sp-${m.id}" type="number" min="50" max="3000" step="50" style="width:72px"
+             onchange="setSpeeds({${m.id}: this.value})"></td></tr>`).join("");
+  }
+  ms.forEach(m => {
+    const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+    set(`m-ang-${m.id}`, m.angle_deg != null ? m.angle_deg.toFixed(1) + "°" : (m.online ? "?" : "응답 없음"));
+    set(`m-tmp-${m.id}`, m.temperature != null ? m.temperature + "℃" : "");
+    set(`m-load-${m.id}`, m.load ?? "");
+    set(`m-volt-${m.id}`, m.voltage != null ? m.voltage + "V" : "");
+    set(`m-tq-${m.id}`, m.torque_enabled ? "켜짐" : "꺼짐");
+    const inp = $(`m-sp-${m.id}`);
+    if (inp && document.activeElement !== inp) inp.value = sp[m.id] ?? "";
+  });
+  document.querySelectorAll("#motors button.c, #motors input.c").forEach(b => b.disabled = mode !== "control");
+}
+
+// ── 주행 속도 설정 (arm_config.py) ───────────────────────
+async function loadConfig() {
+  if (VIEW) return;
+  try {
+    const r = await getJSON("/api/config");
+    $("config").innerHTML = `<tr><th>설정</th><th>지금 값</th><th>바꿀 값</th><th></th><th>설명</th></tr>` +
+      Object.entries(r.config).map(([k, c]) => `<tr><td>${k}</td><td>${c.value ?? "?"}</td>
+        <td><input id="cfg-${k}" type="number" min="${c.min}" max="${c.max}" value="${c.value ?? ""}" style="width:80px"></td>
+        <td><button onclick="saveConfig('${k}')">저장</button></td>
+        <td style="text-align:left;white-space:normal" class="muted">${esc(c.desc)} (${c.min}~${c.max})</td></tr>`).join("");
+  } catch (e) { $("cfgmsg").textContent = "설정을 읽지 못했어요"; }
+}
+async function saveConfig(k) {
+  const v = $(`cfg-${k}`).value;
+  if (!confirm(`${k} 를 ${v} 로 바꿀까요? (arm_config.py 를 고치고, 예전 파일은 백업돼요. 실제 주행 속도가 바뀌어요)`)) return;
+  const r = await getJSON("/api/config", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({key:k, value:v})});
+  $("cfgmsg").textContent = r.msg;
+  loadConfig();
+}
+
+let lastPoses = "";
+async function pollControl() {
+  if (VIEW || mode !== "control") { $("ctlstate").textContent = ""; return; }
+  try {
+    const s = await getJSON(`${CTL}/api/state`);
+    busy = s.busy;
+    $("ctlmsg").textContent = (s.busy ? `⏳ '${s.busy}' 하는 중...\n` : "") + "마지막: " + s.last;
+    const tip = s.tip_cm ? `끝 위치 앞뒤 ${s.tip_cm[0]} · 좌우 ${s.tip_cm[1]} · 높이 ${s.tip_cm[2]} cm` : "";
+    $("ctlstate").textContent = `자세: ${s.pose ?? "-"} · 그리퍼 ${s.gripper ?? "?"}% · ${tip}`;
+    const poses = (s.poses || []).join(",");
+    if (poses !== lastPoses) {
+      lastPoses = poses;
+      $("poses").innerHTML = (s.poses || []).map(p => `<option>${esc(p)}</option>`).join("");
+      $("poselist").innerHTML = (s.poses || []).map(p => `<option value="${esc(p)}">`).join("");
+    }
+    showMotors(s);
+    $("tiltphotos").innerHTML = (s.photos || []).map(n =>
+      `<a href="/photo/arm/${n}" target="_blank"><img src="/photo/arm/${n}" loading="lazy">${esc(n)}</a>`).join("");
+  } catch (e) { /* 켜지는 중 */ }
+}
+
+// ── 기록 ──────────────────────────────────────────────
+async function pollLog() {
+  try {
+    const r = await getJSON("/api/log?n=300");
+    const box = $("log");
+    const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+    box.textContent = r.lines.join("\n");
+    $("logname").textContent = `(${r.name}, 마지막으로 켠 뒤)`;
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  } catch (e) {}
+}
+
+async function pollRuns() {
+  try {
+    const r = await getJSON("/api/runs");
+    const head = ["시각", "도착 판단 px", "정지선", "선 자리 px", "맞추기", "유격 대책", "색", "맞추기 초", "색 초", "집기·넣기 초", "전체 초", "결과"];
+    const rows = r.runs.slice().reverse().map(x => `<tr>
+      <td>${esc(x.time)}</td><td>${x.arrive_px ?? ""}</td><td>${x.stop_line ?? ""}</td><td>${x.car_x ?? ""}</td>
+      <td>${x.steps}번</td><td>${x.backlash}번</td><td>${esc(x.color ?? "")}</td>
+      <td>${x.align ?? ""}</td><td>${x.color_sec ?? ""}</td><td>${x.load ?? ""}</td><td><b>${x.total ?? ""}</b></td>
+      <td class="${x.result === "성공" ? "ok" : "bad"}">${esc(x.result ?? "진행 중")}${x.tries ? ` (${x.tries}차)` : ""}</td></tr>`);
+    $("runs").innerHTML = `<tr>${head.map(h => `<th>${h}</th>`).join("")}</tr>` +
+      (rows.length ? rows.join("") : `<tr><td colspan="12" class="muted">아직 상차 기록이 없어요 (arm-auto 를 마지막으로 켠 뒤)</td></tr>`);
+  } catch (e) {}
+}
+
+async function pollPhotos() {
+  try {
+    const r = await getJSON("/api/photos");
+    $("photos").innerHTML = r.photos.map(p =>
+      `<a href="/photo/${p.dir}/${p.name}" target="_blank"><img src="/photo/${p.dir}/${p.name}" loading="lazy">${esc(p.time)} ${esc(p.name)}</a>`).join("");
+  } catch (e) {}
+}
+
+pollStatus(); pollLog(); pollRuns(); pollPhotos(); loadConfig();
+setInterval(pollStatus, 2000);
+setInterval(pollControl, 1000);
+setInterval(pollLog, 2000);
+setInterval(pollRuns, 5000);
+setInterval(pollPhotos, 10000);
+</script>
+</body>
+</html>
