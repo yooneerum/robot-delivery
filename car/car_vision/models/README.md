@@ -92,6 +92,41 @@ Pi에서 인식이 초당 약 2.7장이라, 사진을 작게(416·480) 넣어도
 
 # TODO: 실기 확인 필요 — 416에서 Pi 인식 속도가 실제로 얼마나 빨라지는지, 먼 주차 표지판(h 0.07~0.09)을 416에서도 놓치지 않는지
 
+## ONNX 형식으로 빠르게 실행 (11-16)
+
+같은 d_rf4_416 모델을 ONNX 형식으로 바꾼 파일: `traffic_signs_d_rf4_416.onnx` (7.1 MB)
+SHA256 `678fb42ad1ed7e674377dfb97096d9584e6d9174e404d4c1a3ae33f015407850`
+
+- 왜: Pi 5는 ARM CPU라 PyTorch(.pt)보다 ONNX Runtime이 보통 빠르다. Intel용 OpenVINO는 Pi에 맞지 않고, Pi의 yolov5 7.0.13은 NCNN을 읽지 못해서 ONNX를 골랐다
+- 만든 방법: `../tools/export_onnx.py` (opset 17, 사진 크기 자유 = dynamic)
+- 노트북 확인 (검사 사진 145장, 416): **.pt와 찾은 물체가 145장 모두 같음**. 노트북 1장 평균 pt 29 ms → onnx 7 ms
+- 이미 되어 있던 것 (11-16 확인): 직사각형 넣기 — yolov5가 640×480 사진을 416×320으로 넣음 (정사각형 아님) / torch CPU 4개 사용
+- 이름표별 점수 기준·여러 장 확인은 C의 `car_control/config.py` (`SB_MIN_SCORE_BY_CLASS`, `SB_CONFIRM_BY_CLASS`)에 이미 있음
+
+Pi에 넣는 순서 (컨테이너 안, 차가 서 있을 때)
+1. `pip install --user onnxruntime==1.19.2 onnx==1.16.2` (numpy 1.26.4·protobuf 3.20.3 그대로 둠)
+2. `traffic_signs_d_rf4_416.onnx`를 `~/ros2_ws/src/yolov5_ros2/config/`에 복사
+3. `yolo_detect.py`를 `.orig_1116`으로 백업 → `python3 ../pi_patch/patch_yolo_detect_onnx.py <경로>/yolo_detect.py` → `colcon build --packages-select yolov5_ros2`
+4. 속도 비교: `bash yolo_speed_test.sh 416 1 traffic_signs_d_rf4_416 .pt` vs `... .onnx`, 그다음 `.onnx 3` (CPU 3개)
+5. 실행: `-p model:=traffic_signs_d_rf4_416 -p model_ext:=.onnx -p img_size:=416 -p queue_depth:=1 -p threads:=3`
+
+### Pi 실측 (11-16 23:30, 위 1~4 적용 완료, 다른 노드 없이 `yolo_speed_test.sh 416 1`)
+
+| 형식 | CPU 개수 | 초당 메시지 수 (사진 수 아님) |
+|---|---|---|
+| .pt | 기본(4) | 21.6 |
+| **.onnx** | 기본(4) | **72.1 (약 3.3배)** |
+| **.onnx** | **3** | **75.7** |
+
+- ⚠ 11-17 정정 (태연 지적, 이슈 #101): 이때 시험 스크립트는 `/yolov5_ros2/object_detect`를 셌는데, 이 토픽은 **물체마다 메시지 1개**라서 숫자가 사진 수보다 부풀려짐. 그래서 "물체 1개를 찾음"이라는 기록도 믿을 수 없음
+  - **빨라진 배수(약 3.3배)는 그대로 유효** (두 형식 모두 같은 방식으로 셌음). 태연 측정은 .pt 7.8 → .onnx 25장/초 (3.2배)
+  - 스크립트는 사진 1장마다 1개 오는 `/yolo_result`를 세도록 고침
+  - TODO: 실기 확인 필요 — 고친 스크립트로 다시 재서 위 표를 실제 사진 수로 바꾸기
+- CPU 3개로도 속도가 같음 → **`threads:=3` 추천** (남은 1개를 차선 인식·카메라가 씀)
+- 시험 방식: 결과가 오면 바로 다음 사진을 보내므로 "AI가 최대로 처리할 수 있는 양"이다. 실제 주행 때는 카메라 속도(약 15장/초)가 상한
+
+# TODO: 실기 확인 필요 — 전체 노드를 켠 실제 주행에서 반응이 빨라지는지, 차선 인식이 느려지지 않는지
+
 ## Pi에서 쓰는 법
 1. 컨테이너 `~/ros2_ws/src/yolov5_ros2/config/`에 **새 이름 그대로** 복사 (기존 `traffic_signs_640s_7_0.pt` 덮어쓰지 않음)
 2. 실행할 때 모델 이름만 바꿔 시험: `-p model:=traffic_signs_d_rf4_416` (416 모델은 `img_size:=416`도 함께)

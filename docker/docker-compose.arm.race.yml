@@ -1,0 +1,18 @@
+# 경기용 덧씌우기 (A 관리, 2026-11-16) — docker-compose.arm.yml 위에 겹쳐 쓴다
+#
+# 무엇이 다른가: arm-auto 를 --view 없이 켠다
+#   → 팔 카메라 화면(8080)과 자동차 감지 화면(8081)을 둘 다 안 띄운다
+#   → 아무도 안 봐도 계속 그림을 그리고 압축하던 일이 없어져 Pi 가 감지·팔 동작에 더 집중한다
+#   → 경기 중 노트북이 화면에 붙는 일(외부 통신으로 보일 수 있음)도 없어진다
+#   기록(docker logs)은 그대로 남는다
+#
+# 경기·리허설 (화면 끔):
+#   docker compose -f docker/docker-compose.arm.yml -f docker/docker-compose.arm.race.yml up -d arm-auto
+# 시험 (화면 켬, 원래대로):
+#   docker compose -f docker/docker-compose.arm.yml up -d arm-auto
+#
+# 둘을 바꿀 때 컨테이너가 새로 만들어지며 팔이 대기 자세로 간다 → 카메라 아래를 비우고 실행한다
+
+services:
+  arm-auto:
+    command: python3 -u arm/arm_control/scripts/run_mission.py

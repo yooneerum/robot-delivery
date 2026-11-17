@@ -63,13 +63,43 @@ LEARN_FRAMES = 20          # 빈 도로 기준 사진을 만들 때 모을 장�
 DIFF_THRESHOLD = 35        # 기준 사진과 밝기 차이가 이보다 크면 "달라진 점"  # TODO: 실기 확인 필요
 CAR_AREA_RATIO = 0.25      # 전체 변화(색 상관없이)가 이 비율 이상 + 반쪽 공이 보이면 "자동차 같음" (공이 보일 때의 경로)
                            # 2026-11-10 실측: 자동차 도착 때 37~41% (차체+회색 바구니), 손+빨간 볼펜 12~16% → 25%로 거름
-CONFIRM_SEC = 0.5          # "자동차 같음"이 이 시간(초) 동안 계속돼야 도착 (1.5→0.5: 손·LED·볼펜은 색·크기·모양 기준이 이미 거름)
+CONFIRM_SEC = 0.3          # "자동차 같음"이 이 시간(초) 동안 계속돼야 도착 (1.5→0.5: 손·LED·볼펜은 색·크기·모양 기준이 이미 거름)
+                           # 0.5→0.3 (2026-11-16, #95): 자동차 0.5 m/s 에서 0.5초 확인이 끝났을 때 앞쪽 끝이 이미 97px.
+                           #   카메라 약 14장/초 → 0.3초 = 약 4장 (#95 제안 0.2~0.3 중 착각을 더 거르는 쪽)
                            # 너무 길면 자동차가 그만큼 더 지나가서 멈춤 → C의 APPROACH 속도와 맞춰 조정  # TODO: 실기 확인 필요
 BG_UPDATE_RATE = 0.02      # 자동차가 없을 때 기준 사진을 새 사진 쪽으로 얼마나 섞을지 (조명 변화 따라가기)
 BG_UPDATE_MAX_RATIO = 0.03 # 달라진 비율이 이보다 작을 때만 섞음 (자동차가 들어오는 중 5~25%일 때 섞으면 자동차가 빈 도로에 묻힘)
 CAR_ROI = (0.0, 0.0, 1.0, 0.65)  # 감지 영역 (왼쪽, 위, 오른쪽, 아래 비율). 자동차가 지나가는 도로 부분만
                            # 2026-11-10 실기: 화면 아래 35%(팔 쪽 바닥 끝·집게)가 그림자/흔들림으로 가로 띠처럼 바뀌어
                            # 앞쪽 끝이 0px로 나옴 → 아래쪽을 뺌. 자동차는 화면 위쪽 절반으로 지나감  # TODO: 대회장 자리에서 확인
+
+# ===== 밝기 보정 (2026-11-16 추가): 카메라 자동 밝기 때문에 바닥 전체가 '달라짐'으로 보이는 문제 =====
+# 실기: 검은 자동차가 화면에 크게 들어오면 카메라가 스스로 화면 전체를 밝게 찍는다 → 자동차 없는 바닥·집게까지
+#       기준 사진과 달라져 '전체 변화 84%, 앞쪽 끝 0px'. (자동차 그림자 속 바닥만 우연히 원래 밝기와 같아져 안 바뀜)
+# 방법: 자동차가 지나가지 않는 화면 아래쪽(BRIGHT_REF_ROI, 집게·팔 쪽 바닥)의 밝기를 기준 사진과 비교해서
+#       그 비율만큼 지금 사진 전체 밝기를 되돌린 뒤 비교한다. 색 인식(공 색)은 안 건드린다 (car_detect 안에서만).
+BRIGHT_FIX = True                       # False면 예전과 똑같이 (보정 안 함)
+BRIGHT_REF_ROI = (0.0, 0.65, 1.0, 1.0)  # 밝기 기준 영역 (왼쪽, 위, 오른쪽, 아래 비율) = CAR_ROI 아래쪽  # TODO: 대회장 자리에서 확인
+BRIGHT_GAIN_MIN = 0.6                   # 보정 배율 한계: 이 밖이면 이상한 상황(손·그림자로 기준 영역이 가려짐 등)이라 한계까지만
+BRIGHT_GAIN_MAX = 1.6
+
+# ===== 자동차 감지 화면 (2026-11-16 추가): arm-auto(run_mission) 중에도 감지 화면 보기 =====
+# 연주님 run_mission 이 CarDetector 를 쓰면, 감지할 때마다 이 화면(빨간 달라진 곳·보라색 앞쪽 끝·정지선·숫자)을
+# 별도 주소로 띄운다. 연주님 코드는 안 바꿔도 된다. '자동차 안 왔는데 도착' 같은 착각을 눈으로 확인하는 용도.
+# Pi 안에서만 열림(localhost) → 노트북 VS Code(Remote-SSH)가 자기 컴퓨터로 연결해서 보여 줌. 와이파이에 공개 안 됨.
+# 대회 때 노트북 연결이 문제 되면 None 으로 끈다 (감지 자체는 그대로)  # TODO: 대회 전 팀 확인
+DETECT_VIEW_PORT = 8081   # 화면 주소 http://localhost:8081  (None 이면 끔). arm-auto 화면(8080)과 겹치지 않게
+DETECT_VIEW_SEC = 0.2     # 화면을 몇 초마다 새로 그릴지 (자주 그리면 Pi 가 바빠져 감지가 늦어질 수 있음)
+STANDALONE_VIEW = False   # car_detect.py --camera 로 직접 켤 때는 자기 화면(8080)이 있으니 이 화면은 안 띄움
+
+# ===== 도착 증거 남기기 (2026-11-16 추가): '자동차가 화면에 없는데 도착' 원인 찾기 =====
+# 실기: 차가 안 보이는데 '자동차 도착 (자동차 모습 33%, 전체 변화 56%, 반쪽 공 안 보임)' → 자동차가 엉뚱한 곳에서 멈춤.
+# 도착이라고 판단한 순간 판단 숫자를 한 줄로 찍고, 사진 3장을 snapshots/ 에 저장한다 (저장소에는 안 올라감, .gitignore)
+#   arrive_*  : 도착 순간 (바뀐 곳 빨강·앞쪽 끝 보라 선·숫자)
+#   start_*   : '자동차 같음'이 처음 시작된 사진 (무엇 때문에 시작됐는지)
+#   empty_*   : 그때 쓰던 빈 도로 기준 사진 (흑백)
+# 사진 저장은 한 번에 0.1초 안쪽이라 정지 요청이 거의 안 늦어진다. 문제 생기면 False 로 끈다
+SAVE_ARRIVAL = True
 
 # ===== 반쪽 공 확인 설정 (자동차가 들어오면 바구니 안 반쪽 공이 카메라에 보임) =====
 CAR_SAT_MAX = 70           # 진하기(S)가 이보다 작으면 "색 없는 점"(검정·회색·은색) → 자동차 모습으로 셈 (손 S 96~117은 빠짐)  # TODO: 실기 확인 필요
@@ -79,6 +109,17 @@ CAR_SHAPE_RATIO = 0.07     # 자동차 모습(색 없는 넓적한 변화)이 �
                            # → 7%로 낮춤 (그림자는 오른쪽 진입 확인 ENTRY_CHECK가 거름)  # TODO: 대회장에서 다시 확인
 CAR_KEEP_FACTOR = 0.75     # "자동차 같음"이 한 번 시작되면 기준의 75%(7%→약 5%)까지 떨어져도 계속 자동차로 봄
                            # (2026-11-10 실측: 자동차 모습이 12.0~12.9%로 기준 근처를 오가서 확인이 계속 처음부터 → 도착까지 3.6초)
+# 사람 거르기 (2026-11-16 추가): 자동차보다 큰 변화는 자동차가 아니라고 본다
+#   실기 11-16: 차가 화면에 없는데 자동차 모습 33%(전체 56%)로 도착 → 차를 따라 걷는 사람·그림자로 추정
+#   (검은 바지·그림자는 색이 없고, 자동차처럼 오른쪽에서 들어와서 다른 거름망을 다 통과함)
+#   자동차 실측: 자동차만 7~10%(11-10), 상차 자리 도착 때 20%(11-16) → 그 사이 27%를 넘으면 사람·그림자로 봄
+#   주의: 자동차 옆에 사람이 같이 서 있으면 합쳐서 넘어 자동차도 못 알아봄 → 대회 때 팔 카메라 근처에 서지 않기
+#   도착 기록([car_detect] 도착 판단)의 '자동차 모습' 값을 보고 조정한다. 문제 생기면 None 으로 끄면 예전과 같음
+#   2026-11-16 저녁 0.27 → 0.45: 진짜 자동차가 들어오는 동안 28~29%(그림자 포함)로 '무시'돼 정지 요청이 안 나감
+#   (기록: 자동차 연결 직후 '자동차 모습 29%/28%/28% > 상한 27% → 무시'). 20%는 도착 순간 값이라 들어오는 중 최댓값보다 작았음.
+#   진짜 자동차를 놓치면(정지 안 함) 상차 자체를 못 하므로, 확실히 자동차보다 큰 것(밝기 변화 56~82%)만 거름.
+#   33~37% 착각은 이 값으로 못 거름 → 잔상 지우기(STUCK_SEC)·다시 기억과 자동차 쪽 '직진 표지판 전 무시'가 막음
+CAR_SHAPE_MAX = 0.45       # TODO: 실기 확인 필요. 진짜 자동차 '들어오는 중 최댓값'(8081 화면 car-like)보다 크게
 CHECK_BALL = False         # True면 반쪽 공이 꼭 보여야 도착 (예전 방식). False면 자동차 모습(색 없는 변화)만으로도 도착
 CAR_BALL_MIN_AREA_PX = 1500  # 공 덩어리가 이 넓이(픽셀) 이상이어야 함 (A와 같은 값: 자동차 빨간 LED 거르기)  # TODO: 실기 확인 필요
 CAR_RED_S_MIN = 145        # 빨간 덩어리는 가운데 진하기(S)가 이 이상이어야 공. 2026-11-09 실측: 빨간 공 178, 손 98~117 → 중간값  # TODO: 경기장 조명에서 다시 확인
@@ -99,6 +140,16 @@ STILL_MOTION = 2.0         # 앞 사진과의 평균 밝기 차이가 이보다 
 #   예전(~11-10)에는 "앞 사진과 차이 > 12면 팔이 움직이는 중"으로 짐작했는데, 자동차가 들어올 때도
 #   화면이 크게 바뀌어서 팔이 가만히 있는데도 감지를 1초 넘게 쉬었다 → 정지 요청이 늦어 자동차가 지나감.
 #   연주님 run_mission은 팔이 대기 자세에 멈춰 있을 때만 update()를 부르므로 따로 알려 줄 것도 없다.
+# '자동차 같음'(car?)인데 앞쪽 끝이 안 움직이면 자동차가 아님 (2026-11-16 저녁 실기 화면: 차·사람 없는데
+#   오른쪽 바닥이 26초째 car?, 앞쪽 끝 404px 그대로, 밝기 보정 x0.98 → 빈 도로 사진에 무언가(자동차 등)가 찍혀 있던 '잔상')
+#   진짜 자동차는 정지 요청 전까지 계속 움직이므로 앞쪽 끝이 STUCK_MOVE_PX 안에서 STUCK_SEC 동안 그대로면 빈 도로를 다시 기억
+STUCK_SEC = 4.0            # TODO: 실기 확인 필요
+STUCK_MOVE_PX = 15         # 앞쪽 끝이 이 픽셀보다 덜 움직이면 '그대로'
+# 잔상 지우기를 켜 두는 때 (2026-11-16 사용자 결정): 잔상은 빈 도로를 기억할 때(켤 때·자동차가 떠난 직후) 차가 덜 빠져서 생긴다
+#   → 빈 도로를 기억한 뒤 GHOST_WINDOW_SEC 동안만 켠다. 그 뒤에 서 있는 차(횡단보도 등)를 바닥으로 기억하지 않게.
+#   예외: 앞쪽 끝이 STOP_LINE_MIN_X 보다 왼쪽(0px 등)인 덩어리는 자동차일 수 없어 언제든 지운다
+#         (안 지우면 그 덩어리가 계속 '가장 왼쪽'이라 진짜 자동차 앞쪽 끝을 가려서 도착을 못 함)
+GHOST_WINDOW_SEC = 20.0    # TODO: 실기 확인 필요
 CAMERA_SETTLE_SEC = 1.0    # 팔이 "멈췄다"고 알려 준 뒤 흔들림이 가라앉을 때까지 기다리는 시간
 PRINT_INTERVAL_SEC = 0.5   # 카메라 시험 때 상태를 몇 초마다 보여 줄지
 LOAD_SIM_SEC = 3.0         # --result 시험: 자동차가 멈춘 뒤 결과를 보내기까지 기다리는 시간 (상차하는 척)
@@ -107,8 +158,23 @@ LOAD_SIM_SEC = 3.0         # --result 시험: 자동차가 멈춘 뒤 결과를 
 # 자동차는 화면 오른쪽 → 왼쪽으로 들어온다. 앞쪽 끝(왼쪽 끝)이 STOP_LINE_X보다 왼쪽에 와야 도착 자리로 본다.
 # 재는 법: 대기 자세에서 자동차를 "여기서 멈추면 좋겠다"는 자리보다 조금 앞에 두고(멈추는 데 밀리는 거리만큼),
 #          --camera 화면/터미널의 "앞쪽 끝 x" 값을 여기에 넣는다.
-STOP_LINE_X = 287          # 정지선 x 픽셀 (None이면 끔). 2026-11-10 실측: 팔 정면 좋은 자리에서 앞쪽 끝 267px
-                           # + 밀리는 거리 임시 20px. 자동차가 달릴 수 있게 되면 --stop의 slid 값으로 다시 정함  # TODO: slid 실측
+# 앞쪽 끝 아래 한계 (2026-11-16 저녁 실기 기록으로 추가): 정지선 검사가 '앞쪽 끝 ≤ 287px'만 봐서 0px도 통과했음
+#   진짜 자동차 도착 때 앞쪽 끝: 253·271·269·269px (18:11·18:41·18:51·19:03, 정지선을 막 넘은 자리)
+#   착각 도착 때 앞쪽 끝: 0·0·0·0px (18:05·18:12·18:27·20:13, 밝기 보정 x0.60~0.92 = 화면 왼쪽 끝까지 한꺼번에 바뀜)
+#   자동차는 오른쪽에서 들어와 정지선을 넘는 순간 도착하므로, 그 순간 앞쪽 끝이 왼쪽 끝에 있을 수 없다
+#   → 앞쪽 끝이 STOP_LINE_MIN_X ~ STOP_LINE_X 사이일 때만 도착. None 이면 끔 (예전과 같음)
+#   예외 (2026-11-16 21:53, 자동차 0.5 m/s): 이번 car? 동안 앞쪽 끝이 STOP_LINE_MIN_X 이상에 있었으면(오른쪽에서 지나옴) 왼쪽이어도 도착
+STOP_LINE_MIN_X = 150      # TODO: 실기 확인 필요 (진짜 253~271px 보다 넉넉히 왼쪽, 착각 0px 보다 오른쪽)
+STOP_LINE_X = 360          # 정지선 x 픽셀 (None이면 끔). 이전 값: 287 → 417 → 290 → 360
+                           # 2026-11-17 290 실기 4번: 정지 요청 253~267px → 174~237px(평균 약 210) 밀려 23~93px 에 섬
+                           #   → 좋은 자리(117~131)보다 왼쪽, 팔의 바구니 자리 가늠이 14~53칸 빗나가 맞추기 3~5번(4~10초)
+                           #   좋은 자리 약 124 + 밀림 약 210 + 판단 늦음 약 30 ≈ 360
+                           #   어제 밀림 136 → 오늘 210: 자동차 진입 속도가 바뀐 듯 (C 확인 필요)  # TODO: 실기 확인 필요
+                           # 2026-11-17 (#95 연주님 실기): 417 은 계산 실수 — 267px 은 '좋은 자리'가 아니라 예전에 정지 요청을 보낸 자리였고,
+                           #   거기서 밀려 선 117~131px 이 진짜 좋은 자리 → 밀리는 거리를 두 번 더했음
+                           #   417 실기(22:29): 도착 판단 376px → 136px 밀려 240px 에 섬 → 바구니가 팔 끝 근처, 맞추기 6번
+                           #   좋은 자리 약 124 + 밀림 136 + 정지선 넘은 뒤 판단까지 약 30 ≈ 290 (연주님 제안 260~300)
+                           #   밀리는 거리는 자동차 속도에 따라 바뀜 → 속도 단계가 바뀌면 다시 맞춤  # TODO: 실기 확인 필요
 # ===== 오른쪽 진입 확인 (2026-11-10 추가): 그림자 거르기 =====
 ENTRY_CHECK = True         # True면 화면 오른쪽에서 들어온 덩어리만 자동차로 봄. 문제 생기면 False로 끄면 예전과 같음
 ENTRY_RIGHT_FRAC = 0.8     # 감지 영역의 오른쪽 20% 띠 = 자동차가 들어오는 입구  # TODO: 팔 실제 자리에서 확인
@@ -216,16 +282,61 @@ class CarDetector:
         self.comm_note = ""         # --stop 시험: 통신 상태 글자 (화면 표시용)
         self.stop_sent_x = None     # --stop 시험: 정지 요청을 보낸 순간의 앞쪽 끝 x
         self.right_empty = True     # 바로 앞 사진에서 오른쪽 입구 띠가 비어 있었는지
+        self.gain = 1.0             # 마지막 밝기 보정 배율 (1.0 = 보정 없음, 표시용)
+        self._view = None           # 감지 화면 (DETECT_VIEW_PORT, 처음 필요할 때 켬)
+        self._view_failed = False   # 감지 화면을 못 켰으면 다시 시도하지 않음 (감지는 계속)
+        self._next_view = 0.0       # 다음에 화면을 그릴 시각
+        self.learned_at = None      # 빈 도로를 마지막으로 기억한 시각 (도착 기록용)
+        self._start_frame = None    # '자동차 같음'이 처음 시작된 사진 (도착 기록용)
+        self._next_big_note = 0.0
+        self._next_left_note = 0.0  # '앞쪽 끝 너무 왼쪽' 글을 다음에 찍을 수 있는 시각
+        self._ghost_until = None    # 이 시각까지만 잔상 지우기 (learn() 에서 정함)
+        self._stuck_x = None        # car? 동안 앞쪽 끝 기준 위치 (안 움직이면 잔상)
+        self._seen_right = False    # 이번 car? 동안 앞쪽 끝이 STOP_LINE_MIN_X 이상(오른쪽)에 한 번이라도 있었는지
+        self._stuck_since = None   # '사람·그림자로 보고 무시' 글을 다음에 찍을 수 있는 시각
 
-    def learn(self, frames):
-        """빈 도로 사진 여러 장의 평균을 기준 사진으로 기억한다."""
+    def _push_view(self, frame, car, now):
+        """감지 화면에 지금 판단을 그려 보낸다 (DETECT_VIEW_SEC 마다). 실패해도 감지에는 영향 없음."""
+        if DETECT_VIEW_PORT is None or STANDALONE_VIEW or self._view_failed or now < self._next_view:
+            return
+        self._next_view = now + DETECT_VIEW_SEC
+        try:
+            if self._view is None:
+                from camera_stream import LiveView      # 필요할 때만 가져옴 (시험 코드가 웹 서버 없이도 돌게)
+                self._view = LiveView(port=DETECT_VIEW_PORT)
+                print(f"[car_detect] 자동차 감지 화면: http://localhost:{DETECT_VIEW_PORT}/ (VS Code가 노트북으로 연결)", flush=True)
+            self._view.update(draw_status(frame, self, car, self.arrived, now))
+        except Exception as e:                          # 포트가 이미 쓰이는 중 등
+            self._view_failed = True
+            print(f"[car_detect] 감지 화면을 못 켰어요 ({e}). 감지는 그대로 계속합니다", flush=True)
+
+    def learn(self, frames, now=None):
+        """빈 도로 사진 여러 장의 평균을 기준 사진으로 기억한다. now: 시험용 시각 (보통은 안 줌)."""
         grays = [to_gray(f).astype(np.float32) for f in frames]
         self.background = np.mean(grays, axis=0)
         self.streak, self.since, self.arrived = 0, None, False
+        self.learned_at = time.time()
+        self._ghost_until = (time.time() if now is None else now) + GHOST_WINDOW_SEC   # 이때까지만 잔상 지우기
+
+    def _gray(self, frame):
+        """비교용 흑백 사진. BRIGHT_FIX면 카메라 자동 밝기로 바뀐 만큼 되돌린다 (기준 영역 밝기를 빈 도로와 맞춤)."""
+        gray = to_gray(frame).astype(np.float32)
+        self.gain = 1.0
+        if not BRIGHT_FIX or self.background is None:
+            return gray
+        h, w = gray.shape[:2]
+        left, top, right, bottom = BRIGHT_REF_ROI
+        ys, xs = slice(int(top * h), int(bottom * h)), slice(int(left * w), int(right * w))
+        now_level = float(np.median(gray[ys, xs]))                # 지금 기준 영역 밝기 (가운데값: 일부가 가려져도 덜 흔들림)
+        base_level = float(np.median(self.background[ys, xs]))    # 빈 도로 때 같은 영역 밝기
+        if now_level < 5.0:                                       # 거의 깜깜하면 (카메라 가림 등) 보정하지 않음
+            return gray
+        self.gain = float(np.clip(base_level / now_level, BRIGHT_GAIN_MIN, BRIGHT_GAIN_MAX))
+        return gray * self.gain                                   # 밝아진 만큼 어둡게 (어두워졌으면 밝게)
 
     def changed_ratio(self, frame):
         """감지 영역 중 기준 사진과 많이 달라진 점의 비율 (0~1)과 달라진 점 표시 그림."""
-        gray = to_gray(frame).astype(np.float32)
+        gray = self._gray(frame)
         diff = cv2.absdiff(gray, self.background)
         mask = (diff > DIFF_THRESHOLD).astype(np.uint8) * 255
         ys, xs = roi_slice(mask.shape)
@@ -277,7 +388,7 @@ class CarDetector:
         ratio, mask = self.changed_ratio(frame)
         self.all_ratio = ratio
         big_change = ratio >= CAR_AREA_RATIO
-        gray = to_gray(frame).astype(np.float32)
+        gray = self._gray(frame)                     # 밝기 보정한 사진 (기준 사진 갱신·다시 기억도 보정한 것으로)
         motion = float(np.mean(cv2.absdiff(gray, self.prev_gray))) if self.prev_gray is not None else 0.0
         self.prev_gray = gray
         self.motion = motion
@@ -304,29 +415,99 @@ class CarDetector:
         self.right_empty = self.right_ratio < ENTRY_MIN_RIGHT
         if ENTRY_CHECK and not self.entered and self.since is None and not self.arrived:
             car_like = False
+        # 사람 거르기: 자동차보다 큰 변화(사람·그림자)는 자동차로 세지 않는다 (도착 판단에만. 떠났는지 볼 때는 안 씀)
+        too_big = CAR_SHAPE_MAX is not None and car > CAR_SHAPE_MAX and not self.arrived
+        if too_big:
+            if car_like and now >= self._next_big_note:
+                print(f"[car_detect] 자동차 모습 {car:.0%} > 상한 {CAR_SHAPE_MAX:.0%} → 사람·그림자로 보고 무시 "
+                      f"(전체 변화 {ratio:.0%}, 밝기 보정 x{self.gain:.2f}, 움직임 {motion:.1f})", flush=True)
+                self._next_big_note = now + 2.0      # 같은 글을 2초에 한 번만
+            car_like = False
         if car_like:
             self.streak += 1
             if self.since is None:
                 self.since = now         # "자동차 같음"이 시작된 시각 기억
+                self._seen_right = False # 새로 셀 때마다 '오른쪽에 있었음'도 처음부터
+                if SAVE_ARRIVAL:
+                    self._start_frame = frame.copy()   # 무엇 때문에 시작됐는지 도착 때 같이 저장
         else:
             self.streak, self.since = 0, None   # 한 장이라도 끊기면 처음부터 다시 셈
         if ratio < BG_UPDATE_MAX_RATIO:
             # 거의 안 바뀌었을 때만 기준 사진을 아주 조금씩 새 사진에 맞춤 (조명이 서서히 바뀌는 것 따라가기)
             cv2.accumulateWeighted(gray, self.background, BG_UPDATE_RATE)
-        if big_change and not car_like and not self.arrived and not self.entered and motion < STILL_MOTION:
-            # 바뀌었는데 공은 없고 화면이 가만히 있음 → 팔 자리가 조금 달라졌거나 밝기가 바뀐 것
+        # 2026-11-16: big_change(25% 이상)일 때만 다시 기억하던 것을 '조금씩 따라가기(3%)로 못 고치는 변화'면 모두로 넓힘.
+        #   16:41 실기: 바닥 20%가 달라진 채 가만히 있었는데 25% 미만이라 다시 기억도, 조금씩 따라가기도 안 돼서 착각이 계속 남음.
+        #   오른쪽에서 '들어온' 덩어리(entered)·도착한 자동차(arrived)는 빼므로 진짜 자동차는 다시 기억하지 않는다.
+        # 2026-11-16 저녁 실기: 밝기가 바뀌어 자동차 모습 63%가 1분 가까이 계속 '무시'만 됨 → 다시 기억을 안 함.
+        #   오른쪽부터 바뀌어 '들어옴'(entered)이 켜진 채라 아래 조건에서 빠졌기 때문. 그동안은 진짜 자동차가 와도
+        #   합쳐서 27%를 넘어 못 알아봄 → 자동차보다 큰 변화(too_big)는 '들어옴'이어도 가만히 있으면 다시 기억한다.
+        if (ratio >= BG_UPDATE_MAX_RATIO and not car_like and not self.arrived
+                and (not self.entered or too_big) and motion < STILL_MOTION):
+            # 바뀌었는데 자동차는 아니고 화면이 가만히 있음 → 팔 자리가 조금 달라졌거나 밝기가 바뀐 것
             if self.still_since is None:
                 self.still_since = now
             elif now - self.still_since >= RELEARN_SEC:
                 self.background = gray.copy()        # 지금 화면을 빈 도로로 다시 기억
                 self.still_since = None
                 self.relearned += 1
+                print(f"[car_detect] 바뀐 채 {RELEARN_SEC:.0f}초 가만히 있음 (전체 변화 {ratio:.0%}) "
+                      f"→ 지금 화면을 빈 도로로 다시 기억 ({self.relearned}번째)", flush=True)
         else:
             self.still_since = None
+        # 잔상 지우기: car? 인데 앞쪽 끝이 STUCK_SEC 동안 그대로 → 자동차가 아님 → 지금 화면을 빈 도로로
+        # 빈 도로를 기억한 직후(GHOST_WINDOW_SEC)이거나, 앞쪽 끝이 STOP_LINE_MIN_X 보다 왼쪽일 때만 (서 있는 차 보호)
+        ghost_time = self._ghost_until is not None and now <= self._ghost_until
+        far_left = STOP_LINE_MIN_X is not None and self.front_x is not None and self.front_x < STOP_LINE_MIN_X
+        if self.since is not None and not self.arrived and self.front_x is not None and (ghost_time or far_left):
+            if self._stuck_x is None or abs(self.front_x - self._stuck_x) > STUCK_MOVE_PX:
+                self._stuck_x, self._stuck_since = self.front_x, now
+            elif now - self._stuck_since >= STUCK_SEC:
+                print(f"[car_detect] car? 인데 앞쪽 끝이 {STUCK_SEC:.0f}초째 {self.front_x}px 그대로 "
+                      f"(자동차 모습 {car:.0%}, 밝기 보정 x{self.gain:.2f}) → 자동차 아님, 빈 도로 다시 기억", flush=True)
+                self.background = gray.copy()
+                self.relearned += 1
+                self.streak, self.since, self.entered = 0, None, False
+                self._stuck_x = self._stuck_since = None
+        else:
+            self._stuck_x = self._stuck_since = None
+        # 2026-11-16 21:53 실기: 0.5 m/s 진짜 자동차가 0.5초 확인 동안 앞쪽 끝 97px 까지 가서 아래 규칙에 막혀 정지 요청 안 나감.
+        #   밝기 착각은 처음부터 왼쪽 끝(0px 등)이지만, 진짜 자동차는 오른쪽(150px 이상)에서 지나온다.
+        #   → 이번 car? 동안 앞쪽 끝이 STOP_LINE_MIN_X 이상에 한 번이라도 있었으면 왼쪽이어도 도착으로 본다.
+        if (self.since is not None and STOP_LINE_MIN_X is not None and self.front_x is not None
+                and self.front_x >= STOP_LINE_MIN_X):
+            self._seen_right = True          # 오른쪽에 있었던 것 기억 (since 가 끊기면 새로 셀 때 지워짐)
         past_line = STOP_LINE_X is None or (self.front_x is not None and self.front_x <= STOP_LINE_X)
-        if self.since is not None and now - self.since >= CONFIRM_SEC and past_line:
+        if (past_line and STOP_LINE_MIN_X is not None and self.front_x is not None
+                and self.front_x < STOP_LINE_MIN_X and self.since is not None and not self.arrived
+                and not self._seen_right):   # 오른쪽에서 지나온 자동차는 막지 않음
+            # 정지선 넘었는데 앞쪽 끝이 너무 왼쪽(0px 등) = 화면 왼쪽 끝까지 바뀜 → 자동차가 아님 (밝기 변화 등)
+            past_line = False
+            if now >= self._next_left_note:
+                print(f"[car_detect] 앞쪽 끝 {self.front_x}px < {STOP_LINE_MIN_X}px (화면 왼쪽까지 바뀜, 자동차 모습 {car:.0%}, "
+                      f"밝기 보정 x{self.gain:.2f}) → 자동차 아님, 도착으로 안 봄", flush=True)
+                self._next_left_note = now + 2.0
+        if self.since is not None and now - self.since >= CONFIRM_SEC and past_line and not self.arrived:
             self.arrived = True
+            if SAVE_ARRIVAL:
+                self._record_arrival(frame, car, now)   # 도착 순간 판단 숫자·사진 (착각 원인 찾기)
+        self._push_view(frame, car, now)             # 감지 화면 (arm-auto 중에도 보이게)
         return self.arrived, car
+
+    def _record_arrival(self, frame, car, now):
+        """도착이라고 판단한 순간의 숫자를 한 줄로 찍고 사진 3장을 저장한다. 실패해도 감지에는 영향 없음."""
+        try:
+            ok = self.learned_at is not None and now >= self.learned_at   # 시험에서 가짜 시각을 쓰면 '?'
+            since_learn = f"{now - self.learned_at:.1f}초" if ok else "?"
+            print(f"[car_detect] 도착 판단: 자동차 모습 {car:.0%} (기준 {CAR_SHAPE_RATIO:.0%}), 전체 변화 {self.all_ratio:.0%}, "
+                  f"밝기 보정 x{self.gain:.2f}, 앞쪽 끝 {self.front_x}px (정지선 {STOP_LINE_X}), "
+                  f"오른쪽 입구 {self.right_ratio:.0%}, 확인 {self.held_sec(now):.1f}초, "
+                  f"빈 도로 기억 뒤 {since_learn}, 다시 기억 {self.relearned}번", flush=True)
+            save_snapshot(draw_status(frame, self, car, True, now), "arrive")
+            if self._start_frame is not None:
+                save_snapshot(self._start_frame, "start")
+            save_snapshot(np.clip(self.background, 0, 255).astype(np.uint8), "empty")
+        except Exception as e:
+            print(f"[car_detect] 도착 기록 저장 실패 ({e}). 감지는 그대로 계속합니다", flush=True)
 
     def present(self, frame):
         """지금 이 사진에 자동차가 있어 보이는지만 본다 (시간 확인 없음, 기준 사진도 안 바꿈).
@@ -334,7 +515,9 @@ class CarDetector:
         if self.background is None:
             raise RuntimeError("먼저 learn()으로 빈 도로를 기억해야 해요")
         ratio, mask = self.changed_ratio(frame)
-        return self._car_like(frame, ratio, mask, use_line=False, keep=True)[0]   # 이미 와 있는 자동차라 낮춘 기준
+        like, car, _ball = self._car_like(frame, ratio, mask, use_line=False, keep=True)   # 이미 와 있는 자동차라 낮춘 기준
+        self._push_view(frame, car, time.time())     # 자동차가 떠나는 동안에도 감지 화면 갱신
+        return like
 
     def set_arm_moving(self, moving, now=None):
         """팔 프로그램이 팔(카메라)이 움직이기 시작/멈춘 것을 직접 알려 준다.
@@ -351,7 +534,11 @@ class CarDetector:
         """자동차가 떠난 뒤 다음 자동차를 기다릴 때 쓴다 (기준 사진은 그대로)."""
         self.streak, self.since, self.arrived = 0, None, False
         self.camera_moving, self.settle_since = False, None
-        self.entered, self.right_empty = False, True
+        self.entered = False
+        # right_empty 는 그대로 둔다 (2026-11-16 고침, 연주님 분석): 예전에는 True("오른쪽 입구는 비어 있었다")로
+        # 가정해서, 착각으로 정지 요청 → 10초 답 없음 → reset() 뒤 오른쪽에 가만히 있던 착각 덩어리를
+        # '방금 들어온 자동차'로 보고 0.5초 만에 또 도착 → 껐다 켜기 전까지 무한 반복 (16:41 실기).
+        # 마지막으로 본 화면 그대로 두면, 입구가 한 번 비었다가 새로 들어와야만 '들어옴'이 된다.
 
 
 def draw_changes(frame, mask, ball=None):
@@ -380,14 +567,17 @@ def draw_status(frame, det, ratio, arrived, now):
     h = out.shape[0]
     if STOP_LINE_X is not None:                                            # 정지선 = 하늘색 세로선
         cv2.line(out, (STOP_LINE_X, 0), (STOP_LINE_X, h), (255, 255, 0), 2)
-    if det.front_x is not None:                                            # 자동차 앞쪽 끝 = 보라색 세로선
+    # 보라색 선은 '자동차 같음'(car?)이거나 도착했을 때만 그린다 (2026-11-16 사용자: 자동차가 아닌데도 떠서 헷갈림).
+    # front_x 는 색 없는 변화 덩어리만 있어도 계산되므로, 평소 값은 아래 글자에만 '(not car)'로 남긴다.
+    tracking = arrived or det.since is not None
+    if det.front_x is not None and tracking:                               # 자동차 앞쪽 끝 = 보라색 세로선
         cv2.line(out, (det.front_x, 0), (det.front_x, h), (255, 0, 255), 2)
     cv2.rectangle(out, (0, 0), (out.shape[1], 86), (0, 0, 0), -1)          # 글자 뒤 검은 띠
     cv2.putText(out, line, (10, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
-    cv2.putText(out, f"car-like {ratio:.0%} (need {CAR_SHAPE_RATIO:.0%})  all {det.all_ratio:.0%}  ball: {ball}"
+    cv2.putText(out, f"car-like {ratio:.0%} (need {CAR_SHAPE_RATIO:.0%})  all {det.all_ratio:.0%}  ball: {ball}  gain x{det.gain:.2f}"
                 + ("  ARM MOVING" if det.camera_moving else ""), (10, 52),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
-    front = "-" if det.front_x is None else f"{det.front_x}px"
+    front = "-" if det.front_x is None else f"{det.front_x}px" + ("" if tracking else " (not car)")
     if det.stop_sent_x is not None and det.front_x is not None:   # 밀리는 거리 = 정지 요청 때 x - 지금 x
         front += f" (sent {det.stop_sent_x}, slid {det.stop_sent_x - det.front_x}px)"
     line_txt = "off (STOP_LINE_X = None)" if STOP_LINE_X is None else f"{STOP_LINE_X}px"
@@ -431,7 +621,10 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None, result=No
     """빈 도로를 기억한 뒤 자동차를 기다린다. Ctrl+C로 안전하게 끝난다.
     view(camera_stream.LiveView)를 주면 내 컴퓨터로 화면을 보내고, 도착해도 끝내지 않고
     자동차가 떠나면 다시 기다린다 (여러 번 시험하기 좋게).
+    (직접 켤 때는 이 화면(8080)이 있으니 CarDetector 의 감지 화면(DETECT_VIEW_PORT)은 안 띄운다)
     send_stop=True면 도착했을 때만 정지 요청을 보낸다. result("success"/"fail")를 주면 멈춘 뒤 결과도 보낸다."""
+    global STANDALONE_VIEW
+    STANDALONE_VIEW = True                          # 이 함수가 자기 화면을 띄우므로 감지 화면(8081)은 끔
     comm = None
     if send_stop:                                   # --stop: 실제로 정지 요청을 보낼 때만 ROS 2를 켬
         # 통신 노드는 카메라보다 먼저 만든다: 빈 도로를 기억하는 몇 초 동안 자동차와 서로 찾아 둬야
@@ -481,7 +674,7 @@ def run_on_camera(save=False, send_stop=False, debug=False, view=None, result=No
                 moving = ", 팔 움직이는 중(판단 멈춤)" if det.camera_moving else ""
                 print(f"자동차 모습 {ratio:.1%} (기준 {CAR_SHAPE_RATIO:.0%}, 전체 변화 {det.all_ratio:.0%}, "
                       f"{det.held_sec(now):.1f}초째 / {CONFIRM_SEC}초 필요, 반쪽 공 {det.ball[0] if det.ball is not None else '안 보임'}, "
-                      f"움직임 {det.motion:.1f}{moving}, 앞쪽 끝 x {det.front_x if det.front_x is not None else '-'}"
+                      f"움직임 {det.motion:.1f}{moving}, 밝기 보정 x{det.gain:.2f}, 앞쪽 끝 x {det.front_x if det.front_x is not None else '-'}"
                       f"{'' if not ENTRY_CHECK else (', 오른쪽 진입 O' if det.entered else ', 오른쪽 진입 X')}"
                       f"{'' if STOP_LINE_X is None else f' / 정지선 {STOP_LINE_X}'})")
                 next_print = now + PRINT_INTERVAL_SEC

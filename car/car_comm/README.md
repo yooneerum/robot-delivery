@@ -80,7 +80,8 @@ ros2 launch car_comm car_comm.launch.py
 - 저항 없이 꽂으면 LED나 Pi 핀이 상할 수 있다. 저항은 6개 필요.
 - 공통 다리를 GND에 꽂아 `--test` 했는데 안 켜지면 "공통 양극" LED → 공통 다리를 3.3V(물리 1번)로 옮기고 `COMMON_ANODE = True`.
 - 다리 순서는 LED마다 다를 수 있다. `--test`에서 빨강이 초록으로 나오면 그 LED의 핀 번호(`LEFT_PINS`/`RIGHT_PINS`)를 바꾼다.
-- 노랑 (255,200,0)은 확장보드 기준. 빵판 LED에서 초록빛·주황빛이면 `led_node.py`의 `YELLOW`를 조정.
+- 노랑: 확장보드는 (255,200,0)이었지만, **빵판 LED는 (255,85,0)** (11-16 실기 확인. 100·90은 연두빛, 80은 살짝 주황).
+- **덮개 필요 (11-16):** 빵판 LED는 렌즈가 투명해서 빨강·초록 빛이 섞이지 않고 따로 보인다 → LED 머리에 **마스킹테이프**를 씌워 빛을 퍼뜨림. 투명테이프는 효과 없음. 덮개를 바꾸면 노랑을 다시 맞춘다.
 
 실행 순서 (Pi 팀 폴더 `H=~/docker/shared/team_ws/src/robot-delivery/car/car_comm/host` 기준. 성완 개인 폴더는 `~/docker/shared/d_ws/src/car_comm/host`)
 
@@ -112,7 +113,7 @@ sudo bash $H/install_led_service.sh --remove    # 자동 실행 지우기
 노랑 맞추기 (눈으로 보며 숫자 조정 → 맞는 값을 `led_node.py`의 `YELLOW`에 적기)
 
 ```bash
-python3 $H/led_gpio_server.py --color 255 200 0   # 초록빛이면 가운데 숫자를 줄이고, 주황빛이면 늘린다
+python3 $H/led_gpio_server.py --color 255 85 0    # 초록빛이면 가운데 숫자를 줄이고, 주황빛이면 늘린다
 ```
 
 연결 확인: 서버는 쪽지마다 `ok`로 대답한다. led_node는 3초 동안 대답이 없으면
@@ -135,6 +136,65 @@ python3 $H/led_gpio_server.py --color 255 200 0   # 초록빛이면 가운데 �
 | 8 | 끝나면 꺼짐 | 주행 프로그램 Ctrl+C → LED 꺼짐 | |
 
 결과는 `docs/감점_체크리스트.md`에 기록한다.
+
+## 부저 상태 알림 (`status_node`, 11-16 단독 실기 확인)
+
+| 언제 | 듣는 신호 | 소리 |
+|---|---|---|
+| 출발 버튼 누름 | 확장보드 KEY1 또는 `/start_switch` (3초 안 두 번째는 무시) | 출발 멜로디 (11-17 성완 악보, 빠르기 135, 약 9초. 16분음표는 0.2초로 늘어남) |
+| 로봇팔과 통신됨 | `/arm/stop_request` | 딩-동 (솔-높은 도) |
+| 공을 잘 받음 | `/arm/load_result` = `success` | 레이싱 출발 신호 "삐 삐 삐 삐이잉!" |
+| 주차하는 중 | `/controller/cmd_vel` 오른쪽 옆이동 0.3초 이상 (C의 PARK_STRAFE). 놓치면 `/led_cmd PARKED` 때 | 우리 팀 레이싱 멜로디 "로봇 배송 레이스" (11-16 새로 만든 곡, 약 6초) |
+
+- 주행 한 번에 각 소리는 한 번만 (로봇팔은 ACK 올 때까지 결과를 1초마다 다시 보내므로)
+- 11-16: 인식할 때마다 울리던 소리는 시끄러워서 뺐다
+- 노트북을 안 보고도 상차·주차 진행을 귀로 알 수 있게 하는 편의 기능 (점수와 무관)
+- 듣기만 하는 노드라 LED·주행에 영향 없음. 차 혼자 내는 소리라 로봇 2 규정과 무관
+- 11-16: 처음엔 작은 화면(OLED)도 썼지만 **우리 차에 화면 부품이 없어** 뺐다
+- 메시지 형식 11-16 컨테이너 소스에서 확인: `BuzzerState{freq, on_time, off_time, repeat}`
+- 확장보드 노드(`ros_robot_controller`)가 켜져 있어야 소리가 난다
+
+### 멜로디 글자로 적기 (`car_comm/song.py`)
+
+`status_node.py`의 `ARM_SONG`·`LOADED_SONG`·`PARK_SONG` 글자만 고치면 곡이 바뀐다.
+
+| 적는 것 | 뜻 | 예 |
+|---|---|---|
+| 도 레 미 파 솔 라 시 / 쉼 | 음 이름 / 쉬기 | `도4` `쉼8` |
+| `#` | 반음 올림 | `파#4` |
+| `^` / `_` | 한 옥타브 위 / 아래 | `도^2` `솔_4` |
+| 숫자 1 2 4 8 16 | 온·2분·4분·8분·16분음표 | `미8` |
+| 숫자 뒤 `.` | 1.5배 길이 | `솔4.` |
+
+- 빠르기 `BPM` 150 → 8분음표 0.2초. 부저는 0.2초보다 짧으면 안 울려서 짧은 음은 0.2초로 늘림
+- 잘못 적으면 노드가 꺼지지 않고 빨간 경고 + 기본 멜로디
+- 저작권 있는 곡을 적어 넣으면 팀 안에서만 즐기고, 발표 영상·공개 자료에는 넣지 않기
+
+```bash
+ros2 run car_comm song_test start                         # 출발 멜로디 듣기 (빠르기 135)
+ros2 run car_comm song_test park                          # 우리 팀 주차 멜로디 듣기 (start / arm / loaded / park)ros2 run car_comm song_test "도4 미4 솔4 도^2"             # 아무 멜로디나 들어 보기
+ros2 run car_comm song_test "도4 미4 솔4 도^2" 90          # 빠르기 90으로
+ros2 run car_comm status_node --ros-args -p park_song:="도4 미4 솔2"   # 코드 안 고치고 바꿔 실행
+```
+
+```bash
+ros2 launch car_comm car_comm.launch.py                   # LED와 함께 켜짐 (기본)
+ros2 launch car_comm car_comm.launch.py status:=false     # 소리 끄기
+ros2 run car_comm status_node                              # 부저만 따로 켜기
+```
+
+11-16 실기 확인: 내장 부저 있음. **0.2초는 울리고 0.08·0.05초는 안 울림** → 모든 소리 0.2초 이상.
+"높이 0, 길이 0" 명령은 소리를 끄지 못함 → 종료 때 보내지 않음.
+쉬는 시간 0초로 보내면 소리가 멈추지 않음 → 음마다 쉬는 시간 0.05초를 넣음 (보드 예제도 0.01초). **11-16 확인: 멜로디 끝나고 저절로 멈춤.**
+보드 노드가 꺼져 있으면 `status_node` 창에 빨간 경고가 10초마다 뜬다.
+
+11-16 확인: 도-미-솔·환희의 송가 잘 들림 (단독 시험).
+
+- **C가 `car_control.launch.py led:=true`로 주행하면 저절로 켜진다** (C launch가 이 `car_comm.launch.py`를 불러옴). 따로 켤 것 없음
+- 출발 버튼(확장보드 KEY1, C `config.py`와 같은 값) 또는 `/start_switch`를 누르면 초기화 → 주행마다 다시 소리가 난다 (C 코드는 주차 뒤 `RESET`을 안 보냄)
+- 보드 노드는 C launch(controller.launch.py)가 켠다. **따로 또 켜지 않기** (시리얼 충돌)
+
+아직 확인할 것: 실주행에서 로봇팔 통신·공 받음·주차 중 소리가 제때 나는지, 정지 위치·반응이 달라지지 않는지. C가 주차 방식을 바꿔 옆이동을 안 쓰면 주차 소리는 `PARKED` 때로 밀린다
 
 ## 상차 통신
 

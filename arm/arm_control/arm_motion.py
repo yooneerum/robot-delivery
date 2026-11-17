@@ -101,12 +101,13 @@ class Arm:
         print(f"[arm] 이동: {name}")
         self._go_targets(self._pose_targets(name, edge_margin), speed, name, precise)
 
-    def _go_targets(self, targets, speed, label, precise=True, tolerance=None):
+    def _go_targets(self, targets, speed, label, precise=True, tolerance=None, sag=True):
         """관절 목표 위치(원시값)로 이동하고 기다린다.
 
         precise=True : 목표 0.5° 안까지 기다리고 처짐 보정 (공 집는 자리, 바구니에 놓는 자리)
         precise=False: '지나가는' 이동. 목표 근처(PASS_TOLERANCE_DEG)에 오면 바로 다음 동작 (시간 절약)
         tolerance    : 기다릴 각도를 직접 정할 때 (카메라로 볼 자리는 1° 정도)
+        sag=False    : precise 라도 처짐 보정은 건너뛴다 (시간 줄이기 실험, SAG_FIX_AT_PICK/PLACE)
         """
         t0 = time.time()
         self._send_together(targets, speed)
@@ -117,11 +118,13 @@ class Arm:
             # 아직 움직이는 중이면 처짐 보정을 하지 않는다 (움직이는 관절을 더 밀면 지나침)
             print(f"[arm] 경고: '{label}' 에 {cfg.MOVE_TIMEOUT_SEC}초 안에 도착하지 못했습니다")
             return
-        if precise and cfg.SAG_CORRECTION:
+        if precise and cfg.SAG_CORRECTION and sag:
             t1 = time.time()
             rounds = self._fix_sag(targets)
             # 정밀 동작 시간 기록 (어디서 오래 걸리는지 보려고 — 2026-11-10 공 집기·놓기가 각각 약 4초)
             print(f"[arm]   ⏱ '{label}' 도착 {t1 - t0:.1f}초 + 처짐 보정 {rounds}번 {time.time() - t1:.1f}초")
+        elif precise:
+            print(f"[arm]   ⏱ '{label}' 도착 {time.time() - t0:.1f}초 (처짐 보정 건너뜀)")
 
     def _send_together(self, targets, speed):
         """모든 관절이 '같이 출발해서 같이 도착' 하도록 관절마다 속도를 나눠 보낸다.
@@ -291,9 +294,10 @@ class Arm:
         return True
 
     def go_shifted(self, name, shift, target, speed=cfg.SPEED_NORMAL, precise=True, tolerance=None,
-                   relax_tilt=False):
+                   relax_tilt=False, sag=True):
         print(f"[arm] 이동: {name} (몸통 {shift[0]:+.0f}, 뻗기 {shift[1] * 100:+.1f}cm)")
-        self._go_targets(self.shifted_targets(name, shift, target, relax_tilt), speed, name, precise, tolerance)
+        self._go_targets(self.shifted_targets(name, shift, target, relax_tilt), speed, name, precise, tolerance,
+                         sag=sag)
 
     def center_on(self, target, start=NO_SHIFT):
         """above_<target> 에서 카메라로 target 을 보며, 목표 화면 위치에 오도록 팔을 옮긴다.
@@ -357,6 +361,9 @@ class Arm:
             prev_how = how_now
             seen = np.array(seen, dtype=float)
             err = seen - np.array([tx, ty])            # 목표에서 벗어난 픽셀
+            # 나아지지 않으면 멈추기 (2026-11-16 실험): 가장 가까웠던 자리보다 별로 안 가까워졌는지 미리 본다
+            no_gain = (best is not None and best[0] <= cfg.CENTER_ACCEPT_PX
+                       and np.abs(err).max() > best[0] - cfg.CENTER_NO_GAIN_PX)
             if best is None or np.abs(err).max() < best[0]:
                 best = (float(np.abs(err).max()), shift.copy())
                 self.center_best = (float(shift[0]), float(shift[1]))
@@ -401,6 +408,14 @@ class Arm:
                 print(f"[arm] 첫 화면에서 이미 가깝습니다 (오차 {np.abs(err).max():.0f}px ≤ {cfg.CENTER_ACCEPT_PX}px) → 바로 씁니다")
                 return float(shift[0]), float(shift[1])
 
+            # 이미 쓸 만한 자리(CENTER_ACCEPT_PX 안)를 찾았는데 이번에 더 가까워지지 않았으면 그 자리를 쓴다
+            # (22:29 실기: 오차 30px 에서 4번 더 맞췄지만 화면이 그대로였다 — 약 4초 낭비)
+            if cfg.CENTER_STOP_NO_GAIN and no_gain and not at_edge \
+                    and not (abs(err[0]) <= cfg.CENTER_TOLERANCE_PX and abs(err[1]) <= cfg.CENTER_TOLERANCE_PX):
+                print(f"[arm] 더 가까워지지 않아 맞추기를 끝냅니다 (이번 {np.abs(err).max():.0f}px, "
+                      f"가장 가까웠던 {best[0]:.0f}px)")
+                break
+
             if abs(err[0]) <= cfg.CENTER_TOLERANCE_PX and abs(err[1]) <= cfg.CENTER_TOLERANCE_PX:
                 # 맞춘 비율을 저장해 두면 다음번에는 처음부터 정확하다. 단, 기준 비율과 많이 다르면 저장하지 않는다
                 if not np.allclose(J, J_saved):
@@ -425,6 +440,10 @@ class Arm:
             # ① 화면 끝에 걸쳐 있으면 절반만 옮겨 일단 화면 안쪽으로 데려온다
             step_gain = min(gain, cfg.CENTER_EDGE_GAIN) if at_edge else gain
             move = np.linalg.solve(J, -err) * step_gain
+            # 최소 이동량 (2026-11-16 실험): 몸통을 고칠 양이 너무 작으면 모터가 거의 안 움직여 화면이 그대로다
+            #   → 좌우 오차가 아직 남았으면 CENTER_MIN_BASE_STEP 만큼은 움직인다
+            if abs(err[0]) > cfg.CENTER_TOLERANCE_PX and 0 < abs(move[0]) < cfg.CENTER_MIN_BASE_STEP:
+                move[0] = np.sign(move[0]) * cfg.CENTER_MIN_BASE_STEP
             new_shift = shift + move
             # 너무 멀리 가지 않게 제한 (잘못 인식해도 엉뚱한 곳으로 안 가게)
             wanted = new_shift.copy()
@@ -455,9 +474,47 @@ class Arm:
         print(f"[arm] 맞추기를 끝냈지만 목표에 못 들어왔습니다 (가장 가까웠던 오차 {best[0]:.0f}px)")
         return None
 
-    def locate_basket(self):
+    def guess_basket_base(self, car_x):
+        """자동차 앞쪽 끝 x(화면 픽셀) → 바구니가 있을 몸통 값 가늠.
+        지난 기록 (x, 찾은 몸통) 들을 직선으로 맞춰서 계산한다. 쓸 수 없으면 None (이유를 기록에 남김)."""
+        if car_x is None or not cfg.BASKET_HINT_FROM_CAR:
+            return None
+        points = (load_camera_setting(cfg.BASKET_TARGET) or {}).get("hint_points") or []
+        if len(points) < cfg.BASKET_HINT_MIN_POINTS:
+            print(f"[arm] 자동차 위치 가늠: 기록이 아직 {len(points)}개라 쓰지 않습니다 "
+                  f"({cfg.BASKET_HINT_MIN_POINTS}개부터)")
+            return None
+        xs = np.array([p[0] for p in points], dtype=float)
+        bases = np.array([p[1] for p in points], dtype=float)
+        if xs.max() - xs.min() < cfg.BASKET_HINT_MIN_SPREAD_PX:
+            # 자동차가 늘 비슷한 곳에 섰다 → 기울기를 알 수 없음. 이때는 '지난번 자리'와 거의 같으니 그쪽을 쓴다
+            print(f"[arm] 자동차 위치 가늠: 기록의 x 가 {xs.min():.0f}~{xs.max():.0f}px 로 비슷해서 쓰지 않습니다")
+            return None
+        slope, intercept = np.polyfit(xs, bases, 1)     # 몸통 = 기울기 × x + 절편 (가장 잘 맞는 직선)
+        return float(slope * car_x + intercept)
+
+    def _hint_spots(self, hint, last):
+        """가늠한 몸통 값(hint) 둘레를 가까운 순서로 둘러볼 자리 목록.
+        뻗기는 지난번 뻗기 줄부터 보고, 그다음 BASKET_SEARCH_REACH 의 나머지 줄."""
+        last_reach = float(last[1]) if last is not None else 0.0
+        reaches = [last_reach] + [r for r in cfg.BASKET_SEARCH_REACH if abs(r - last_reach) > 1e-6]
+        edge = max(abs(b) for b in cfg.BASKET_SEARCH_BASE)    # 둘러보기는 예전과 같은 범위(±300) 안에서만
+        spots = []
+        for reach in reaches:
+            for step in cfg.BASKET_HINT_NEAR_STEPS:
+                base = hint + step
+                if step == 0:
+                    base = max(-cfg.MAX_BASE_CORRECTION, min(cfg.MAX_BASE_CORRECTION, base))   # 첫 자리는 가늠값 그대로
+                elif abs(base) > edge:
+                    continue
+                spots.append((round(base), reach))
+        return spots
+
+    def locate_basket(self, car_x=None):
         """빈 손으로 바구니 위에 가서 카메라로 바구니 위치를 맞춘다.
 
+        car_x: 자동차가 멈춘 뒤 대기 자세 사진에서 잰 자동차 앞쪽 끝 x (없으면 None).
+               기록이 충분하면 이 값으로 바구니 자리를 가늠해 그 자리부터, 가까운 순서로 둘러본다.
         못 찾으면: 주변 몇 군데를 옮겨 가며 보고 → 잠깐 기다렸다 한 번 더 →
                    그래도 없으면 티칭한 위치(NO_SHIFT)를 쓴다 (BASKET_FALLBACK_TAUGHT).
         돌려주는 값: 바구니 '옮김' (몸통, 뻗기). 마지막 수단을 끈 상태에서 못 찾으면 None.
@@ -469,18 +526,25 @@ class Arm:
             print("[arm] 카메라 없이 티칭한 바구니 위치를 씁니다")
             return NO_SHIFT
 
-        # 둘러볼 자리: ① 지난번에 바구니를 찾은 자리 (자동차는 보통 비슷한 곳에 선다 → 둘러보기 시간 절약)
-        #              ② 뻗기 줄마다 몸통을 오른쪽 끝 → 왼쪽 끝으로 (자동차가 오른쪽에서 들어온다)
-        spots = [(base, reach) for reach in cfg.BASKET_SEARCH_REACH for base in cfg.BASKET_SEARCH_BASE]
         last = (load_camera_setting(target) or {}).get("last_shift")
-        if last is not None:
-            spots.insert(0, (float(last[0]), float(last[1])))
+        hint = self.guess_basket_base(car_x)
+        if hint is not None:
+            # 둘러볼 자리: 자동차 위치로 가늠한 자리 → 그 둘레를 가까운 순서로
+            spots = self._hint_spots(hint, last)
+            first_note = f"자동차 위치(앞쪽 끝 x {car_x:.0f}px)로 가늠한 바구니 자리부터 봅니다"
+        else:
+            # 둘러볼 자리: ① 지난번에 바구니를 찾은 자리 (자동차는 보통 비슷한 곳에 선다 → 둘러보기 시간 절약)
+            #              ② 뻗기 줄마다 몸통을 오른쪽 끝 → 왼쪽 끝으로 (자동차가 오른쪽에서 들어온다)
+            spots = [(base, reach) for reach in cfg.BASKET_SEARCH_REACH for base in cfg.BASKET_SEARCH_BASE]
+            if last is not None:
+                spots.insert(0, (float(last[0]), float(last[1])))
+            first_note = "지난번 바구니 자리부터 봅니다" if last is not None else None
         # 그리퍼를 열면서 첫 자리로 간다 (티칭 때와 같이 집게를 연 모습으로 본다)
         self.bot.gripper(cfg.GRIPPER_OPEN, speed=cfg.GRIPPER_SPEED)
         for round_no in range(1, cfg.BASKET_SEARCH_ROUNDS + 1):
             for i, offset in enumerate(spots):
-                if i == 0 and last is not None:
-                    print(f"[arm] 지난번 바구니 자리부터 봅니다: 몸통 {offset[0]:+.0f}, 뻗기 {offset[1] * 100:+.1f}cm")
+                if i == 0 and first_note is not None:
+                    print(f"[arm] {first_note}: 몸통 {offset[0]:+.0f}, 뻗기 {offset[1] * 100:+.1f}cm")
                 elif offset != NO_SHIFT:
                     print(f"[arm] 바구니 둘러보기: 몸통 {offset[0]:+.0f}, 뻗기 {offset[1] * 100:+.0f}cm")
                 self.go_shifted(f"above_{target}", offset, target, precise=False,
@@ -497,7 +561,7 @@ class Arm:
                                     tolerance=cfg.LOOK_TOLERANCE_DEG)
                     shift = self.center_on(target, start=retry)
                 if shift is not None:
-                    self._remember_basket(shift)
+                    self._remember_basket(shift, car_x)
                     return shift
             if round_no < cfg.BASKET_SEARCH_ROUNDS:
                 print(f"[arm] 바구니가 안 보입니다. {cfg.BASKET_SEARCH_WAIT_SEC}초 기다렸다 다시 봅니다")
@@ -510,19 +574,57 @@ class Arm:
             return NO_SHIFT
         return None
 
-    def _remember_basket(self, shift):
-        """찾은 바구니 '옮김'을 저장해 두고 다음번에 그 자리부터 본다"""
+    def _remember_basket(self, shift, car_x=None):
+        """찾은 바구니 '옮김'을 저장해 두고 다음번에 그 자리부터 본다.
+        car_x 가 있으면 (자동차 앞쪽 끝 x, 찾은 몸통) 기록도 쌓는다 (다음번 가늠에 씀, 최근 BASKET_HINT_MAX_POINTS 개)"""
         setting = load_camera_setting(cfg.BASKET_TARGET)
         if setting is not None:
             setting["last_shift"] = [float(shift[0]), float(shift[1])]
+            if car_x is not None:
+                points = setting.get("hint_points") or []
+                points.append([float(car_x), float(shift[0])])
+                setting["hint_points"] = points[-cfg.BASKET_HINT_MAX_POINTS:]
+                print(f"[arm] 자동차 위치 기록: 앞쪽 끝 x {car_x:.0f}px → 몸통 {shift[0]:+.0f} "
+                      f"(기록 {len(setting['hint_points'])}개)")
             save_camera_setting(cfg.BASKET_TARGET, setting)
 
     # ── 1.4 공 집기·넣기 ─────────────────────────────────────────────
     def grip(self, percent, speed=cfg.GRIPPER_SPEED):
         """그리퍼를 percent(0 닫힘 ~ 100 열림)로 움직이고 멈출 때까지 기다린다"""
+        t0 = time.time()
         self.bot.gripper(percent, speed=speed)
-        self.bot.wait_until_settled(timeout=6, still_sec=cfg.SETTLE_STILL_SEC)   # 공을 쥐면 끝까지 못 가므로 멈추면 끝
+        self._wait_gripper(self.bot._goals.get(6))      # 공을 쥐면 끝까지 못 가므로 멈추면 끝
         time.sleep(cfg.GRIP_WAIT_SEC)
+        # 몇 %에서 멈췄는지 남긴다: 공을 쥐었을 때의 % 를 알면 집기 전에 덜 열어 닫는 시간을 더 줄일 수 있다
+        print(f"[arm]   ⏱ 그리퍼 {percent}% 로: {time.time() - t0:.1f}초 (멈춘 곳 {self.bot.gripper_percent()}%)")
+
+    def _wait_gripper(self, goal, timeout=3.0):
+        """그리퍼(6번)만 읽으며 기다린다 (2026-11-16 그리퍼 시간 줄이기).
+        예전에는 관절 6개를 다 읽는 wait_until_settled 로 기다려 한 번 읽는 데 오래 걸리고,
+        공을 쥐어 2눈금씩 떨리면 '멈춤' 판정이 계속 처음부터 다시 시작돼 닫기가 약 1.2초 걸렸다.
+        목표 GRIP_DONE_TICKS 안에 오거나, GRIP_STILL_SEC 동안 GRIP_STILL_TICKS 보다 덜 움직이면 끝."""
+        start = time.time()
+        last_pos, last_move = None, time.time()
+        while time.time() - start < timeout:
+            pos = self.bot.driver.get_position(6)
+            if pos is not None:
+                if goal is not None and abs(pos - goal) <= cfg.GRIP_DONE_TICKS:
+                    return
+                if last_pos is None or abs(pos - last_pos) > cfg.GRIP_STILL_TICKS:
+                    last_pos, last_move = pos, time.time()       # 아직 움직이는 중
+                elif time.time() - start > 0.15 and time.time() - last_move >= cfg.GRIP_STILL_SEC:
+                    return                                       # 공에 막혀 멈춤 (출발 직후 0.15초는 판정 안 함)
+            time.sleep(0.02)
+        print(f"[arm] 경고: 그리퍼가 {timeout}초 안에 멈추지 않았습니다")
+
+    def release_ball(self):
+        """바구니에서 공 놓기: 그리퍼를 열기 시작하고 GRIP_RELEASE_WAIT_SEC 만 기다린다.
+        다 열릴 때까지 기다리지 않는다 (올라오는 동안 그리퍼는 계속 열린다 — 팔 이동은 그리퍼를 건드리지 않음)."""
+        self.bot.gripper(cfg.GRIPPER_OPEN, speed=cfg.GRIPPER_RELEASE_SPEED)
+        time.sleep(cfg.GRIP_RELEASE_WAIT_SEC)
+        # 몇 % 열렸을 때 올라오기 시작했는지 남긴다 (공을 들고 올라오면 기다림을 늘리는 기준)
+        print(f"[arm]   ⏱ 공 놓기: {cfg.GRIP_RELEASE_WAIT_SEC}초 기다림, 그때 그리퍼 {self.bot.gripper_percent()}% "
+              f"(목표 {cfg.GRIPPER_OPEN}%)")
 
     # ── A+4 모터 온도 감시 (기록·경고만) ─────────────────────────────
     def check_temps(self, when=""):
@@ -571,6 +673,11 @@ class Arm:
         by_load = None if load is None else load > cfg.GRIP_LOAD_MIN
         print(f"[arm] 그리퍼 부하 {load} (쥠 기준 {cfg.GRIP_LOAD_MIN} 초과) → "
               f"{'모름' if by_load is None else ('쥠' if by_load else '빈 손')}")
+        self.last["grip_load"] = load
+        self.last["grip_seen_before"] = seen_before
+        if by_load:
+            # 부하로 이미 '쥠'이면 카메라를 봐도 답이 같다 ('둘 중 하나라도 쥠') → 카메라 확인 건너뜀 (약 0.45초, #98)
+            return True
 
         by_camera = None
         if seen_before is not None and seen_before < cfg.GRIP_SEEN_MIN_PX:
@@ -621,7 +728,8 @@ class Arm:
         # 2) 집기: 공 자리는 고정이라 티칭 위치 그대로
         #    공 위 → 그리퍼 열기 → (필요하면 카메라로 맞추기) → 내려가기 → 닫기 → 들어 올리기
         #    공 위로 가는 동안 그리퍼를 같이 연다 (따로 기다리지 않아 시간 절약)
-        self.bot.gripper(cfg.GRIPPER_OPEN, speed=cfg.GRIPPER_SPEED)
+        # 집기 전에는 GRIPPER_PICK_OPEN 만 연다 (2026-11-16 실험: 70% 에서 닫으면 1.1초 → 덜 열어 닫는 거리를 줄임)
+        self.bot.gripper(cfg.GRIPPER_PICK_OPEN, speed=cfg.GRIPPER_SPEED)
         self.go_pose(f"above_{color}", fast, precise=False)
         # 집기 전 공 크기를 재 둔다 (들어 올린 뒤와 비교해 쥐었는지 본다)
         seen_before = None
@@ -632,9 +740,12 @@ class Arm:
             ball_shift = self.center_on(color)
         if ball_shift is None:
             ball_shift = NO_SHIFT
-        self.go_shifted(color, ball_shift, color, slow, precise=True)       # 집는 자리: 정밀
+        self.go_shifted(color, ball_shift, color, slow, precise=True,       # 집는 자리: 정밀
+                        sag=cfg.SAG_FIX_AT_PICK)
         self.grip(cfg.GRIPPER_CLOSE)
-        self.go_shifted(f"above_{color}", ball_shift, color, carry, precise=False)   # 공을 들고 들어 올리기
+        # 공을 들고 들어 올리기: 거의 다 올라오면(LIFT_BLEND_TOLERANCE_DEG) 멈추지 않고 바구니 쪽으로 이어 간다 (#105)
+        self.go_shifted(f"above_{color}", ball_shift, color, carry, precise=False,
+                        tolerance=cfg.LIFT_BLEND_TOLERANCE_DEG)
 
         # 들어 올린 뒤 공이 있는지 확인: 헛잡았으면 바구니에 가지 않는다 (시간 절약)
         if not self.holding_ball(color, seen_before):
@@ -651,8 +762,14 @@ class Arm:
         # 놓는 자리: 정밀. 멀면 기울기를 풀어서라도 끝까지 뻗고, PLACE_LOWER_M 만큼 더 내려서 놓는다
         print(f"[arm] 이동: {place} (몸통 {basket_shift[0]:+.0f}, 뻗기 {basket_shift[1] * 100:+.1f}cm, "
               f"{cfg.PLACE_LOWER_M * 100:.1f}cm 더 낮게)")
-        self._go_targets(self.place_targets(place, basket_shift), slow, place, precise=True)
-        self.grip(cfg.GRIPPER_OPEN, speed=cfg.GRIPPER_RELEASE_SPEED)        # 공 놓기: 그리퍼만 따로 정한 속도
+        self._go_targets(self.place_targets(place, basket_shift), slow, place, precise=True,
+                         sag=cfg.SAG_FIX_AT_PLACE)
+        self.release_ball()                                                  # 공 놓기: 다 열릴 때까지 안 기다림
+        if straight and cfg.SKIP_LOADED_CHECK:
+            # 확인 없이 바로 출발시키는 실험 (2026-11-16): 그리퍼가 바구니 밖으로 나온 뒤에 결과를 보내야
+            # 자동차가 출발할 때 그리퍼에 걸리지 않으므로, 이어 가기(5°)보다 좁게 3° 안까지 올라온 뒤 끝낸다
+            self.go_drop_above(basket_shift, fast, place, tolerance=cfg.PASS_TOLERANCE_DEG)
+            return True, basket_shift
         if straight:
             # 빈 그리퍼로 똑바로 올라온다. 8cm 위에서 멈추지 않고, 거의 다 올라오면 바로 다음 이동으로 이어 간다
             self.go_drop_above(basket_shift, fast, place, tolerance=cfg.RELEASE_LIFT_TOLERANCE_DEG)

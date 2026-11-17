@@ -9,6 +9,7 @@ LED·인식 노드는 D의 launch에서 켜기로 했다 (C launch 파일 설명
 """
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
+from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -22,6 +23,13 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('cmd_vel_topic', default_value='/controller/cmd_vel'),
         DeclareLaunchArgument('output', default_value='gpio'),
+        # 부저로 상태 알림 (로봇팔 통신 딩-동, 공 받음 도-미-솔-도, 주차 중 환희의 송가)
+        # 기본 켜짐 → C의 car_control.launch.py led:=true 로 주행하면 저절로 같이 켜진다
+        # 끄려면: ros2 launch car_comm car_comm.launch.py status:=false
+        DeclareLaunchArgument('status', default_value='true'),
         Node(package='car_comm', executable='led_node', output='screen',
              parameters=[{'cmd_vel_topic': cmd_vel_topic, 'output': led_output}]),
+        Node(package='car_comm', executable='status_node', output='screen',
+             condition=IfCondition(LaunchConfiguration('status')),
+             parameters=[{'cmd_vel_topic': cmd_vel_topic}]),   # 주차 옆이동을 알아보려고 속도 명령을 들음
     ])

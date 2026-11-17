@@ -96,7 +96,28 @@ def open_camera(source=None):
     # 리눅스(Pi)에서는 기본 카메라 방식(V4L2)으로 직접 연다.
     # 지정하지 않으면 OpenCV가 GStreamer 방식부터 시도해서 경고가 뜬다.
     backend = cv2.CAP_V4L2 if sys.platform.startswith("linux") else cv2.CAP_ANY
-    return cv2.VideoCapture(source, backend)
+    cap = cv2.VideoCapture(source, backend)
+    is_camera = isinstance(source, int) or str(source).startswith("/dev/")   # 카메라 번호나 /dev/ 주소
+    if cfg.CAMERA_MJPG and is_camera:
+        use_mjpg(cap)                            # 실제 카메라일 때만 (동영상·사진 파일에는 안 함)
+    return cap
+
+
+def use_mjpg(cap):
+    """카메라가 사진을 압축(MJPG)해서 보내게 해 초당 장수를 올린다. 사진 크기는 그대로 둔다."""
+    if not cap.isOpened():
+        return
+    w = cap.get(cv2.CAP_PROP_FRAME_WIDTH)        # 바꾸기 전 크기를 기억해 두고
+    h = cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
+    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))   # 압축 방식으로 바꾼 뒤
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, w)         # 크기를 똑같이 다시 맞춘다 (화면 좌표 기준값 보호)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, h)
+    cap.set(cv2.CAP_PROP_FPS, 30)                # 초당 30장 요청 (카메라가 못 하면 무시됨)
+    nw, nh = cap.get(cv2.CAP_PROP_FRAME_WIDTH), cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
+    print(f"카메라 MJPG: {int(nw)}x{int(nh)}, 요청 {cap.get(cv2.CAP_PROP_FPS):.0f}장/초")
+    if (nw, nh) != (w, h):                       # 크기가 달라졌으면 경고 (공 크기 기준 등이 틀어짐)
+        print(f"경고: 사진 크기가 {int(w)}x{int(h)} → {int(nw)}x{int(nh)} 로 바뀌었습니다. "
+              "color_config.py 의 CAMERA_MJPG = False 로 되돌리세요")
 
 
 def save_snapshot(frame, tag):

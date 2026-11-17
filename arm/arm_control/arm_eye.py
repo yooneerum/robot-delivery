@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.abspath(VISION_DIR))
 import color_config as vision_cfg  # noqa: E402  (B 설정: 투표 장수 등)
 from ball_detect import detect_balls  # noqa: E402  (B 코드)
 from color_detect import color_mask, decide_color, detect_color, open_camera, skip_warmup  # noqa: E402  (B 코드)
+from camera_guard import reopen_camera  # noqa: E402  (B 코드: 끊긴 카메라 다시 열기, #52)
 
 # B 코드의 색 이름 → A 코드의 공 이름
 COLOR_NAME = {"RED": "red", "BLUE": "blue"}
@@ -271,13 +272,32 @@ class BallEye:
         self._thread.start()
 
     def _read_loop(self):
-        """뒤에서 계속 화면을 읽는다. 실시간 화면은 1초에 10번까지만 보낸다 (Pi 가 힘들지 않게)"""
+        """뒤에서 계속 화면을 읽는다. 실시간 화면은 1초에 10번까지만 보낸다 (Pi 가 힘들지 않게)
+
+        카메라 USB가 잠깐 빠졌다 다시 꽂히면 Pi 입장에선 새 카메라라서 옛 연결로는 계속 못 읽는다 (#52).
+        그래서 사진이 CAMERA_REOPEN_SEC(2초) 넘게 안 오면 카메라를 닫고 다시 연다 (B의 reopen_camera).
+        다시 여는 동안 frame() 은 None 을 주고, run_mission 은 지금처럼 기다린다 (팔은 안 움직임).
+        프로그램은 끄지 않는다: USB가 빠진 채로 끄면 Docker가 다시 켜기에 실패하고 포기한다 (11-11 B 실기).
+        """
         last_view = 0.0
+        lost_since = None        # 사진이 처음 안 오기 시작한 시각 (None = 잘 오는 중)
         while self._running:
             ok, frame = self.cap.read()
             if not ok:
-                time.sleep(0.01)
+                if lost_since is None:
+                    lost_since = time.time()
+                    print("[eye] 카메라 사진이 안 와요. 기다려 봅니다 (USB 연결 확인)", flush=True)
+                if time.time() - lost_since >= vision_cfg.CAMERA_REOPEN_SEC:
+                    print("[eye] 카메라를 닫고 다시 엽니다 (다시 꽂을 때까지 기다림)", flush=True)
+                    self.cap = reopen_camera(self.cap)          # 다시 열릴 때까지 여기서 기다린다
+                    self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)    # 처음 열 때와 같은 설정
+                    lost_since = None
+                else:
+                    time.sleep(0.01)
                 continue
+            if lost_since is not None:                          # 잠깐 끊겼다가 다시 열지 않고 돌아온 경우
+                print(f"[eye] 카메라 사진이 다시 와요 ({time.time() - lost_since:.1f}초 끊겼음)", flush=True)
+                lost_since = None
             with self._lock:
                 self._frame = frame
                 self._count += 1
@@ -340,11 +360,18 @@ class BallEye:
         None 이면 공을 집지 않는다 (틀린 공을 넣으면 -20).
         """
         time.sleep(cfg.CAMERA_SETTLE_SEC)
-        frames = self.frames(vision_cfg.VOTE_FRAMES)
+        # 시간 줄이기 실험 (2026-11-16): 먼저 COLOR_VOTE_FRAMES 장만 본다. 모두 같은 색이면 바로 확정
+        frames = self.frames(cfg.COLOR_VOTE_FRAMES)
+        results = [basket_color_in(frame) for frame in frames]
+        if results and results.count(results[0]) == len(results) and results[0] is not None:
+            final = results[0]
+        else:
+            # 한 장이라도 '모름'이거나 색이 엇갈리면 B의 투표 규칙대로 여러 장 다시 본다
+            frames = self.frames(vision_cfg.VOTE_FRAMES)
+            results = [basket_color_in(frame) for frame in frames]
+            final = decide_color(results)
         # 투표에 쓴 사진을 남겨 둔다: 바로 이어서 '넣기 전 넓이'를 잴 때 사진을 새로 찍지 않고 쓴다 (약 0.4초 절약)
         self.last_vote_frames = frames
-        results = [basket_color_in(frame) for frame in frames]
-        final = decide_color(results)
         print(f"[eye] 바구니 공 색 투표: 빨강 {results.count('RED')}, 파랑 {results.count('BLUE')}, "
               f"모름 {results.count(None)} → {final}")
         return COLOR_NAME.get(final)
