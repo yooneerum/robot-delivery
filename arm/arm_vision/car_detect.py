@@ -117,6 +117,12 @@ SAVE_ARRIVAL = True
 
 # ===== 반쪽 공 확인 설정 (자동차가 들어오면 바구니 안 반쪽 공이 카메라에 보임) =====
 CAR_SAT_MAX = 70           # 진하기(S)가 이보다 작으면 "색 없는 점"(검정·회색·은색) → 자동차 모습으로 셈 (손 S 96~117은 빠짐)  # TODO: 실기 확인 필요
+CAR_DARK_V_MAX = 80        # 밝기(V)가 이보다 작은 '아주 어두운 점'도 진하기와 상관없이 자동차 모습으로 셈. None 이면 끔 (예전과 같음)
+                           # 2026-11-17 새 대기 자세(#121) 녹화: 검은 차체가 보라 도로 조명에 '어두운 진한 보라'(밝기 56~78, 진하기 중간 약 150)로
+                           #   찍혀 S<70 에서 빠짐 → 바뀐 곳의 16~18%만 자동차로 세져 car-like 0~4% (도착 판단 0번)
+                           #   같은 녹화로 계산: 빈 도로 0%, 자동차 들어올 때 12~19% (V<100 이면 14~23%), 상한 45%보다 훨씬 아래
+                           #   손(살색)·빨간 공은 밝아서 여전히 빠짐. 그림자·검은 옷은 세질 수 있음 → 오른쪽 진입·상한 45%·150px 규칙이 거름
+                           # TODO: 실기 확인 필요
 CAR_SOLID_PX = 25           # 이 크기(픽셀)보다 가는 변화는 지움: 팔이 살짝 옮겨지면 트랙 선 가장자리가 가는 띠로 바뀜 (자동차는 넓적한 덩어리)  # TODO: 실기 확인 필요
 CAR_SHAPE_RATIO = 0.07     # 자동차 모습(색 없는 넓적한 변화)이 감지 영역의 이 비율 이상이면 "자동차 같음"
                            # 2026-11-10 실제 트랙 실측: 자동차만 있을 때 7~10% → 12%를 못 넘어 그림자가 더해질 때까지 늦게 감지(2.3초)
@@ -375,9 +381,13 @@ class CarDetector:
         return cv2.countNonZero(area) / area.size, mask
 
     def car_mask(self, frame, mask):
-        """달라진 점 중 "색 없는 넓적한 덩어리"(= 자동차 모습)만 남긴 그림 (감지 영역만)."""
-        sat = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)[..., 1]
-        plain = cv2.bitwise_and(mask, ((sat < CAR_SAT_MAX).astype(np.uint8) * 255))
+        """달라진 점 중 "색 없는(또는 아주 어두운) 넓적한 덩어리"(= 자동차 모습)만 남긴 그림 (감지 영역만)."""
+        hsv = cv2.cvtColor(cv2.GaussianBlur(frame, (5, 5), 0), cv2.COLOR_BGR2HSV)
+        sat, val = hsv[..., 1], hsv[..., 2]
+        plain_px = sat < CAR_SAT_MAX                       # 색 없는 점 (검정·회색·은색)
+        if CAR_DARK_V_MAX is not None:
+            plain_px |= val < CAR_DARK_V_MAX               # 아주 어두운 점도 (검은 차체가 진한 보라로 찍혀도)
+        plain = cv2.bitwise_and(mask, plain_px.astype(np.uint8) * 255)
         plain = cv2.morphologyEx(plain, cv2.MORPH_OPEN, np.ones((CAR_SOLID_PX, CAR_SOLID_PX), np.uint8))   # 가는 띠는 지우고 넓적한 덩어리만
         ys, xs = roi_slice(mask.shape)
         return plain[ys, xs], xs.start
