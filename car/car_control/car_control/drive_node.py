@@ -155,6 +155,7 @@ class DriveNode(Node):
         self.last_pub_t = None
         self.state_since_m = 0.0          # 지금 상태에 들어올 때의 odom_m (상태 안에서 간 거리)
         self.preslow_until_m = -1.0       # 교차로 앞 미리 감속을 이 거리까지 유지
+        self.sign_preslow_until_m = -1.0   # 표지판 미리 감속을 이 거리까지 유지 (SIGN_PRESLOW, 2026-11-17)
         self.arrow_preslow_until_m = -1.0  # 바닥 화살표 미리 감속을 이 거리까지 유지 (ARROW_PRESLOW)
         self.last_lane_m = 0.0            # 차선을 마지막으로 찾은 때의 odom_m (놓친 채 간 거리)
         self.park_seen_m = 0.0            # park_seen 을 받은 때의 odom_m (오른쪽 끝에서 안 보인 채 간 거리)
@@ -443,6 +444,13 @@ class DriveNode(Node):
                     if self.odom_m >= self.arrow_preslow_until_m:
                         self.get_logger().info(f'바닥 화살표 보임 (점수 {obj.score:.2f}) → 미리 감속')
                     self.arrow_preslow_until_m = self.odom_m + C.ARROW_PRESLOW_HOLD_M
+            if (C.SIGN_PRESLOW and obj.class_name in C.SIGN_PRESLOW_CLASSES and obj.score >= C.SIGN_PRESLOW_MIN_SCORE
+                    and self.state == DRIVE):
+                img_h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
+                if (float(obj.box[3]) - float(obj.box[1])) / img_h >= C.SIGN_PRESLOW_MIN_H:
+                    if self.odom_m >= self.sign_preslow_until_m:
+                        self.get_logger().info(f'표지판 {obj.class_name} 보임 (점수 {obj.score:.2f}) → 미리 감속')
+                    self.sign_preslow_until_m = self.odom_m + C.SIGN_PRESLOW_HOLD_M
             if obj.class_name == 'crosswalk' and obj.score >= C.CROSSWALK_B_MIN_SCORE:
                 img_h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
                 b = float(obj.box[3]) / img_h
@@ -1269,7 +1277,11 @@ class DriveNode(Node):
             b = self.crosswalk_b(now)
             if b is not None and b >= C.CROSSWALK_SLOW_B and not self.crosswalk_ignored():
                 # 횡단보도가 가까워 보이면 브리지 확정(~1초)을 기다리지 않고 미리 감속 (속도를 올려도 정지 위치를 안 지나치게)
-                twist.linear.x = min(twist.linear.x, C.SLOW_SPEED)
+                # 2026-11-17: 프레임마다 0.6 ↔ 0.5 로 출렁이지 않게 아래 미리 감속(HOLD 거리 유지, 조향도 같은 비율)으로 넘김
+                if twist.linear.x > C.CROSSWALK_PRESLOW_SPEED:
+                    if self.odom_m >= self.preslow_until_m:
+                        self.get_logger().info(f'횡단보도 가까움 (b={b:.2f}) → {C.CROSSWALK_PRESLOW_SPEED:.1f} 로 미리 감속')
+                    self.preslow_until_m = self.odom_m + C.CROSSWALK_PRESLOW_HOLD_M
             if (C.CROSSWALK_PRESLOW and not self.crosswalk_ignored() and twist.linear.x > C.CROSSWALK_PRESLOW_SPEED
                     and self.crosswalk_two_ahead(now)):
                 if self.odom_m >= self.preslow_until_m:
@@ -1281,6 +1293,11 @@ class DriveNode(Node):
                 # 조향도 같은 비율로 줄여 같은 길을 감 (조향은 차선 속도에 비례해 키워 둠)
                 # 2026-11-16: 한 번 줄이면 CROSSWALK_PRESLOW_HOLD_M 동안 유지 (인식 3Hz 라 프레임마다 출렁이지 않게)
                 ratio = C.CROSSWALK_PRESLOW_SPEED / twist.linear.x
+                twist.linear.x *= ratio
+                twist.angular.z *= ratio
+            if self.odom_m < self.sign_preslow_until_m and twist.linear.x > C.SLOW_SPEED:
+                # 2026-11-17: 표지판이 보이는 동안 0.5 로 (조향도 같은 비율 → 같은 길). 인식할 사진 수 확보
+                ratio = C.SLOW_SPEED / twist.linear.x
                 twist.linear.x *= ratio
                 twist.angular.z *= ratio
             if self.odom_m < self.arrow_preslow_until_m and twist.linear.x > C.ARROW_TURN_SPEED:

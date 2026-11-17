@@ -73,6 +73,11 @@ class SignBridgeTest(Node):
         self.create_timer(0.5, self.update_crosswalk_passing)
         self.last_msg_time = None
         self.get_logger().warn('[시험용] 원본 yolov5 → /car/sign 브리지. D 인식 노드와 같이 켜지 마세요')
+        # 2026-11-17: 속도에서 계산한 횡단보도 무시 시간 (config SB_CROSSWALK_*). 속도 단계를 바꾸면 이 줄의 숫자도 바뀜
+        self.get_logger().info(
+            f'[횡단보도 무시 시간] 기준 속도 {C.SB_SPEED_REF:.2f} m/s → '
+            f'교차로 다 지남 판단 {C.SB_CROSSWALK_CLEAR_SEC:.2f}초 ({C.SB_CROSSWALK_CLEAR_M:.2f}m), '
+            f'다시 보내기까지 {C.SB_CROSSWALK_COOLDOWN_SEC:.2f}초 (정지 {C.CROSSWALK_STOP_SEC:.1f}초 + {C.SB_CROSSWALK_COOLDOWN_M:.2f}m)')
 
     def try_start_yolo(self):
         if self.yolo_started:
@@ -175,7 +180,9 @@ class SignBridgeTest(Node):
                     self.traffic_pub.publish(String(data=self.traffic_state))
                     self.get_logger().warn(f'→ /car/traffic {self.traffic_state}')
                 continue
-            if now - self.sent_at.get(name, -1e9) < C.SB_COOLDOWN_SEC:
+            # 2026-11-17: 횡단보도는 속도에서 계산한 시간 (config SB_CROSSWALK_COOLDOWN_SEC), 나머지는 SB_COOLDOWN_SEC
+            cooldown = C.SB_CROSSWALK_COOLDOWN_SEC if name == 'crosswalk' else C.SB_COOLDOWN_SEC
+            if now - self.sent_at.get(name, -1e9) < cooldown:
                 continue
             if name in ARROW_MAP:
                 self.sent_at[name] = now
