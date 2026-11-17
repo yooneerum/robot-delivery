@@ -1230,7 +1230,9 @@ class DriveNode(Node):
         # 2026-11-16: 늦음 보정은 실제로 달리던 속도(미리 감속 0.3 등, 보낸 명령)로
         v_now = max(0.0, self.cmd_prev[0])
         if lead_m is None:
-            lead = max(0.0, C.ARROW_LEAD_M - (v_now - C.SPEED_REF) * C.ARROW_LATENCY_SEC)
+            # 2026-11-17 5단계: ARROW_LEAD_REF_SPEED(0.5, ONNX 로 맞춘 속도)에서의 직진은 그대로, 차이만 ONNX 늦음으로 보정
+            lead_at_ref = C.ARROW_LEAD_M - (C.ARROW_LEAD_REF_SPEED - C.SPEED_REF) * C.ARROW_LATENCY_SEC
+            lead = max(0.0, lead_at_ref - (v_now - C.ARROW_LEAD_REF_SPEED) * C.ARROW_LATENCY_ONNX_SEC)
         else:
             lead = lead_m                 # 상차 자리에서 출발 (서 있다 출발이라 늦음 보정 없음)
         self.get_logger().warn(f'바닥 화살표 {arrow} → {lead:.2f}m 직진(화살표 위) 후 제자리 '

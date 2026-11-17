@@ -73,12 +73,14 @@ from car_control.motion import stop_overshoot_m   # noqa: E402 (정지 자리 �
 SPEED_STAGE = 5                    # 2026-11-16 0단계 주행(상차 정지 성공·주행 괜찮음) 뒤 0 → 1, 1단계 주행 뒤 1 → 2 (사용자)
 #   2026-11-16 저녁: 처음 만든 3단계(기본 0.5·서행 0.3)가 전체로 너무 느림 (사용자) → dev(2단계)에서 3단계를 새로: 기본 0.5·서행 0.4·화살표 0.3
 # 2026-11-16 밤 (사용자): 서행을 없애고 주행 속도와 통일 (흔들려도 일단 전체 0.5) → 3단계 서행 0.4 → 0.5 (= 기본 속도)
-SLOW_FLOOR = 0.5 if SPEED_STAGE >= 3 else 0.3   # 사용자: 서행도 0.3 아래로는 내리지 않음 (1단계부터). 3단계는 0.4 (2026-11-16 저녁)
+# 2026-11-17 5단계 (사용자): 감속 구간(횡단보도 앞·다가가기, 바닥 화살표 앞, 우회전 표지판 앞)도 0.5 → 0.6.
+#   주차(다가가기·옆이동)와 정해진 동작 직진(MANEUVER_SPEED_CAP)은 0.5 그대로 (PARK_SPEED_CAP)
+SLOW_FLOOR = 0.6 if SPEED_STAGE >= 5 else (0.5 if SPEED_STAGE >= 3 else 0.3)   # 사용자: 서행도 0.3 아래로는 내리지 않음 (1단계부터). 3단계는 0.4 (2026-11-16 저녁)
 # 바닥 화살표 우회전 중 속도는 이 값을 넘지 않음 (14:41: 0.4 로 커브에 들어가 벽 앞 선 놓침·멈칫 → 화살표는 0.3 유지, 사용자 결정)
 # 2026-11-16 밤 (사용자): 서행 모두 0.4 로 → 화살표도 0.3 → 0.4. 바닥 우회전은 이제 '직진 → 제자리' 라 화살표 앞 미리 감속 속도와
 #   상차 뒤(2번째) 차선 따라 돌기 속도에만 쓰임. 바닥 우회전 직진은 달리던 속도로 늦음 보정이 다시 계산됨 (0.3: 0.69m → 0.4: 0.61m)
-ARROW_SPEED_CAP = 0.5               # 2026-11-16 밤: 0.4 → 0.5 (서행 없애기, 사용자)
-_STAGE_CRUISE = {1: 0.3, 2: 0.4, 3: 0.5, 4: 0.6, 5: 0.7}   # 4·5: 직선만 (SLOW_FLOOR 0.5 는 그대로)
+ARROW_SPEED_CAP = 0.6 if SPEED_STAGE >= 5 else 0.5   # 2026-11-16 밤: 0.4 → 0.5 (서행 없애기, 사용자). 2026-11-17 5단계: 0.6
+_STAGE_CRUISE = {1: 0.3, 2: 0.4, 3: 0.5, 4: 0.6, 5: 0.7}   # 4·5: 직선만 (서행은 SLOW_FLOOR)
 _STAGE_SPIN = {1: 1.8, 2: 1.8, 3: 1.8, 4: 1.8, 5: 1.8}   # 제자리 회전 rad/s. 1.8 은 11-11 1.5배 때 '회전 좋음' 확인한 값
 
 
@@ -103,18 +105,35 @@ ACCEL_LINEAR = 1.0                 # m/s² (0 → 0.5 에 0.5초)
 DECEL_LINEAR = 2.0                 # m/s²
 ACCEL_ANGULAR = 8.0                # rad/s² (0 → 1.8 에 0.23초). 차선 조향 반응이 늦어 흔들리면 ↑
 DECEL_ANGULAR = 8.0
-# 5단계 미리 감속 보정 (2026-11-17): 횡단보도·바닥 화살표 미리 감속 기준(b)은 4단계(직선 0.6)에서 맞춘 값.
-#   직선이 0.7 이면 상자를 본 뒤 감속 명령까지 늦는 동안(PRESLOW_LAG_SEC) 0.1 m/s 더 빠르게 가고, 0.5 까지 줄이는 거리도 김
-#   → 0.5 가 되는 자리가 stop_overshoot_m(0.7, 0.6, 0.5초, 감속 2.0) = 0.05 + 0.0325 ≈ 8cm 뒤로 밀림
-#   → 그만큼 일찍(b 를 0.27/m × 0.0825m ≈ 0.022 작게) 감속 시작. 4단계 이하에서는 0 (지금 값 그대로)
-#   늦음 0.5초는 .pt 때 어림값 (ONNX 는 더 짧음 → 조금 더 일찍 줄이는 쪽이라 안전). TODO: 실기 확인
+# 5단계 미리 감속 보정 (2026-11-17): 횡단보도·바닥 화살표 미리 감속 기준(b)은 4단계(직선 0.6 → 서행 0.5)에서 맞춘 값.
+#   상자를 본 뒤 서행 속도가 될 때까지 가는 거리 = 직선 × 늦음(PRESLOW_LAG_SEC) + (직선² − 서행²) ÷ (2 × 감속)
+#     4단계 0.6 → 0.5: 0.30 + 0.0275 = 0.3275m,  5단계 0.7 → 0.6: 0.35 + 0.0325 = 0.3825m  → 5.5cm 늦게 서행이 됨
+#   ① 바닥 화살표: 그 5.5cm 만큼 일찍 → b 0.27/m × 0.055 ≈ 0.015 작게 (회전 자리는 /car/arrow 를 받은 뒤 직진 식이 맞춤)
+#   ② 횡단보도: 다가가기 0.6 이면 정지 판단 자리도 아래 CROSSWALK_STOP_B 식이 stop_overshoot_m(0.6, 0.5) ≈ 7.75cm 일찍 당김
+#      → '서행이 된 뒤 정지 판단까지' 여유가 4단계와 같게 5.5 + 7.75 = 13.25cm 일찍 → b 약 0.036 작게
+#      (구간은 13cm 길어지지만 0.5 대신 0.6 으로 달려 걸리는 시간은 4단계와 거의 같음)
+#   늦음 0.5초는 .pt 때 어림값 (ONNX 는 더 짧음 → 조금 더 일찍 줄이는 쪽이라 안전). 4단계 이하에서는 0. TODO: 실기 확인
 PRESLOW_REF_LANE_SPEED = 0.6       # 미리 감속 기준 b 를 맞춘 직선 속도 (4단계)
+PRESLOW_REF_SLOW_SPEED = 0.5       # 그때 서행 속도
 PRESLOW_LAG_SEC = 0.5              # = CROSSWALK_BOX_LAG_SEC
 PRESLOW_B_PER_M = 0.27             # = CROSSWALK_B_PER_M (바닥 위 상자 b 가 1m 다가갈 때 커지는 양, 어림값)
-STAGE_PRESLOW_EARLY_M = (max(0.0, stop_overshoot_m(_STAGE_CRUISE[SPEED_STAGE], PRESLOW_REF_LANE_SPEED,
-                                                   PRESLOW_LAG_SEC, DECEL_LINEAR))
-                         if SPEED_STAGE >= 5 else 0.0)            # 5단계: 0.0825m
-STAGE_PRESLOW_EARLY_B = PRESLOW_B_PER_M * STAGE_PRESLOW_EARLY_M   # 5단계: 0.022
+
+
+def _preslow_reach_m(v_lane, v_slow):
+    """상자를 본 뒤 v_lane 에서 v_slow 가 될 때까지 가는 거리 (m)."""
+    return v_lane * PRESLOW_LAG_SEC + max(0.0, v_lane * v_lane - v_slow * v_slow) / (2.0 * DECEL_LINEAR)
+
+
+if SPEED_STAGE >= 5:
+    STAGE_PRESLOW_EARLY_M = max(0.0, _preslow_reach_m(_STAGE_CRUISE[SPEED_STAGE], SLOW_FLOOR)
+                                - _preslow_reach_m(PRESLOW_REF_LANE_SPEED, PRESLOW_REF_SLOW_SPEED))   # 0.055m
+    CROSSWALK_PRESLOW_EARLY_M = STAGE_PRESLOW_EARLY_M + max(0.0, stop_overshoot_m(
+        SLOW_FLOOR, PRESLOW_REF_SLOW_SPEED, PRESLOW_LAG_SEC, DECEL_LINEAR))                          # 0.1325m
+else:
+    STAGE_PRESLOW_EARLY_M = 0.0
+    CROSSWALK_PRESLOW_EARLY_M = 0.0
+STAGE_PRESLOW_EARLY_B = PRESLOW_B_PER_M * STAGE_PRESLOW_EARLY_M           # 바닥 화살표: 0.015
+CROSSWALK_PRESLOW_EARLY_B = PRESLOW_B_PER_M * CROSSWALK_PRESLOW_EARLY_M   # 횡단보도: 0.036
 # 간 거리·돈 각도 = 보낸 명령(기울기 제한 뒤) × 시간 × 아래 배율 (motion.Odometry).
 #   바퀴 엔코더·IMU 를 아직 안 읽으므로 '명령대로 움직였다'는 추정값. 줄자로 맞춘다:
 #   실제 거리 ÷ 로그의 거리 (예: 로그 0.67m 인데 실제 0.60m → 0.90). 회전도 같은 식 (90° 명령에 실제 80° → 0.89)
@@ -234,7 +253,7 @@ ARROW_PRESLOW_B = 0.55             # 브리지 /car/arrow 기준(SB_ARROW_NEAR_B
 # 2026-11-17 4단계(직선 0.6, 사용자: 바닥·표지판 인식은 다 했으면): 더 멀리서·더 낮은 점수에도 0.5 로 미리 감속 (잘못 줄여도 0.1 차이)
 if SPEED_STAGE >= 4:
     ARROW_PRESLOW_MIN_SCORE = 0.5
-    ARROW_PRESLOW_B = 0.45 - STAGE_PRESLOW_EARLY_B   # 5단계: 0.428 (직선 0.7 에서도 0.5 가 되는 자리가 4단계와 같게)
+    ARROW_PRESLOW_B = 0.45 - STAGE_PRESLOW_EARLY_B   # 5단계: 0.435 (0.7 → 0.6 서행이 되는 자리가 4단계 0.6 → 0.5 와 같게)
 # 2026-11-17 표지판 미리 감속 (4단계): 직진·우회전·주차 표지판 상자가 보이면 SIGN_PRESLOW_HOLD_M 동안 SLOW_SPEED(0.5) 로
 #   → 표지판을 확정(브리지 연속 인식)할 사진 수를 0.6 때보다 늘림. 너무 작은(먼) 상자는 무시. TODO: 실기 확인
 SIGN_PRESLOW = SPEED_STAGE >= 4
@@ -420,8 +439,8 @@ CROSSWALK_B_PER_M = 0.27          # 횡단보도 상자 b 가 차가 1m 다가�
 #   속도를 올릴 때 다시 켜려면 '정지할 횡단보도'만 고를 방법이 먼저 필요 (상자 b 만으로는 구분 안 됨)
 # 2026-11-17 4단계: 직선 0.6 이면 '횡단보도 두 개 보임' 순간이 곧 정지 순간이라(로그: 처음 본 b 0.75 ≥ 기준 0.588) 0.6 그대로 들어감
 #   → 횡단보도 상자가 '가까움'(b ≥ 0.55, 브리지 SB_CROSSWALK_NEAR_Y 와 같음)이면 CROSSWALK_PRESLOW_HOLD_M 동안 0.5 로 (0.6 → 0.5 라 시간 손해 작음)
-# 2026-11-17 5단계(직선 0.7): 0.55 → 0.528 (STAGE_PRESLOW_EARLY_B, 0.5 가 되는 자리가 4단계와 같게)
-CROSSWALK_SLOW_B = (0.55 - STAGE_PRESLOW_EARLY_B) if SPEED_STAGE >= 4 else 1.0
+# 2026-11-17 5단계(직선 0.7, 다가가기 0.6): 0.55 → 0.514 (CROSSWALK_PRESLOW_EARLY_B, 서행이 된 뒤 정지 판단까지 여유가 4단계와 같게)
+CROSSWALK_SLOW_B = (0.55 - CROSSWALK_PRESLOW_EARLY_B) if SPEED_STAGE >= 4 else 1.0
 # 2배 (2026-11-11): 횡단보도 신호는 처음 본 뒤 약 1.2초 늦게 옴 (3번 연속 + 상자 0.5초) → 0.2 m/s 면 0.1 때보다 12cm 더 간 뒤 다가가기 시작,
 #   바로 앞·건너편이 함께 보이는 순간을 놓쳐 안 설 수 있음(규정 6). → 주행 중 횡단보도 두 개가 함께 보이고(b 차이 ≥ CROSSWALK_PAIR_MIN_GAP)
 #   가까운 것이 b ≥ CROSSWALK_PRESLOW_B 면 14:18 처럼 0.1 로 줄임 (정지 뒤 쿨다운 동안은 안 함). 하나만 보이는 곳(트랙 곳곳)은 그대로 빠르게
@@ -659,6 +678,13 @@ ARROW_LEAD_M = 0.86
 #   직진 = ARROW_LEAD_M − (차선 속도 − SPEED_REF) × ARROW_LATENCY_SEC  (0.13 → −2.4cm, 0.16 → −4.8cm, 0.1 이면 그대로)
 #   빨라진 뒤 화살표 앞에서 돌면 ↓, 지나서 돌면 ↑. TODO: 실측 (어림값)
 ARROW_LATENCY_SEC = 0.8
+# 2026-11-17 5단계 (화살표 앞 서행 0.5 → 0.6): ARROW_LEAD_M 0.86 은 ONNX 로 '달리던 속도 0.5'(미리 감속)에서 맞춘 값 (실제 직진 0.54m).
+#   위 0.8초는 .pt 때 늦음이라 0.6 에 그대로 쓰면 0.1 × 0.8 = 8cm 를 빼 일찍 돎 (ONNX 의 실제 늦음은 더 짧음).
+#   → 0.5 에서의 직진(0.54m)은 그대로 두고, 그보다 빠른/느린 만큼만 ONNX 늦음 ARROW_LATENCY_ONNX_SEC 로 보정:
+#   직진 = [ARROW_LEAD_M − (ARROW_LEAD_REF_SPEED − SPEED_REF) × ARROW_LATENCY_SEC] − (달리던 속도 − ARROW_LEAD_REF_SPEED) × ARROW_LATENCY_ONNX_SEC
+#   0.6 이면 0.54 − 0.05 = 0.49m, 미리 감속을 놓쳐 0.7 이면 0.44m. 0.6 에서 화살표 앞에서 돌면 ONNX 늦음 ↓, 지나서 돌면 ↑. TODO: 실측
+ARROW_LEAD_REF_SPEED = 0.5
+ARROW_LATENCY_ONNX_SEC = 0.5       # 어림값 (= CROSSWALK_BOX_LAG_SEC). 성완님 실측(결과까지 0.038초 + 브리지 연속 확정 + 카메라) 뒤 바꿈
 # 바닥 화살표를 받았을 때 (2026-11-11 16:24 뒤 사용자 결정):
 #   False: 그 방향 노란 LED 만 켜고 회전은 차선 추종이 노란 선 커브를 따라 함 (15:02·15:20 처럼 부드럽게). ARROW_LED_M 간 뒤 LED 끔
 #   True : 예전처럼 ARROW_LEAD_M 직진 → 제자리 ARROW_SPIN_ANGLE (16:24: 벽 앞까지 가서 멈칫 뒤 45°)
@@ -728,7 +754,9 @@ PARK_SEEK_CONFIRM = 1          # 2026-11-11: 2 → 1. 오인식 많으면 2
 #   새 모델은 표지판을 더 멀리서 잡아 그것만으로도 달라지므로, 속도까지 바뀐 채로는 원인을 못 가림. 이 상태로도 틀리면 새 모델 상자 크기에 맞춰 PARK_NEAR_H·PARK_TARGET_BY_H 다시 재기
 # 2026-11-16: 주차가 너무 느림 (사용자) → 0.1 → 0.2. 도착 뒤 직진·옆이동 정지 기준은 상자 늦음(PARK_BOX_LAG_SEC)만큼 아래 식이 보정.
 #   자리가 틀어지면 먼저 0.1 로 되돌려 속도 탓인지 가려 본다
-PARK_APPROACH_SPEED = _slow(0.2)     # 2026-11-16 단계 표: 서행 (1단계부터 0.3) ← 2배 0.2 → 되돌림 0.1 → 다시 0.2 (2026-11-16)
+# 2026-11-17 5단계: 서행이 0.6 이 돼도 주차는 0.5 그대로 (주차 거리·옆이동 기준을 0.5 에서 맞춤, 사용자: 감속 구간만 0.6)
+PARK_SPEED_CAP = 0.5
+PARK_APPROACH_SPEED = min(_slow(0.2), PARK_SPEED_CAP)     # 2026-11-16 단계 표: 서행 (1단계부터 0.3) ← 2배 0.2 → 되돌림 0.1 → 다시 0.2 (2026-11-16)
 # 방향 잡기 (2026-11-11 12:21 영상 뒤, 사용자 결정)
 #   12:09: 우회전 직후 기운 채 차선 없이 직진 → 칸에서 멀리. 12:21: 노란 선 평행 맞추기가 오른쪽으로 크게 틀어
 #   표지판이 x 0.78 → 0.36 으로 밀려남 → 2.5m 상한까지 가서 벽 앞에서 옆이동. → 노란 선은 빼고 표지판 기준으로:
@@ -799,7 +827,7 @@ PARK_FORWARD_RUN_M = max(0.0, PARK_FORWARD_M - stop_overshoot_m(PARK_APPROACH_SP
 #   0.24 → 0.04 (0.3 m/s 정지 기준 x 0.84 → 0.64)
 PARK_STRAFE_STOP_X_BASE = 0.04
 PARK_STRAFE_X_PER_M = 4.0     # 옆이동 중 표지판은 0.1 m/s 에서 1초에 화면 x 0.4 쯤 움직임 (12:44 영상)
-PARK_STRAFE_Y = -_slow(0.2)           # 2026-11-16 단계 표: 서행 (1단계부터 -0.3, 정지 기준 0.84) ← 음수 = 오른쪽. 2배 때 -0.2 → 16:24 뒤 되돌림 -0.1 → 2026-11-16 다시 -0.2 (정지 기준 아래 식으로 0.64)
+PARK_STRAFE_Y = -min(_slow(0.2), PARK_SPEED_CAP)           # 2026-11-17: 5단계에도 0.5 (PARK_SPEED_CAP). 2026-11-16 단계 표: 서행 (1단계부터 -0.3, 정지 기준 0.84) ← 음수 = 오른쪽. 2배 때 -0.2 → 16:24 뒤 되돌림 -0.1 → 2026-11-16 다시 -0.2 (정지 기준 아래 식으로 0.64)
 # 2026-11-16 밤: 옆이동 0.5 면 식이 1.04 (화면 밖) → 표지판을 보자마자 멈춤 → 0.90 을 넘지 않게 (거리 상한 PARK_STRAFE_MAX_M 이 주로 멈춤)
 PARK_STRAFE_STOP_X = min(0.90, PARK_STRAFE_STOP_X_BASE + PARK_STRAFE_X_PER_M * abs(PARK_STRAFE_Y) * PARK_BOX_LAG_SEC)   # 0.2 → 0.64
 PARK_STRAFE_MIN_SCORE = 0.2
