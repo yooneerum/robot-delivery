@@ -360,11 +360,18 @@ class BallEye:
         None 이면 공을 집지 않는다 (틀린 공을 넣으면 -20).
         """
         time.sleep(cfg.CAMERA_SETTLE_SEC)
-        frames = self.frames(vision_cfg.VOTE_FRAMES)
+        # 시간 줄이기 실험 (2026-11-16): 먼저 COLOR_VOTE_FRAMES 장만 본다. 모두 같은 색이면 바로 확정
+        frames = self.frames(cfg.COLOR_VOTE_FRAMES)
+        results = [basket_color_in(frame) for frame in frames]
+        if results and results.count(results[0]) == len(results) and results[0] is not None:
+            final = results[0]
+        else:
+            # 한 장이라도 '모름'이거나 색이 엇갈리면 B의 투표 규칙대로 여러 장 다시 본다
+            frames = self.frames(vision_cfg.VOTE_FRAMES)
+            results = [basket_color_in(frame) for frame in frames]
+            final = decide_color(results)
         # 투표에 쓴 사진을 남겨 둔다: 바로 이어서 '넣기 전 넓이'를 잴 때 사진을 새로 찍지 않고 쓴다 (약 0.4초 절약)
         self.last_vote_frames = frames
-        results = [basket_color_in(frame) for frame in frames]
-        final = decide_color(results)
         print(f"[eye] 바구니 공 색 투표: 빨강 {results.count('RED')}, 파랑 {results.count('BLUE')}, "
               f"모름 {results.count(None)} → {final}")
         return COLOR_NAME.get(final)

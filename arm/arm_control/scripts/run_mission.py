@@ -155,6 +155,12 @@ def load_once(arm, eye, car_x=None):
     say(f"바구니 공 색: {color} → {color} 공을 싣습니다")
 
     def is_loaded():
+        if cfg.SKIP_LOADED_CHECK:
+            # 확인 없이 바로 출발 실험: 놓고 8cm 올라왔으면 들어간 것으로 본다 (대기 자세는 결과를 보낸 뒤 간다)
+            print("[arm] 들어갔는지 확인 건너뜀 (SKIP_LOADED_CHECK) → 넣은 것으로 봅니다", flush=True)
+            if not cfg.SEND_RESULT_BEFORE_READY:
+                arm.go_ready(precise=False)
+            return True
         # SEND_RESULT_BEFORE_READY 이면 '들어감'일 때 바구니 위에 머문다 → 결과를 먼저 보내고 대기 자세로 간다
         return arm.check_loaded(color, before, spot, ready_if_loaded=not cfg.SEND_RESULT_BEFORE_READY)
 
@@ -169,6 +175,13 @@ view = None
 if "--view" in sys.argv:
     from live_view import LiveView
     view = LiveView()
+else:
+    # 경기용 (--view 없이 켤 때, 2026-11-16): 자동차 감지 화면(8081)도 끈다.
+    #   아무도 안 봐도 0.2초마다 그림을 그려 압축하느라 Pi 가 바빠지므로.
+    #   B 의 car_detect.py 파일은 고치지 않고, 이 프로그램 안에서만 설정값을 바꾼다 (감지 판단에는 영향 없음)
+    import car_detect  # noqa: E402
+    car_detect.DETECT_VIEW_PORT = None
+    print("[view] 화면 끔 (경기용): 팔 카메라 8080·자동차 감지 8081 둘 다 안 띄웁니다", flush=True)
 
 rclpy.init()
 comm = ArmComm()
