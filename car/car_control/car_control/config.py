@@ -444,7 +444,9 @@ CROSSWALK_STOP_OVERSHOOT_M = (stop_overshoot_m(CROSSWALK_APPROACH_SPEED, CROSSWA
 # 2026-11-17 3단계(다가가기 0.5) 주행 (사용자): 정지가 6cm 밀림 → 6cm 일찍 서게 b 를 0.27 × 0.06 ≈ 0.016 낮춤.
 #   더 가기(CROSSWALK_STOP_EXTRA_M)는 0.5 에서 이미 0 이라 거리로는 더 못 줄임. 4단계도 다가가기는 0.5 그대로라 같은 값
 #   아직 밀리면 ↓ (−0.03), 너무 멀리 서면(15cm 넘게) ↑
-CROSSWALK_STOP_B_TRIM = -0.016
+# 2026-11-17 ONNX 주행 (85b2d00, 사용자): 두 번째 횡단보도만 안 밟고 나머지는 3cm씩 밟음 → 8cm 더 일찍
+#   −0.016 − 0.27 × 0.08 ≈ −0.038 (b 0.599 → 0.577)
+CROSSWALK_STOP_B_TRIM = -0.038
 CROSSWALK_STOP_B = (CROSSWALK_STOP_B_REF - CROSSWALK_B_PER_M * max(0.0, CROSSWALK_STOP_OVERSHOOT_M)
                     + CROSSWALK_STOP_B_TRIM)
 CROSSWALK_NEAR_SEEN_B = 0.80       # 이 이상이면 '바로 앞 횡단보도'. 이보다 위 상자만 건너편으로 봄 (주행 화면: 바로 앞 0.84, 건너편 0.65)
@@ -610,7 +612,8 @@ CURVE_LED_OFF_SEC = 0.5
 # 2026-11-16 22:30 주행 (사용자): 너무 많이 가서 돎 → 6cm 덜 → 0.85 → 0.79 (0.5 에서 실제 직진 0.47m)
 # 2026-11-17 3단계 주행 (사용자): 전반적으로 10cm 밀림 → 0.79 → 0.69 (0.5 에서 실제 직진 0.47 → 0.37m,
 #   4단계 직선 0.6 으로 미리 감속 없이 받으면 늦음 보정이 0.08m 더 빼서 0.29m — 그 0.08m 는 늦는 동안 더 간 거리라 같은 자리)
-ARROW_LEAD_M = 0.69
+# 2026-11-17 ONNX 주행 (85b2d00, 사용자): 3cm 더 가서 돌기 → 0.69 → 0.72 (0.5 에서 실제 직진 0.37 → 0.40m). 상차 직후는 ARROW_LEAD_AFTER_LOAD_M 따로
+ARROW_LEAD_M = 0.72
 # 속도 올리기 (2026-11-11): /car/arrow 는 화살표를 본 뒤 약 0.8초 늦게 옴 (브리지 2번 연속 ≈ 0.33초 + yolov5 상자 ≈ 0.5초 늦음)
 #   ARROW_LEAD_M 은 차선 속도 0.1 에서 맞춘 값 → 차선 속도가 빠르면 그 시간 동안 더 간 만큼 직진에서 뺌:
 #   직진 = ARROW_LEAD_M − (차선 속도 − SPEED_REF) × ARROW_LATENCY_SEC  (0.13 → −2.4cm, 0.16 → −4.8cm, 0.1 이면 그대로)
