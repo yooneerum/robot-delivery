@@ -216,6 +216,7 @@ class DriveNode(Node):
         self.loaded_done = False          # 상차는 한 번만
         self.arrow_led_off_odom = None    # 바닥 화살표 점멸 중이면 끌 거리(odom_m), 아니면 None
         self.arrow_pending = None         # (받은 시각, 'RIGHT'|'LEFT') 상차 중 받은 바닥 화살표 (출발할 때 적용)
+        self.load_arrow_bs = []           # 상차 중 본 turn_right 상자 (시각, b) — 상차 뒤 직진 거리 보정 (2026-11-17)
         self.arrow_spin_start = None      # 화살표 우회전 중 선을 놓쳐 제자리에서 오른쪽으로 찾기 시작한 때의 yaw
         self.arrow_spin_used = 0.0        # 이번 화살표 우회전에서 찾기로 돈 각도 합 (ARROW_LOST_SPIN_TOTAL)
         self.arrow_settle = 0             # 화살표 우회전 중 노란 선이 목표 근처에 연속으로 들어온 프레임 수
@@ -429,6 +430,11 @@ class DriveNode(Node):
                 self.right_raw_times = self.right_raw_times[-50:]
             if obj.class_name in ('red', 'green') and obj.score >= C.TRAFFIC_LIGHT_MIN_SCORE:
                 self.last_light_seen = now
+            if (obj.class_name == 'turn_right' and self.state == LOADING
+                    and obj.score >= C.ARROW_AFTER_LOAD_MIN_SCORE):
+                img_h = getattr(obj, 'height', 0) or C.SB_IMAGE_HEIGHT
+                self.load_arrow_bs.append((now, float(obj.box[3]) / img_h))
+                self.load_arrow_bs = [x for x in self.load_arrow_bs if now - x[0] <= C.ARROW_AFTER_LOAD_BOX_SEC]
             if obj.class_name == 'park' and self.state == PARK_STRAFE:
                 self.watch_strafe_park(obj, now)
             elif obj.class_name == 'park' and self.state == PARK_APPROACH:
@@ -689,7 +695,32 @@ class DriveNode(Node):
         if pending is not None and time.monotonic() - pending[0] <= C.ARROW_PENDING_SEC:
             self.get_logger().warn(f'상차 중 받은 바닥 화살표 {pending[1]} → 출발하며 적용')
             self.sign_last_time['arrow:' + pending[1]] = time.monotonic()   # 곧 다시 오는 같은 화살표로 두 번 켜지 않게
-            self.apply_arrow(pending[1], maneuver=C.ARROW_MANEUVER_AFTER_LOAD, lead_m=C.ARROW_LEAD_AFTER_LOAD_M)
+            self.apply_arrow(pending[1], maneuver=C.ARROW_MANEUVER_AFTER_LOAD, lead_m=self.after_load_lead())
+
+    def after_load_lead(self):
+        """상차 뒤 바닥 화살표 직진 거리: 상차 중 본 화살표 상자 b 로 상차 자리 차이를 보정 (2026-11-17, ARROW_AFTER_LOAD_*)."""
+        base = C.ARROW_LEAD_AFTER_LOAD_M
+        now = time.monotonic()
+        bs = sorted(b for t, b in self.load_arrow_bs if now - t <= C.ARROW_AFTER_LOAD_BOX_SEC)
+        self.load_arrow_bs = []
+        if not C.ARROW_AFTER_LOAD_BY_BOX:
+            return base
+        if not bs:
+            self.get_logger().warn(f'[상차 뒤 화살표] 상차 중 화살표 상자 없음 → 고정 {base:.2f}m')
+            return base
+        b0 = bs[len(bs) // 2]
+        if b0 > C.ARROW_AFTER_LOAD_MAX_B:
+            self.get_logger().warn(f'[상차 뒤 화살표] b0={b0:.3f} 화면 아래 끝 (> {C.ARROW_AFTER_LOAD_MAX_B}) → 고정 {base:.2f}m')
+            return base
+        if C.ARROW_AFTER_LOAD_REF_B is None:
+            self.get_logger().warn(f'[상차 뒤 화살표] b0={b0:.3f} (상자 {len(bs)}개) — 기준 b 없음(REF_B None) → 고정 {base:.2f}m')
+            return base
+        corr = clamp((b0 - C.ARROW_AFTER_LOAD_REF_B) / C.ARROW_B_PER_M,
+                     -C.ARROW_AFTER_LOAD_MAX_CORR_M, C.ARROW_AFTER_LOAD_MAX_CORR_M)
+        lead = max(0.0, base - corr)
+        self.get_logger().warn(f'[상차 뒤 화살표] b0={b0:.3f} (기준 {C.ARROW_AFTER_LOAD_REF_B:.3f}, 상자 {len(bs)}개) '
+                               f'→ {base:.2f} − {corr:+.2f} = {lead:.2f}m')
+        return lead
 
     def on_crosswalk(self, msg):
         # 규정 6: 교차로 앞 횡단보도만 True 로 온다고 보고 멈춘다 (구분은 인식 쪽 담당)

@@ -638,6 +638,20 @@ ARROW_MANEUVER_AFTER_LOAD = True
 # 2026-11-17 ONNX 첫 주행 (사용자): 아직 10cm 늦게 돎 (선은 안 놓치고 잘 찾아감) → 0.90 → 0.80
 # 2026-11-17 ONNX 2번째 주행 (사용자): 이번엔 5cm 일찍 돌아 왼쪽 황색선을 놓침 → 0.80 → 0.85
 ARROW_LEAD_AFTER_LOAD_M = 0.85
+# 2026-11-17 (사용자 제안): 상차 자리 기준 고정 거리 대신 바닥 우회전 표시 기준으로.
+#   상차 중(서 있음) 보이는 turn_right 상자 아래 끝 b 를 출발 직전 ARROW_AFTER_LOAD_BOX_SEC 동안 모아 중간값 b0 를 냄
+#   → 직진 = ARROW_LEAD_AFTER_LOAD_M − (b0 − ARROW_AFTER_LOAD_REF_B) ÷ ARROW_B_PER_M
+#   (차가 더 앞에 섰으면 화살표가 화면 아래로 와 b0 가 커짐 → 덜 감). 상차 자리가 바뀌어도 화살표에 대한 회전 자리는 같음
+#   ARROW_AFTER_LOAD_REF_B = 0.85m 가 맞았던 주행(85b2d00·9bcc474, 상차 0.3)의 b0. None 이면 보정 없이 로그만
+#     ('[상차 뒤 화살표] … b0=' 줄). TODO: 실기 확인 — 로그에서 b0 를 읽어 넣기
+#   상자가 없거나, 너무 아래(ARROW_AFTER_LOAD_MAX_B 넘음 = 화면 아래 끝에 잘림)면 보정 없이 0.85
+ARROW_AFTER_LOAD_BY_BOX = True
+ARROW_AFTER_LOAD_REF_B = None
+ARROW_B_PER_M = 0.27               # 바닥 위 상자 b 가 1m 다가갈 때 커지는 양 (횡단보도 어림값 CROSSWALK_B_PER_M 과 같은 바닥). TODO: 실측
+ARROW_AFTER_LOAD_BOX_SEC = 2.0
+ARROW_AFTER_LOAD_MIN_SCORE = 0.5
+ARROW_AFTER_LOAD_MAX_B = 0.95
+ARROW_AFTER_LOAD_MAX_CORR_M = 0.25  # 보정 상한 (상자를 잘못 잡아도 크게 안 틀어지게)
 # 바닥 우회전(직진 → 제자리 45°) 뒤 노란 선 다시 잡기 (2026-11-16 22:19 영상 42~44초: 45° 돈 뒤 벽 쪽을 보며 왼쪽(바깥) 선이 화면 아래로
 #   빠져 있고, 화면 오른쪽 끝의 다른 노란 선(초록 섬 테두리)을 잡아 따라가 길을 잃음 — 사용자)
 #   → 동작이 끝난 뒤 AFTER_ARROW_STRICT_FRAMES 프레임 동안은 화면 왼쪽(LANE_START_MAX_X 320 미만)의 선만 새로 잡음.
