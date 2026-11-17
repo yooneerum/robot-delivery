@@ -107,7 +107,7 @@ def _led_nodes(context):
     # led:=true 일 때만 찾는다 → car_comm 을 빌드하지 않은 환경에서도 기본 실행은 그대로
     comm_share = get_package_share_directory('car_comm')
     # 부저(status_node, D)는 우리 status 값으로 켜고 끔. 2026-11-16: 부저를 켠 주행에서만 'DRIVE 인데 안 움직임'이 3번
-    #   (cmd_vel 0.5 가 나가는데 바퀴가 안 돎) → 원인을 찾을 때까지 기본 꺼짐 (사용자 결정). 켜려면 status:=true
+    #   (cmd_vel 0.5 가 나가는데 바퀴가 안 돎) → 11-17 D 시험으로 부저가 원인이 아님을 확인 → 다시 기본 켜짐. 끄려면 status:=false
     return [IncludeLaunchDescription(PythonLaunchDescriptionSource(
         os.path.join(comm_share, 'launch/car_comm.launch.py')),
         launch_arguments={'status': LaunchConfiguration('status')}.items())]
@@ -139,8 +139,8 @@ def generate_launch_description():
                               description='true 면 drive_node 대신 drive_recorder (조종 기록, 모터 명령 안 보냄)'),
         DeclareLaunchArgument('led', default_value='false',
                               description='true 면 D 의 car_comm.launch.py(led_node) 를 같이 켠다'),
-        DeclareLaunchArgument('status', default_value='false',
-                              description='led:=true 일 때 D 의 부저 노드(status_node)도 켤지. 기본 꺼짐 (2026-11-16 멈춤 원인 확인 전)'),
+        DeclareLaunchArgument('status', default_value='true',
+                              description='led:=true 일 때 D 의 부저 노드(status_node)도 켤지. 기본 켜짐 (11-17 부저가 멈춤 원인 아님 확인)'),
         DeclareLaunchArgument('bringup', default_value='true',
                               description='false 면 카메라·보드 노드를 켜지 않음 (이미 켜져 있을 때)'),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(
