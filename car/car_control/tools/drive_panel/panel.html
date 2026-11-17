@@ -64,9 +64,10 @@ h2{font-size:18px;margin:0;font-weight:650;letter-spacing:-.015em}
 .cam .ph{position:absolute;color:#7d8696;font-size:16px;text-align:center;padding:24px;display:flex;flex-direction:column;gap:8px;align-items:center}
 .cam .ph::before{content:"";width:44px;height:44px;border-radius:50%;border:2px solid #2c333e;border-top-color:var(--accent);animation:spin 1.2s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.cam .rec{position:absolute;top:14px;left:14px;background:rgba(10,12,16,.72);backdrop-filter:blur(6px);color:#fff;font:600 15px var(--f-mono);
+/* 녹화 표시는 화면 밖(아래)에 둔다 — 화면 왼쪽 위 상태 글자를 가렸음 (11-17 사용자) */
+.rec{align-self:flex-start;background:var(--stop-soft);color:var(--stop);font:600 15px var(--f-mono);
   padding:6px 14px;border-radius:999px;display:flex;gap:8px;align-items:center}
-.cam .rec i{width:10px;height:10px;border-radius:50%;background:var(--stop);animation:blink 1s infinite}
+.rec i{width:10px;height:10px;border-radius:50%;background:var(--stop);animation:blink 1s infinite}
 @keyframes blink{50%{opacity:.3}}
 
 /* 버튼 */
@@ -139,8 +140,8 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);margin:0}
     <div class="cam">
       <img id="cam" alt="주행 카메라 화면 (상태 글자와 인식 상자 포함)">
       <div class="ph" id="camPh">주행 프로그램이 켜지면 화면이 여기에 나와요</div>
-      <div class="rec" id="rec" hidden><i></i><span id="recTxt">기록 중</span></div>
     </div>
+    <div class="rec" id="rec" hidden><i></i><span id="recTxt">기록 중</span></div>
     <p class="hint">화면 왼쪽 위 글자가 주행 상태예요. <b>대기 중</b>이면 차의 <b>KEY1</b> 버튼을 눌러 출발하세요. 주행 장면은 0.5초마다 Pi에 저장돼서 따로 녹화하지 않아도 돼요.</p>
   </section>
 
