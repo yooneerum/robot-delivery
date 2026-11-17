@@ -98,6 +98,8 @@ dev(빵판 LED PR #58, 로봇팔 PR #59) 를 이 브랜치에 합침 (`56ede30`)
 
 2026-11-17 **ONNX 2번째 주행 (`203a6f2`, 사용자)**: 상차 직후 우회전 5cm 일찍 돌아 왼쪽 황색선 놓침 → `ARROW_LEAD_AFTER_LOAD_M` 0.80 → 0.85. 주차 옆이동 전 직진 7cm 모자람 → `PARK_FORWARD_M` 0.28 → 0.35 (0.5 에서 실제 0.02 → 0.09m).
 
+2026-11-17 **성완님 yolo_detect 패치 (09:55, 한 화면 = 메시지 하나)**: drive_node·sign_bridge_test 둘 다 `for obj in msg.objects` 라 고칠 것 없음. **0.7 이상으로 올리기 전에 할 일 (사용자 결정)**: 성완님 실측(ONNX `threads:=3`, 결과까지 0.038초, 초당 약 15장, 문서 `docs/AI후처리_실험_1117.md` — 아직 GitHub 에 없음)으로 `CROSSWALK_BOX_LAG_SEC`·`PARK_BOX_LAG_SEC`(0.5)·`ARROW_LATENCY_SEC`(0.8) 다시 정하고, `SB_CONFIRM`·`SB_CONFIRM_BY_CLASS` 같은 'N번 연속'을 '몇 초 동안'으로. 그때 기준 거리(ARROW_LEAD_M, PARK_FORWARD_M, CROSSWALK_STOP_B_REF, PARK_STRAFE_STOP_X 등)를 같이 옮겨 0.5~0.6 에서 지금과 같은 자리가 되게 맞춤 (오늘 ONNX 주행 보정이 지금 값 위에서 맞춘 것이라). launch 에 `threads` 를 넘길지도 확인 (Pi 노드 기본값 모름).
+
 ---
 
 ## 1. 환경
