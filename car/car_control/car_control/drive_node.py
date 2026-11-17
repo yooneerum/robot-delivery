@@ -214,6 +214,10 @@ class DriveNode(Node):
         self.state = WAIT_START
         self.state_since = time.monotonic()
         self.loaded_done = False          # 상차는 한 번만
+        # 상차 없이 상차 구역을 지나쳤음 (로봇팔이 정지 요청을 안 보냄). 2026-11-17 15:49 주행: 로봇팔이 꺼진 채 끝까지
+        #   상차 구간(왼쪽 선 가까이 목표 125, 0.45)으로 달려 3번째 바닥 우회전 교차로에서 왼쪽 선을 따라 표지판 쪽으로 꺾음
+        #   → 화살표가 화면 오른쪽 밖으로 나가 /car/arrow 가 안 옴 → 벽 충돌. 상차 구간 안에서 바닥 화살표를 돌면 구간 끝으로 봄
+        self.load_zone_passed = False
         self.arrow_led_off_odom = None    # 바닥 화살표 점멸 중이면 끌 거리(odom_m), 아니면 None
         self.arrow_pending = None         # (받은 시각, 'RIGHT'|'LEFT') 상차 중 받은 바닥 화살표 (출발할 때 적용)
         self.cw_near_only_max = None      # 다가가기 중 본 가장 가까운 횡단보도 b (CROSSWALK_NEAR_ONLY_STOP)
@@ -357,7 +361,7 @@ class DriveNode(Node):
 
     def in_load_zone(self):
         """상차 전, 횡단보도 정지를 LOAD_ZONE_AFTER_CROSSWALKS 번 한 뒤 (상차 구역 앞 → 왼쪽 노란 선에 가까이)."""
-        return (C.LANE_LOAD_SETPOINT_X > 0 and not self.loaded_done
+        return (C.LANE_LOAD_SETPOINT_X > 0 and not self.loaded_done and not self.load_zone_passed
                 and self.crosswalk_stops >= C.LOAD_ZONE_AFTER_CROSSWALKS)
 
     def steer_gain(self):
@@ -1210,6 +1214,11 @@ class DriveNode(Node):
         else:
             self.get_logger().warn(f'알 수 없는 arrow: {arrow!r}')
             return
+        if C.LOAD_ZONE_END_AT_ARROW and self.in_load_zone():
+            # 상차 구역(횡단보도 2번째 → 상차 → 바닥 우회전)의 끝인 바닥 우회전까지 왔는데 상차를 안 했음 = 로봇팔이 못 세움.
+            # 상차 구간 모드(목표 125·0.45)를 끝내야 다음 교차로에서 왼쪽 선을 따라 꺾지 않음 (상차는 못 한 채 완주 쪽)
+            self.load_zone_passed = True
+            self.get_logger().error('상차 없이 상차 구역 끝(바닥 우회전)까지 옴 → 상차 구간 모드 끝 (로봇팔 정지 요청 없었음)')
         maneuver = C.ARROW_MANEUVER if maneuver is None else maneuver
         if not maneuver:
             # 2026-11-11 16:24 뒤 (사용자 결정): 회전은 차선 추종이 노란 선 커브를 따라 부드럽게 함 (15:02·15:20 처럼).
