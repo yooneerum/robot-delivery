@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # 확장보드 부저로 상차·주차 상태를 소리로 알려 주기 (D 성완)
-# - 출발 버튼을 눌렀을 때 → 출발 멜로디 (주행 한 번에 한 번)
+# - 출발 버튼 뒤 차가 실제로 앞으로 움직이기 시작할 때 → 출발 멜로디 (주행 한 번에 한 번)
 # - 로봇팔이 "멈춰" 요청을 보내 통신이 됐을 때 → "딩-동"
 # - 공을 잘 받았을 때 (/arm/load_result "success") → 레이싱 출발 신호 "삐 삐 삐 삐이잉!"
 # - 주차할 때 (옆으로 미끄러지는 주차 동작이 시작되면) → 우리 팀 레이싱 멜로디
@@ -45,12 +45,17 @@ START_COOLDOWN_SEC = 3.0        # TODO: 실기 확인 필요
 STRAFE_MIN_Y = 0.05             # 이보다 빠른 옆이동만 셈 (m/s). C의 PARK_STRAFE_Y는 약 0.2
 STRAFE_HOLD_SEC = 0.3           # TODO: 실기 확인 필요 (주차 때 실제로 울리는지)
 
+# 출발 알아보기: 버튼 뒤 C의 drive_node는 제자리에서 신호등부터 보고(START_CHECK) 출발한다
+# → 버튼 순간이 아니라 "앞으로 가는 명령(linear.x)이 이 시간 이어질 때" 출발 멜로디
+MOVE_MIN_X = 0.05               # 이보다 빠른 앞으로 가기만 셈 (m/s)
+MOVE_HOLD_SEC = 0.2             # TODO: 실기 확인 필요 (출발하자마자 울리는지)
+
 # ===== 멜로디 (글자로 적기, 적는 법은 song.py 맨 위) =====
 # 바꾸고 싶으면 아래 글자만 고치면 된다. 들어 보기: ros2 run car_comm song_test "도4 미4 솔2"
 # 또는 실행할 때 바꾸기: ros2 run car_comm status_node --ros-args -p park_song:="도4 미4 솔2"
 BPM = 150                       # 빠르기 (4분음표 = 0.4초, 8분음표 = 0.2초 = 부저가 울리는 가장 짧은 길이)
 
-# 출발 버튼: 출발 멜로디 (11-17 성완이 준 악보, 4/4박자, 빠르기 135, 약 9초)
+# 출발 (버튼 뒤 차가 움직이기 시작할 때): 출발 멜로디 (11-17 성완이 준 악보, 4/4박자, 빠르기 135, 약 8.3초)
 # 악보보다 한 옥타브 위로 적음 (작은 부저에서 더 또렷함). 악보 그대로 낮게: 음마다 _ 붙이기
 # 16분음표(0.11초)는 부저가 못 내서 0.2초로 늘어남 → 그 부분은 조금 느리게 들림
 START_BPM = 135
@@ -100,12 +105,13 @@ class StatusNode(Node):
 
         self.done = set()               # 이번 주행에서 이미 울린 소리 ("arm", "loaded", "park")
         self.strafe_since = None        # 옆이동이 시작된 시각
-        self.notes = []                 # 앞으로 울릴 음 [(높이, 길이), ...]
+        self.move_since = None          # 앞으로 가기가 시작된 시각
+        self.notes = []                 # 앞으로 울릴 음 [(높이, 울리는 초, 다음 음까지 초), ...]
         self.next_note_time = 0.0
         self.start_time = time.monotonic()
         self.last_start = None          # 마지막으로 출발 버튼을 받은 시각
         self.board_ok = None            # 보드 노드 연결 상태 (바뀔 때만 알림)
-        self.create_timer(0.05, self.update)
+        self.create_timer(0.01, self.update)    # 0.01초마다 확인 (음 시작이 덜 밀리게)
         self.create_timer(1.0, self.check_board)
         self.get_logger().info("부저 상태 알림 시작: 출발 / 로봇팔 통신 / 공 받음 / 주차")
 
@@ -118,9 +124,18 @@ class StatusNode(Node):
         if msg.data.strip().lower() == "success":
             self.once("loaded", self.loaded_melody, "공 받음 (success)")
 
-    # ----- 주차 -----
+    # ----- 출발·주차 (속도 명령 듣기) -----
     def on_cmd_vel(self, msg):
         now = time.monotonic()
+        # 출발: 앞으로 가는 명령이 MOVE_HOLD_SEC 이어지면 (주행마다 처음 한 번만)
+        if msg.linear.x > MOVE_MIN_X:
+            if self.move_since is None:
+                self.move_since = now
+            elif now - self.move_since >= MOVE_HOLD_SEC:
+                self.once("start", self.start_melody, "출발 (차가 움직이기 시작)")
+        else:
+            self.move_since = None
+        # 주차
         strafing = msg.linear.y < -STRAFE_MIN_Y          # 오른쪽 옆이동 (음수 = 오른쪽)
         if not strafing:
             self.strafe_since = None
@@ -146,30 +161,30 @@ class StatusNode(Node):
             self.on_start("출발 버튼")
 
     def on_start(self, why):
-        # 출발: 처음 상태로 돌리고 출발 멜로디를 한 번 울린다
+        # 출발 버튼: 처음 상태로만 돌린다. 출발 멜로디는 차가 실제로 움직일 때 (on_cmd_vel)
         now = time.monotonic()
         if self.last_start is not None and now - self.last_start < START_COOLDOWN_SEC:
             return                       # 같은 버튼 누름이 두 길로 들어온 것 → 무시
         self.last_start = now
         self.reset(why)
-        self.once("start", self.start_melody, f"출발 ({why})")
 
     def reset(self, why):
         # 새 주행 시작: 이번 주행에서 울린 기록을 지운다
         if self.done:
-            self.get_logger().info(f"초기화 ({why}) → 새 주행에서 다시 소리를 냅니다")
+            self.get_logger().info(f"초기화 ({why}) → 차가 움직이면 출발 멜로디")
         self.done.clear()
         self.strafe_since = None
+        self.move_since = None
 
     # ----- 소리 -----
     def load_song(self, name, default, bpm):
         # 글자 멜로디를 읽는다. 잘못 적었으면 빨간 경고 후 기본 멜로디 (LED·주행 launch가 같이 꺼지지 않게)
         text = self.declare_parameter(name, default).value
         try:
-            return parse(text, bpm)
+            return parse(text, bpm, GAP)
         except ValueError as e:
             self.get_logger().error(f"{name} 멜로디 오류: {e} → 기본 멜로디를 씁니다")
-            return parse(default, bpm)
+            return parse(default, bpm, GAP)
 
     def once(self, key, melody, why):
         # 주행 한 번에 같은 소리는 한 번만
@@ -188,13 +203,17 @@ class StatusNode(Node):
         self.buzzer_pub.publish(BuzzerState(freq=freq, on_time=sec, off_time=GAP, repeat=1))
 
     def update(self):
-        # 0.05초마다: 울릴 음이 있으면 하나씩 차례로 보냄
+        # 0.01초마다: 울릴 음이 있으면 하나씩 차례로 보냄
         now = time.monotonic()
         if self.notes and now >= self.next_note_time:
-            freq, sec = self.notes.pop(0)
+            freq, on, slot = self.notes.pop(0)
             if freq > 0:                 # 쉼(높이 0)은 아무것도 안 보내고 기다리기만
-                self.buzz(freq, sec)     # (높이 0을 보내면 소리가 안 멈춤, 11-16 실기)
-            self.next_note_time = now + sec + GAP      # 앞 음이 끝나고 쉰 뒤 다음 음
+                self.buzz(freq, on)      # (높이 0을 보내면 소리가 안 멈춤, 11-16 실기)
+            # 다음 음 시각 = 이번 음 "예정" 시각 + 음 길이 (늦게 확인한 만큼 밀리지 않게)
+            start = self.next_note_time if self.next_note_time > 0 else now
+            if now - start > 0.1:        # 너무 늦었으면(컴퓨터가 바빴음) 지금 기준으로 다시 맞춤
+                start = now
+            self.next_note_time = start + slot
 
     def check_board(self):
         # 1초마다: 부저 명령을 받아 줄 보드 노드가 있는지 확인
