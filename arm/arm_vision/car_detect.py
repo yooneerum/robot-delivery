@@ -69,17 +69,31 @@ CONFIRM_SEC = 0.3          # "자동차 같음"이 이 시간(초) 동안 계속
                            # 너무 길면 자동차가 그만큼 더 지나가서 멈춤 → C의 APPROACH 속도와 맞춰 조정  # TODO: 실기 확인 필요
 BG_UPDATE_RATE = 0.02      # 자동차가 없을 때 기준 사진을 새 사진 쪽으로 얼마나 섞을지 (조명 변화 따라가기)
 BG_UPDATE_MAX_RATIO = 0.03 # 달라진 비율이 이보다 작을 때만 섞음 (자동차가 들어오는 중 5~25%일 때 섞으면 자동차가 빈 도로에 묻힘)
-CAR_ROI = (0.0, 0.0, 1.0, 0.65)  # 감지 영역 (왼쪽, 위, 오른쪽, 아래 비율). 자동차가 지나가는 도로 부분만
-                           # 2026-11-10 실기: 화면 아래 35%(팔 쪽 바닥 끝·집게)가 그림자/흔들림으로 가로 띠처럼 바뀌어
-                           # 앞쪽 끝이 0px로 나옴 → 아래쪽을 뺌. 자동차는 화면 위쪽 절반으로 지나감  # TODO: 대회장 자리에서 확인
+CAR_ROI = (0.0, 0.32, 1.0, 1.0)  # 감지 영역 (왼쪽, 위, 오른쪽, 아래 비율). 자동차가 지나가는 도로 부분만
+                           # 2026-11-17 새 대기 자세(#121): 위쪽 0~0.3 은 초록 바닥·경계선(자동차 안 지나감),
+                           #   자동차는 대부분 0.65 아래로 지나감 → 위를 0.32 로 내리고 아래를 1.0 까지 넓힘
+                           #   그 대신 아래쪽 그리퍼는 CAR_IGNORE_BOX 로 뺀다. 예전 자세 값: (0.0, 0.0, 1.0, 0.65)
+                           # TODO: 실기 확인 필요 (자동차 지나갈 때 car-like 값 보고 CAR_SHAPE_RATIO·MAX 다시 정하기)
+
+# 그리퍼 빼기 (2026-11-17 추가, #121): 카메라가 그리퍼에 달려 있어 그리퍼가 화면 왼쪽 아래 늘 같은 자리에 보인다.
+#   그리퍼는 회색이라 그림자·밝기로 '바뀜'이 잡히면 자동차 모습으로 세지고, 왼쪽 끝(약 156px)이
+#   도착 구간(STOP_LINE_MIN_X~STOP_LINE_X) 안이라 자동차 없이 도착으로 볼 수 있다 → 이 네모 안의 '바뀜'은 지운다.
+#   잰 값: 새 대기 자세 빈 도로 화면에서 그리퍼 약 x 94~274px, y 339~480px → 조금 넉넉히
+#   (A의 BASKET_IGNORE_BOX (0.15, 0.75, 0.50, 1.0) 와 비슷한 자리지만 그리퍼 윗부분이 0.75 위로 나와 있어 위를 0.66 으로)
+#   None 이면 끔 (예전과 같음)
+CAR_IGNORE_BOX = (0.13, 0.66, 0.47, 1.0)   # (왼쪽, 위, 오른쪽, 아래 비율)  # TODO: 실기 확인 필요
 
 # ===== 밝기 보정 (2026-11-16 추가): 카메라 자동 밝기 때문에 바닥 전체가 '달라짐'으로 보이는 문제 =====
 # 실기: 검은 자동차가 화면에 크게 들어오면 카메라가 스스로 화면 전체를 밝게 찍는다 → 자동차 없는 바닥·집게까지
 #       기준 사진과 달라져 '전체 변화 84%, 앞쪽 끝 0px'. (자동차 그림자 속 바닥만 우연히 원래 밝기와 같아져 안 바뀜)
-# 방법: 자동차가 지나가지 않는 화면 아래쪽(BRIGHT_REF_ROI, 집게·팔 쪽 바닥)의 밝기를 기준 사진과 비교해서
+# 방법: 자동차가 지나가지 않는 곳(BRIGHT_REF_ROI)의 밝기를 기준 사진과 비교해서
 #       그 비율만큼 지금 사진 전체 밝기를 되돌린 뒤 비교한다. 색 인식(공 색)은 안 건드린다 (car_detect 안에서만).
 BRIGHT_FIX = True                       # False면 예전과 똑같이 (보정 안 함)
-BRIGHT_REF_ROI = (0.0, 0.65, 1.0, 1.0)  # 밝기 기준 영역 (왼쪽, 위, 오른쪽, 아래 비율) = CAR_ROI 아래쪽  # TODO: 대회장 자리에서 확인
+BRIGHT_REF_ROI = (0.0, 0.05, 0.7, 0.22) # 밝기 기준 영역 (왼쪽, 위, 오른쪽, 아래 비율) = 화면 위 초록 바닥 (자동차 안 지나감)
+                                        # 2026-11-17 새 대기 자세(#121): 예전 기준(화면 아래 35%)으로 자동차가 지나가서
+                                        #   자동차가 들어오면 보정 배율이 x1.23 → x1.41 로 흔들림 → 초록 바닥으로 옮김
+                                        #   오른쪽 0.7 까지만: 그 오른쪽은 경계선이 꺾이고 위쪽에 검은 물건이 보임
+                                        #   예전 자세 값: (0.0, 0.65, 1.0, 1.0)  # TODO: 실기 확인 필요
 BRIGHT_GAIN_MIN = 0.6                   # 보정 배율 한계: 이 밖이면 이상한 상황(손·그림자로 기준 영역이 가려짐 등)이라 한계까지만
 BRIGHT_GAIN_MAX = 1.6
 
@@ -200,6 +214,15 @@ def roi_slice(shape):
     h, w = shape[:2]
     left, top, right, bottom = CAR_ROI
     return slice(int(top * h), int(bottom * h)), slice(int(left * w), int(right * w))
+
+
+def ignore_rect(shape):
+    """CAR_IGNORE_BOX(그리퍼 빼기) 비율을 픽셀 (x1, y1, x2, y2)로. 끄면 None."""
+    if CAR_IGNORE_BOX is None:
+        return None
+    h, w = shape[:2]
+    left, top, right, bottom = CAR_IGNORE_BOX
+    return int(left * w), int(top * h), int(right * w), int(bottom * h)
 
 
 def find_ball(frame, changed_mask=None, report=None):
@@ -343,6 +366,10 @@ class CarDetector:
         gray = self._gray(frame)
         diff = cv2.absdiff(gray, self.background)
         mask = (diff > DIFF_THRESHOLD).astype(np.uint8) * 255
+        box = ignore_rect(mask.shape)
+        if box is not None:                       # 그리퍼 자리의 '바뀜'은 지움 (자동차로도, 전체 변화로도 안 셈)
+            x1, y1, x2, y2 = box
+            mask[y1:y2, x1:x2] = 0
         ys, xs = roi_slice(mask.shape)
         area = mask[ys, xs]
         return cv2.countNonZero(area) / area.size, mask
@@ -551,6 +578,9 @@ def draw_changes(frame, mask, ball=None):
     out[mask > 0] = (0.5 * out[mask > 0] + 0.5 * np.array([0, 0, 255])).astype(np.uint8)
     ys, xs = roi_slice(out.shape)
     cv2.rectangle(out, (xs.start, ys.start), (xs.stop - 1, ys.stop - 1), (0, 255, 255), 2)
+    box = ignore_rect(out.shape)
+    if box is not None:                                      # 그리퍼 빼기 = 주황 네모 (이 안은 안 봄)
+        cv2.rectangle(out, (box[0], box[1]), (box[2] - 1, box[3] - 1), (0, 128, 255), 2)
     if ball is not None:
         _, x, y, r = ball
         cv2.circle(out, (x, y), r, (0, 255, 0), 3)           # 반쪽 공 = 초록 동그라미
