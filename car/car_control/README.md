@@ -51,10 +51,12 @@ cd ~/docker/shared/team_ws/src/robot-delivery && git pull
 cd /shared/team_ws && colcon build --symlink-install --packages-select car_control car_comm
 source install/setup.zsh
 ~/.stop_ros.sh
-ros2 launch car_control car_control.launch.py signs:=true video:=true led:=true
+ros2 launch car_control car_control.launch.py            # 카메라 화면도 보려면 끝에 video:=true
 ```
 
-- `led:=true` → D 의 `car_comm.launch.py`(`led_node`)를 같이 켠다. 코드는 D 폴더 그대로이고 여기서는 켜기만 한다. 기본값 `false`면 `car_comm` 없이도 동작한다.
+- 2026-11-17 부터 `signs`·`onnx`·`led`·`status` 기본 켜짐 → 인자 없이 실행하면 예전 `signs:=true onnx:=true led:=true status:=true` 와 같다. 끄려면 각각 `:=false`.
+- `video` 는 기본 꺼짐 (경기 때는 끔, 결과 영상 그리기·압축 CPU). 노트북으로 화면을 보려면 `video:=true`.
+- `led` → D 의 `car_comm.launch.py`(`led_node`·부저)를 같이 켠다. 코드는 D 폴더 그대로이고 여기서는 켜기만 한다. `car_comm` 을 빌드하지 않은 환경에서는 `led:=false`.
 
 ## 조종 기록 (기준값 정하기용)
 
