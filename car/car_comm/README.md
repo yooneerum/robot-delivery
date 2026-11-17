@@ -140,6 +140,7 @@ python3 $H/led_gpio_server.py --color 255 200 0   # 초록빛이면 가운데 �
 
 | 언제 | 듣는 신호 | 소리 |
 |---|---|---|
+| 출발 버튼 누름 | 확장보드 KEY1 또는 `/start_switch` (3초 안 두 번째는 무시) | 출발 멜로디 (11-17 성완 악보, 빠르기 135, 약 9초. 16분음표는 0.2초로 늘어남) |
 | 로봇팔과 통신됨 | `/arm/stop_request` | 딩-동 (솔-높은 도) |
 | 공을 잘 받음 | `/arm/load_result` = `success` | 레이싱 출발 신호 "삐 삐 삐 삐이잉!" |
 | 주차하는 중 | `/controller/cmd_vel` 오른쪽 옆이동 0.3초 이상 (C의 PARK_STRAFE). 놓치면 `/led_cmd PARKED` 때 | 우리 팀 레이싱 멜로디 "로봇 배송 레이스" (11-16 새로 만든 곡, 약 6초) |
@@ -169,8 +170,8 @@ python3 $H/led_gpio_server.py --color 255 200 0   # 초록빛이면 가운데 �
 - 저작권 있는 곡을 적어 넣으면 팀 안에서만 즐기고, 발표 영상·공개 자료에는 넣지 않기
 
 ```bash
-ros2 run car_comm song_test park                          # 우리 팀 주차 멜로디 듣기 (arm / loaded / park)
-ros2 run car_comm song_test "도4 미4 솔4 도^2"             # 아무 멜로디나 들어 보기
+ros2 run car_comm song_test start                         # 출발 멜로디 듣기 (빠르기 135)
+ros2 run car_comm song_test park                          # 우리 팀 주차 멜로디 듣기 (start / arm / loaded / park)ros2 run car_comm song_test "도4 미4 솔4 도^2"             # 아무 멜로디나 들어 보기
 ros2 run car_comm song_test "도4 미4 솔4 도^2" 90          # 빠르기 90으로
 ros2 run car_comm status_node --ros-args -p park_song:="도4 미4 솔2"   # 코드 안 고치고 바꿔 실행
 ```

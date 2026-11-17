@@ -61,12 +61,14 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--ros-args")]
     if not args:
         print('사용법: ros2 run car_comm song_test "도4 미4 솔4 도^2" [빠르기 BPM, 기본 120]')
-        print("우리 팀 기본 멜로디 이름으로도 됨: arm / loaded / park")
+        print("우리 팀 기본 멜로디 이름으로도 됨: start / arm / loaded / park")
         return
     from car_comm import status_node as sn          # 팀 기본 멜로디 가져오기
-    songs = {"arm": sn.ARM_SONG, "loaded": sn.LOADED_SONG, "park": sn.PARK_SONG}
+    songs = {"start": sn.START_SONG, "arm": sn.ARM_SONG,
+             "loaded": sn.LOADED_SONG, "park": sn.PARK_SONG}
     text = songs.get(args[0], args[0])
-    bpm = float(args[1]) if len(args) > 1 else (sn.BPM if args[0] in songs else 120)
+    song_bpm = sn.START_BPM if args[0] == "start" else sn.BPM   # 출발 멜로디만 빠르기 135
+    bpm = float(args[1]) if len(args) > 1 else (song_bpm if args[0] in songs else 120)
     notes = parse(text, bpm)                        # 틀리면 여기서 바로 알려 줌
     print(f"{len(notes)}개 음, 약 {length_sec(notes, sn.GAP):.1f}초: {text}")
 

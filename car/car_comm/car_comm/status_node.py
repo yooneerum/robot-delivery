@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # 확장보드 부저로 상차·주차 상태를 소리로 알려 주기 (D 성완)
+# - 출발 버튼을 눌렀을 때 → 출발 멜로디 (주행 한 번에 한 번)
 # - 로봇팔이 "멈춰" 요청을 보내 통신이 됐을 때 → "딩-동"
 # - 공을 잘 받았을 때 (/arm/load_result "success") → 레이싱 출발 신호 "삐 삐 삐 삐이잉!"
 # - 주차할 때 (옆으로 미끄러지는 주차 동작이 시작되면) → 우리 팀 레이싱 멜로디
@@ -36,6 +37,8 @@ BUTTON_TOPIC = "/ros_robot_controller/button"
 START_BUTTON_ID = 1             # KEY1
 BUTTON_PRESSED_STATE = 1
 BUTTON_IGNORE_SEC = 2.0         # 켜진 직후 보드가 보내는 버튼 메시지는 무시
+# 버튼 하나를 누르면 버튼 메시지와 /start_switch가 둘 다 올 수 있음 → 이 시간 안의 두 번째는 무시
+START_COOLDOWN_SEC = 3.0        # TODO: 실기 확인 필요
 
 # 주차 동작 알아보기: C의 drive_node는 주차할 때만 오른쪽 옆으로 이동한다 (PARK_STRAFE, linear.y 음수)
 # 옆이동이 이 시간 이상 이어지면 "주차 중"으로 본다 (잠깐 흔들리는 명령은 무시)
@@ -47,6 +50,14 @@ STRAFE_HOLD_SEC = 0.3           # TODO: 실기 확인 필요 (주차 때 실제�
 # 또는 실행할 때 바꾸기: ros2 run car_comm status_node --ros-args -p park_song:="도4 미4 솔2"
 BPM = 150                       # 빠르기 (4분음표 = 0.4초, 8분음표 = 0.2초 = 부저가 울리는 가장 짧은 길이)
 
+# 출발 버튼: 출발 멜로디 (11-17 성완이 준 악보, 4/4박자, 빠르기 135, 약 9초)
+# 악보보다 한 옥타브 위로 적음 (작은 부저에서 더 또렷함). 악보 그대로 낮게: 음마다 _ 붙이기
+# 16분음표(0.11초)는 부저가 못 내서 0.2초로 늘어남 → 그 부분은 조금 느리게 들림
+START_BPM = 135
+START_SONG = ("솔4 쉼8 미8 솔4 쉼8 미8 "            # 1마디
+              "라8 솔8 파8 미8 파8 솔4 미16 파16 "  # 2마디
+              "솔4 쉼8 미8 솔4 쉼8 미8 "            # 3마디
+              "파16 미16 파16 미16 레8 시_8 도2")   # 4마디
 # 로봇팔 통신: "딩-동"
 ARM_SONG = "솔8 도^4"
 # 공 받음 → 다시 출발: 레이싱 출발 신호 "삐 삐 삐 삐이잉!"
@@ -70,6 +81,8 @@ class StatusNode(Node):
         self.buzzer_pub = self.create_publisher(BuzzerState, BUZZER_TOPIC, 5)
         # 멜로디 글자 → 음 목록 (실행할 때 -p park_song:="..." 로 바꿀 수 있음)
         bpm = float(self.declare_parameter("bpm", BPM).value)
+        start_bpm = float(self.declare_parameter("start_bpm", START_BPM).value)
+        self.start_melody = self.load_song("start_song", START_SONG, start_bpm)  # 빈 글자("")면 소리 없음
         self.arm_melody = self.load_song("arm_song", ARM_SONG, bpm)
         self.loaded_melody = self.load_song("loaded_song", LOADED_SONG, bpm)
         self.park_melody = self.load_song("park_song", PARK_SONG, bpm)
@@ -83,17 +96,18 @@ class StatusNode(Node):
         self.create_subscription(String, T['TOPIC_LED_CMD'], self.on_led_cmd, 10)
         # 출발 스위치(확장보드 버튼 또는 /start_switch) → 초기화
         self.create_subscription(ButtonState, BUTTON_TOPIC, self.on_button, 10)
-        self.create_subscription(Empty, T['TOPIC_START_SWITCH'], lambda _: self.reset("출발 스위치"), 10)
+        self.create_subscription(Empty, T['TOPIC_START_SWITCH'], lambda _: self.on_start("출발 스위치"), 10)
 
         self.done = set()               # 이번 주행에서 이미 울린 소리 ("arm", "loaded", "park")
         self.strafe_since = None        # 옆이동이 시작된 시각
         self.notes = []                 # 앞으로 울릴 음 [(높이, 길이), ...]
         self.next_note_time = 0.0
         self.start_time = time.monotonic()
+        self.last_start = None          # 마지막으로 출발 버튼을 받은 시각
         self.board_ok = None            # 보드 노드 연결 상태 (바뀔 때만 알림)
         self.create_timer(0.05, self.update)
         self.create_timer(1.0, self.check_board)
-        self.get_logger().info("부저 상태 알림 시작: 로봇팔 통신 / 공 받음 / 주차")
+        self.get_logger().info("부저 상태 알림 시작: 출발 / 로봇팔 통신 / 공 받음 / 주차")
 
     # ----- 상차 -----
     def on_stop_request(self, _msg):
@@ -129,7 +143,16 @@ class StatusNode(Node):
         if time.monotonic() - self.start_time < BUTTON_IGNORE_SEC:
             return                       # 켜진 직후 보드 초기 메시지
         if msg.id == START_BUTTON_ID and msg.state == BUTTON_PRESSED_STATE:
-            self.reset("출발 버튼")
+            self.on_start("출발 버튼")
+
+    def on_start(self, why):
+        # 출발: 처음 상태로 돌리고 출발 멜로디를 한 번 울린다
+        now = time.monotonic()
+        if self.last_start is not None and now - self.last_start < START_COOLDOWN_SEC:
+            return                       # 같은 버튼 누름이 두 길로 들어온 것 → 무시
+        self.last_start = now
+        self.reset(why)
+        self.once("start", self.start_melody, f"출발 ({why})")
 
     def reset(self, why):
         # 새 주행 시작: 이번 주행에서 울린 기록을 지운다
