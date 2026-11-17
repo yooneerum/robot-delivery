@@ -11,6 +11,7 @@
 #   "both"  = 둘 다
 
 import json
+import signal                                         # 종료 신호(Ctrl+C, kill)를 받으려고 사용
 import socket
 import time
 
@@ -186,15 +187,31 @@ def main():
     # Ctrl+C를 ROS가 아니라 우리가 직접 받아서, 꺼지기 전에 LED를 끌 수 있게 한다
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = LedMotionNode()
+
+    # 11-17 11:14 주행: Ctrl+C 뒤 LED는 꺼졌지만(서버 기록 확인) 프로그램이 5초 넘게 안 끝나 강제 종료됨.
+    # 예전에는 신호가 오면 "KeyboardInterrupt"가 ROS 처리 도중 아무 곳에서나 튀어나와 뒷정리가 걸릴 수 있었다.
+    # → 신호는 "그만" 표시만 남기고, 반복문이 0.1초마다 표시를 보고 스스로 빠져나와 차례대로 정리한다.
+    stop = {"why": None}                            # 받은 종료 신호 이름 (없으면 None)
+
+    def on_signal(signum, frame):
+        stop["why"] = signal.Signals(signum).name   # 예: "SIGINT". 두 번 와도 표시만 다시 남김
+
+    signal.signal(signal.SIGINT, on_signal)         # Ctrl+C, ros2 launch 종료
+    signal.signal(signal.SIGTERM, on_signal)        # kill, launch가 5초 뒤 보내는 강제 종료
+
     try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
+        while stop["why"] is None and rclpy.ok():
+            rclpy.spin_once(node, timeout_sec=0.1)  # 0.1초씩만 일하고 "그만" 표시 확인
     finally:
+        node.get_logger().info(f"종료 신호 {stop['why']} → LED 끄고 끝냄")
         node.all_off()              # 종료할 때 LED 끄기 (CLAUDE.md 11-4 안전 종료)
         time.sleep(0.2)             # 끄는 메시지가 나갈 시간
-        node.destroy_node()
-        rclpy.shutdown()
+        try:                        # 뒷정리에서 문제가 나도 프로그램은 끝나게
+            node.destroy_node()
+            if rclpy.ok():
+                rclpy.shutdown()
+        except Exception as e:
+            print(f"[led_node] 뒷정리 중 오류 (무시하고 종료): {e}")
 
 
 if __name__ == "__main__":
