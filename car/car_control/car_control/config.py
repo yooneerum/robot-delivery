@@ -642,7 +642,9 @@ ARROW_MANEUVER_AFTER_LOAD = True
 #   (상차 자리에서 서 있다 출발이라 속도 단계와 상관없음. 상차 정지 자리가 달라지면 같이 달라짐)
 # 2026-11-17 ONNX 첫 주행 (사용자): 아직 10cm 늦게 돎 (선은 안 놓치고 잘 찾아감) → 0.90 → 0.80
 # 2026-11-17 ONNX 2번째 주행 (사용자): 이번엔 5cm 일찍 돌아 왼쪽 황색선을 놓침 → 0.80 → 0.85
-ARROW_LEAD_AFTER_LOAD_M = 0.85
+# 2026-11-17 11:14 주행 (카메라 각도 되돌린 뒤, 상차 0.4, 사용자): 0.85 로 5cm 너무 가서 길 잃음 → 0.80.
+#   그 주행의 상차 중 화살표 b0 = 0.804 → 아래 ARROW_AFTER_LOAD_REF_B 로 넣어 보정을 켬 (이제 0.80 은 'b0 0.804 일 때' 직진 거리)
+ARROW_LEAD_AFTER_LOAD_M = 0.80
 # 2026-11-17 (사용자 제안): 상차 자리 기준 고정 거리 대신 바닥 우회전 표시 기준으로.
 #   상차 중(서 있음) 보이는 turn_right 상자 아래 끝 b 를 출발 직전 ARROW_AFTER_LOAD_BOX_SEC 동안 모아 중간값 b0 를 냄
 #   → 직진 = ARROW_LEAD_AFTER_LOAD_M − (b0 − ARROW_AFTER_LOAD_REF_B) ÷ ARROW_B_PER_M
@@ -651,7 +653,7 @@ ARROW_LEAD_AFTER_LOAD_M = 0.85
 #     ('[상차 뒤 화살표] … b0=' 줄). TODO: 실기 확인 — 로그에서 b0 를 읽어 넣기
 #   상자가 없거나, 너무 아래(ARROW_AFTER_LOAD_MAX_B 넘음 = 화면 아래 끝에 잘림)면 보정 없이 0.85
 ARROW_AFTER_LOAD_BY_BOX = True
-ARROW_AFTER_LOAD_REF_B = None
+ARROW_AFTER_LOAD_REF_B = 0.804     # 2026-11-17 11:14 주행 b0 (상자 10개, h 0.221). 카메라 각도를 바꾸면 다시 재야 함
 ARROW_B_PER_M = 0.27               # 바닥 위 상자 b 가 1m 다가갈 때 커지는 양 (횡단보도 어림값 CROSSWALK_B_PER_M 과 같은 바닥). TODO: 실측
 ARROW_AFTER_LOAD_BOX_SEC = 2.0
 ARROW_AFTER_LOAD_MIN_SCORE = 0.5
