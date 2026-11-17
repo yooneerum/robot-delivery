@@ -743,7 +743,9 @@ class Arm:
         self.go_shifted(color, ball_shift, color, slow, precise=True,       # 집는 자리: 정밀
                         sag=cfg.SAG_FIX_AT_PICK)
         self.grip(cfg.GRIPPER_CLOSE)
-        self.go_shifted(f"above_{color}", ball_shift, color, carry, precise=False)   # 공을 들고 들어 올리기
+        # 공을 들고 들어 올리기: 거의 다 올라오면(LIFT_BLEND_TOLERANCE_DEG) 멈추지 않고 바구니 쪽으로 이어 간다 (#105)
+        self.go_shifted(f"above_{color}", ball_shift, color, carry, precise=False,
+                        tolerance=cfg.LIFT_BLEND_TOLERANCE_DEG)
 
         # 들어 올린 뒤 공이 있는지 확인: 헛잡았으면 바구니에 가지 않는다 (시간 절약)
         if not self.holding_ball(color, seen_before):
