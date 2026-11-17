@@ -78,7 +78,7 @@ ros2 launch car_control car_control.launch.py video:=true
 | 코너에서 자주 멈춤 (`차선 놓침` 로그) | `LANE_MAX_JUMP_PX` ↑, `LANE_LOST_TURN_SEC` ↑ |
 | 다른 노란 선으로 끌려감 | `LANE_MAX_JUMP_PX` ↓ |
 | 차가 선에 너무 붙음 / 너무 떨어짐 | `LANE_SETPOINT_X` |
-| 속도 단계 올리기·내리기 | `SPEED_STAGE` (0~3) |
+| 속도 단계 올리기·내리기 | `SPEED_STAGE` (0~5) |
 | 정해진 동작이 덜/더 감·돎 (전부 비슷하게) | `ODOM_LINEAR_SCALE`·`ODOM_ANGULAR_SCALE` (실제 ÷ 로그 값) |
 | 출발·정지 때 바퀴가 미끄러짐 / 굼뜸 | `ACCEL_LINEAR`·`DECEL_LINEAR` ↓ / ↑ |
 | 빠른 단계에서 횡단보도를 지나침 | `CROSSWALK_STOP_B_REF` ↓ (또는 `CROSSWALK_B_PER_M` ↑) |
@@ -216,6 +216,11 @@ ros2 launch car_control car_control.launch.py video:=true
 - 주행 중 노란 선 놓쳐 27초 넘게 정지, Ctrl+C 뒤에도 차가 안 멈춤 (launch 'user interrupted' 뒤 drive_node 가 4초 넘게 주행)
 - 차선 놓침 되찾기 `LOST_*`: 유예 뒤 왔던 길로 0.20m 뒤로 → 마지막 선 쪽으로 제자리 30° → 정지, 0.5m 안 재발 2번 넘으면 정지 (사용자 요청, 실기 미시험)
 - 종료 안전장치: SIGTERM 에도 정지 명령, 정지 중 두 번째 신호 무시, 신호 받음 출력, launch(부모) 사라지면 정지·종료. 진짜 원인은 미확인 (실기 미시험)
+- 5단계 (`feature/C-stage5`): 직선 0.7·감속 구간 0.6·상차 0.45, 주차·정해진 동작 0.5. 미리 감속 b 횡단보도 0.514·화살표 0.435, 횡단보도 정지 b 0.556, 화살표 직진 0.6 에서 0.49m (ONNX 늦음 0.5초 어림) (사용자 결정, 실기 미시험)
+- 15:49 5단계 주행: 안정적, 3번째 바닥 우회전 벽 충돌 = 로봇팔 꺼져 상차 구간 모드(목표 125)가 끝까지 남아 왼쪽 선 따라 꺾음 → 상차 없이 바닥 우회전까지 오면 상차 구간 끝 (`LOAD_ZONE_END_AT_ARROW`, 실기 미시험)
+- `4b2a9e4` 5단계 주행 (로봇팔 켬): 아주 좋음 ✅. 바닥 우회전 섬 아슬아슬 → `ARROW_LEAD_M` 0.89, `ARROW_LEAD_AFTER_LOAD_M` 0.68 (3cm 더, 실기 미시험)
+- 16:54 5단계 주행 (`d2cf016`): 세 번째 횡단보도 직진 표지판(0.15m) 뒤 갑자기 우회전 → 길 잃음 = 동작 끝에 왼쪽 선이 없어 오른쪽 초록 섬 테두리(x≈600)를 잡음 → 직진 동작 뒤 2초 동안 왼쪽 선만(`AFTER_STRAIGHT_STRICT_FRAMES`), 0.6m 까지 선 없으면 직진(`AFTER_STRAIGHT_BLIND_M`) (실기 미시험)
+- `f05f2cd` 주행 뒤 (사용자): 횡단보도 5cm 일찍 → `CROSSWALK_STOP_B_TRIM` −0.052 (b 0.556 → 0.542), 주차 옆이동 3cm 더 → `PARK_STRAFE_MAX_M`·`PARK_STRAFE_M` 0.46 (지난 주행은 표지판 x 가 아니라 상한 0.43m 에서 멈춤) (실기 미시험)
 - PR #116 (dev 합쳐짐): launch 기본값 부저 `status` true (성완님 시험으로 멈춤 원인 아님 확인, 끄려면 `status:=false`)
 - `feature/C-onnx-default` (PR #128): launch 기본값 `onnx` true (PR #116 에 넣으려다 push 전에 합쳐져 따로 올림), 이어서 `signs`·`led` 도 true (사용자, `video` 는 기본 꺼짐 유지) → 인자 없이 `ros2 launch car_control car_control.launch.py` 로 주행, 화면을 보려면 `video:=true`. 끄려면 각각 `:=false`
 
