@@ -218,7 +218,8 @@ class DriveNode(Node):
         #   상차 구간(왼쪽 선 가까이 목표 125, 0.45)으로 달려 3번째 바닥 우회전 교차로에서 왼쪽 선을 따라 표지판 쪽으로 꺾음
         #   → 화살표가 화면 오른쪽 밖으로 나가 /car/arrow 가 안 옴 → 벽 충돌. 상차 구간 안에서 바닥 화살표를 돌면 구간 끝으로 봄
         self.load_zone_passed = False
-        self.arrow_led_off_odom = None    # 바닥 화살표 점멸 중이면 끌 거리(odom_m), 아니면 None
+        self.after_straight_until_m = -1.0  # 직진 표지판 동작 뒤 왼쪽 선 없으면 이 거리(odom_m)까지 직진 (AFTER_STRAIGHT_*)
+        self.arrow_led_off_odom = None   # 바닥 화살표 점멸 중이면 끌 거리(odom_m), 아니면 None
         self.arrow_pending = None         # (받은 시각, 'RIGHT'|'LEFT') 상차 중 받은 바닥 화살표 (출발할 때 적용)
         self.cw_near_only_max = None      # 다가가기 중 본 가장 가까운 횡단보도 b (CROSSWALK_NEAR_ONLY_STOP)
         self.load_arrow_bs = []           # 상차 중 본 turn_right 상자 (시각, b) — 상차 뒤 직진 거리 보정 (2026-11-17)
@@ -1517,6 +1518,12 @@ class DriveNode(Node):
             self.after_arrow_until = now + C.AFTER_ARROW_STRICT_FRAMES / 15.0
             self.after_arrow_spin_start = None
             self.get_logger().info(f'바닥 우회전 끝 → {C.AFTER_ARROW_STRICT_FRAMES}프레임 동안 화면 왼쪽 노란 선만 잡음')
+        elif self.maneuver_kind == 'STRAIGHT' and C.AFTER_STRAIGHT_STRICT_FRAMES > 0:
+            # 2026-11-17 16:54: 직진 동작 끝 = 횡단보도 위라 왼쪽 선이 없고 오른쪽 초록 섬 테두리만 보여 그 선을 잡고 우회전함
+            self.lane.reset(strict_frames=C.AFTER_STRAIGHT_STRICT_FRAMES)
+            self.after_straight_until_m = self.odom_m + C.AFTER_STRAIGHT_BLIND_M
+            self.get_logger().info(f'직진 표지판 끝 → {C.AFTER_STRAIGHT_STRICT_FRAMES}프레임 동안 화면 왼쪽 노란 선만 잡음, '
+                                   f'{C.AFTER_STRAIGHT_BLIND_M:.2f}m 까지 선 없으면 직진')
         else:
             self.lane.reset()
         self.turn_right_count = 0
@@ -1619,6 +1626,14 @@ class DriveNode(Node):
                     t = Twist()
                     t.angular.z = -abs(C.AFTER_ARROW_SPIN_ANGULAR)
                     return t
+            if self.odom_m < self.after_straight_until_m:
+                # 직진 표지판 뒤 교차로 안: 왼쪽 선이 아직 안 보임 (오른쪽 선은 일부러 안 잡음) → 서거나 뒤로 가지 않고 직진
+                self.get_logger().warn('직진 표지판 뒤 왼쪽 선 아직 없음 → 직진', throttle_duration_sec=1.0)
+                self.last_lane_time = now          # 교차로를 다 지난 뒤부터 차선 놓침 유예를 셈
+                self.last_lane_m = self.odom_m
+                t = Twist()
+                t.linear.x = self.lane_speed()
+                return t
             if no_left:
                 # 우회전 뒤 갈림길 앞: 왼쪽 선이 끊겨 있으므로 서지 않고 직진 (AFTER_RIGHT_NO_LEFT_M 안에서만)
                 self.get_logger().warn('우회전 뒤 차선 놓침 → 직진', throttle_duration_sec=1.0)
