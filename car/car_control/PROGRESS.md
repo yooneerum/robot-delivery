@@ -126,6 +126,8 @@ dev(빵판 LED PR #58, 로봇팔 PR #59) 를 이 브랜치에 합침 (`56ede30`)
 
 2026-11-17 **부저 다시 기본 켜짐 (`feature/C-buzzer-on`, 성완님 요청)**: 11-16 'DRIVE 인데 안 움직임' 때문에 꺼 두었던 `status` 기본값 `false` → `true`. 11-17 성완님 시험과 부저 켠 주행들(12:28 등)로 부저가 원인이 아님을 확인. `led:=true` 일 때만 적용, 끄려면 `status:=false`. 출발 멜로디는 성완님 PR #114(dev 합쳐짐)에 있음 (주행 영향 없음, 소리만).
 
+2026-11-17 **ONNX 기본 켜짐 (`feature/C-onnx-default`, 사용자 요청. PR #116 이 이 커밋 push 전에 합쳐져 따로 올림)**: launch `onnx` 기본값 `false` → `true`. 11-17 ONNX 로 여러 번 완주(12:28 등)해서 이제 `signs:=true` 만 붙여도 ONNX. `.pt` 로 되돌리기는 `onnx:=false` (`model:=`·`img_size:=` 를 쓰려면 함께). Pi 에 `/shared/b_quant/rf4_416_dyn.onnx` 와 yolo_detect `model_ext` 패치가 있어야 함.
+
 ---
 
 ## 1. 환경

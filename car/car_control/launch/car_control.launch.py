@@ -21,11 +21,12 @@
      → Pi config/ 에 traffic_signs_d_rf4.pt 가 있으면 model:=traffic_signs_d_rf4, 없으면 d_rf3. TODO: 실기 확인 필요)
   원본 모델: model:=traffic_signs_640s_7_0 img_size:=640
   ONNX (2026-11-17, 태연님 이슈 #100: Pi 노드 초당 약 7.8 → 25장, mAP50 0.980 같음):
-    ros2 launch car_control car_control.launch.py signs:=true onnx:=true
+    11-17 부터 기본 켜짐 (onnx 기본값 true, ONNX 로 12:28 등 완주). signs:=true 만 붙이면 ONNX
+    .pt 로 되돌리기: ... signs:=true onnx:=false  (위의 model:=·img_size:= 를 쓰려면 onnx:=false 도 함께)
     → model 을 Pi 컨테이너 /shared/b_quant/rf4_416_dyn, model_ext 를 .onnx 로 바꿔 넘김 (model:=·model_ext:= 보다 우선)
     노드는 config/<model><model_ext> 에서 찾으므로 config 폴더에서 위로 올라가는 상대 경로로 가리킴 (태연님 방법 그대로)
-    사진 크기 자유판(_dyn)이어야 함 (416 고정판은 노드가 416×320 으로 넣어 오류). 주행은 미시험
-    직접 고르기: model:=<이름> model_ext:=.onnx (기본 model_ext 는 .pt = 지금 방식)
+    사진 크기 자유판(_dyn)이어야 함 (416 고정판은 노드가 416×320 으로 넣어 오류)
+    직접 고르기: onnx:=false model:=<이름> model_ext:=.onnx (model_ext 기본은 .pt)
   yolov5 자체 결과 사진(상자 그린 것)은 기본 꺼짐 (2026-11-16, CPU 아끼기). 필요하면 yolo_img:=true
   경기·속도 시험 때는 video:=true 도 빼면 결과 영상 그리기·압축이 없어 CPU 가 덜 듦
 
@@ -127,8 +128,8 @@ def generate_launch_description():
                               description='signs:=true 일 때 yolov5 모델 이름 (되돌리기: traffic_signs_d_rf3)'),
         DeclareLaunchArgument('model_ext', default_value='.pt',
                               description='.pt = 지금 방식, .onnx = ONNX (약 3배 빠름)'),
-        DeclareLaunchArgument('onnx', default_value='false',
-                              description='true 면 ONNX 모델(/shared/b_quant/rf4_416_dyn.onnx)로 (model·model_ext 무시)'),
+        DeclareLaunchArgument('onnx', default_value='true',
+                              description='true(기본, 11-17~) 면 ONNX 모델(/shared/b_quant/rf4_416_dyn.onnx)로 (model·model_ext 무시). .pt 는 onnx:=false'),
         DeclareLaunchArgument('img_size', default_value='416',
                               description='yolov5 에 넣는 사진 크기 (416 = d_rf4_416 전용, 640 = 640 학습 모델)'),
         DeclareLaunchArgument('queue_depth', default_value='1',

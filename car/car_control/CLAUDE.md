@@ -216,6 +216,8 @@ ros2 launch car_control car_control.launch.py video:=true
 - 주행 중 노란 선 놓쳐 27초 넘게 정지, Ctrl+C 뒤에도 차가 안 멈춤 (launch 'user interrupted' 뒤 drive_node 가 4초 넘게 주행)
 - 차선 놓침 되찾기 `LOST_*`: 유예 뒤 왔던 길로 0.20m 뒤로 → 마지막 선 쪽으로 제자리 30° → 정지, 0.5m 안 재발 2번 넘으면 정지 (사용자 요청, 실기 미시험)
 - 종료 안전장치: SIGTERM 에도 정지 명령, 정지 중 두 번째 신호 무시, 신호 받음 출력, launch(부모) 사라지면 정지·종료. 진짜 원인은 미확인 (실기 미시험)
+- PR #116 (dev 합쳐짐): launch 기본값 부저 `status` true (성완님 시험으로 멈춤 원인 아님 확인, 끄려면 `status:=false`)
+- `feature/C-onnx-default`: launch 기본값 `onnx` true (PR #116 에 넣으려다 push 전에 합쳐져 따로 올림, 되돌리기 `onnx:=false`)
 
 자세한 현재 상태(환경, 원본 분석, 구현 내용, 실기 결과, 할 일, 커밋 기록)는 **`PROGRESS.md`** 에 있다. 작업을 시작할 때 먼저 읽는다.
 
