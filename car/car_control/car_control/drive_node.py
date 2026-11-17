@@ -754,7 +754,10 @@ class DriveNode(Node):
             return
         now = time.monotonic()
         lamp_red_ago = now - self.lamp_seen['red']
-        if (color == 'RED' and C.TL_COLOR_DETECT and C.TL_VERIFY_YOLO_RED
+        verify = C.TL_VERIFY_YOLO_RED and (self.departed or C.TL_VERIFY_YOLO_RED_AT_START)
+        if color == 'RED' and not verify and not self.departed:
+            self.get_logger().warn(f'출발 전 yolov5 RED (state={self.state}) → 색 확인 없이 믿음', throttle_duration_sec=2.0)
+        if (color == 'RED' and C.TL_COLOR_DETECT and verify
                 and (lamp_red_ago > C.TL_VERIFY_WINDOW_SEC or self.lamp_seen['red'] <= self.last_green_time)):
             # 2026-11-11 영상: yolov5 가 벽 윗부분에 red 0.92 오인식 → 사진에서 빨간 불빛이 안 보이면 믿지 않음
             # 2026-11-16 1단계 주행: 초록에 출발한 1초 뒤 꺼진 빨간등에 남은 yolov5 red 상자를 RED 로 받음 (빨간 불빛은 초록 전에 본 것)

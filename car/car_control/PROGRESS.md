@@ -104,6 +104,8 @@ dev(빵판 LED PR #58, 로봇팔 PR #59) 를 이 브랜치에 합침 (`56ede30`)
 
 2026-11-17 **상차 직후 우회전을 화살표 기준으로 (사용자 제안, 실기 미시험)**: 상차 중 본 turn_right 상자 아래 끝 b 의 중간값 b0 로 직진 = 0.85 − (b0 − `ARROW_AFTER_LOAD_REF_B`) ÷ 0.27 (보정 ±0.25m 상한). 상차 자리가 밀려도 화살표에 대한 회전 자리는 같게. `ARROW_AFTER_LOAD_REF_B` 는 아직 None → 첫 주행은 로그 `[상차 뒤 화살표] b0=` 만 찍고 0.85 고정. 0.85 가 맞은 주행의 b0 를 넣으면 보정 켜짐. 상자 없음·화면 아래 끝(b > 0.95)이면 0.85 고정.
 
+2026-11-17 **출발 자리 빨간불 무시 (사용자: START_CHECK 뒤 그냥 출발)**: yolov5 RED 는 사진 색 검출이 1.5초 안에 빨간 불빛을 봐야 믿었음(`TL_VERIFY_YOLO_RED`) → 커튼을 닫아 밝기가 바뀐 뒤 색 검출이 불빛을 못 잡으면 둘 다 막힘으로 추정 (로그 미확인). 출발 전에는 yolov5 RED 를 그대로 믿게 (`TL_VERIFY_YOLO_RED_AT_START` False, 로그 `출발 전 yolov5 RED`). 그래도 출발하면 yolov5 쪽 확인 (`/car/traffic`, `[인식] red`). 실기 미시험.
+
 2026-11-17 **성완님 yolo_detect 패치 (09:55, 한 화면 = 메시지 하나)**: drive_node·sign_bridge_test 둘 다 `for obj in msg.objects` 라 고칠 것 없음. **0.7 이상으로 올리기 전에 할 일 (사용자 결정)**: 성완님 실측(ONNX `threads:=3`, 결과까지 0.038초, 초당 약 15장, 문서 `docs/AI후처리_실험_1117.md` — 아직 GitHub 에 없음)으로 `CROSSWALK_BOX_LAG_SEC`·`PARK_BOX_LAG_SEC`(0.5)·`ARROW_LATENCY_SEC`(0.8) 다시 정하고, `SB_CONFIRM`·`SB_CONFIRM_BY_CLASS` 같은 'N번 연속'을 '몇 초 동안'으로. 그때 기준 거리(ARROW_LEAD_M, PARK_FORWARD_M, CROSSWALK_STOP_B_REF, PARK_STRAFE_STOP_X 등)를 같이 옮겨 0.5~0.6 에서 지금과 같은 자리가 되게 맞춤 (오늘 ONNX 주행 보정이 지금 값 위에서 맞춘 것이라). launch 에 `threads` 를 넘길지도 확인 (Pi 노드 기본값 모름). 카메라 30fps 제안(11-17 팀 메시지)도 이 정리 뒤 따로 시험: 프레임 수로 적힌 값 `LANE_TURN_RIGHT_COUNT` 3, `LANE_TRACK_RESET_FRAMES` 10, `LANE_START_STRICT_FRAMES` 45, `AFTER_ARROW_STRICT_FRAMES` 30, `ARROW_SETTLE_FRAMES` 4, `TL_COLOR_CONFIRM` 4 를 먼저 초로 바꿔야 fps 를 바꿔도 같은 동작 (PID 는 이미 dt 기준이라 괜찮음). 640×480 30fps 가 실제로 나오는지·Pi CPU(차선+yolo+영상)는 실기 확인 필요, 카메라 설정은 기존 이미지 peripherals 쪽.
 
 ---
@@ -634,3 +636,4 @@ Hiwonder 원본을 그대로 돌려 보고 코드와 맞춰 본 결과:
 | (`feature/C-stage3`) | 2026-11-17: ONNX 3번째 주행 뒤 횡단보도 8cm 일찍, 바닥 우회전 3cm 늦게 |
 | (`feature/C-stage3`) | 2026-11-17: 상차 구간 0.3 → 0.4 |
 | (`feature/C-stage3`) | 2026-11-17: 상차 직후 우회전 직진을 화살표 상자 b 로 보정 (기준 b 넣기 전엔 로그만) |
+| (`feature/C-stage3`) | 2026-11-17: 출발 전에는 yolov5 RED 를 색 확인 없이 믿음 (출발 자리 빨간불 무시되던 것) |

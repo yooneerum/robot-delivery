@@ -509,6 +509,11 @@ TL_COLOR_STATES_LOG_SEC = 1.0      # 로그 간격
 # 색 검출이 실제 빨간불을 놓치는 일이 잦으면 False 로 (yolov5 RED 를 그대로 믿음)
 TL_VERIFY_YOLO_RED = True
 TL_VERIFY_WINDOW_SEC = 1.5
+# 2026-11-17 (사용자): 출발 자리 빨간불을 봐도 START_CHECK 뒤 그냥 출발 — 커튼을 닫아 밝기가 바뀐 뒤 색 검출이 불빛을 못 잡으면
+#   yolov5 RED 까지 위 확인에 걸려 버려짐으로 추정. 출발 전(WAIT_START·START_CHECK·출발 자리 신호 대기)에는 yolov5 RED 를 그대로 믿음
+#   (벽 오인식은 주행 중 문제였고, 출발 뒤에는 TRAFFIC_AFTER_START False 로 신호등을 아예 안 봄). 오인식으로 출발 못 하면 True
+#   그래도 출발하면 yolov5 가 RED 를 못 잡는 것 → 로그 '/car/traffic' '[인식] red' 확인
+TL_VERIFY_YOLO_RED_AT_START = False
 # 신호 대기 중 이 시간 안에 빨간 불빛을 색으로 봤으면 GREEN 을 받아도 출발 안 함 (초록 오인식으로 빨간불에 출발 방지)
 TL_RED_HOLD_SEC = 1.0
 # 신호 대기 중 빨간불(사진 불빛·yolov5 RED)을 이 시간 넘게 못 보면 출발 (오인식으로 서서 영원히 안 가는 일 방지). 0 이면 끔
