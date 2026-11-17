@@ -673,6 +673,11 @@ class Arm:
         by_load = None if load is None else load > cfg.GRIP_LOAD_MIN
         print(f"[arm] 그리퍼 부하 {load} (쥠 기준 {cfg.GRIP_LOAD_MIN} 초과) → "
               f"{'모름' if by_load is None else ('쥠' if by_load else '빈 손')}")
+        self.last["grip_load"] = load
+        self.last["grip_seen_before"] = seen_before
+        if by_load:
+            # 부하로 이미 '쥠'이면 카메라를 봐도 답이 같다 ('둘 중 하나라도 쥠') → 카메라 확인 건너뜀 (약 0.45초, #98)
+            return True
 
         by_camera = None
         if seen_before is not None and seen_before < cfg.GRIP_SEEN_MIN_PX:
