@@ -220,6 +220,7 @@ ros2 launch car_control car_control.launch.py video:=true
 - 15:49 5단계 주행: 안정적, 3번째 바닥 우회전 벽 충돌 = 로봇팔 꺼져 상차 구간 모드(목표 125)가 끝까지 남아 왼쪽 선 따라 꺾음 → 상차 없이 바닥 우회전까지 오면 상차 구간 끝 (`LOAD_ZONE_END_AT_ARROW`, 실기 미시험)
 - `4b2a9e4` 5단계 주행 (로봇팔 켬): 아주 좋음 ✅. 바닥 우회전 섬 아슬아슬 → `ARROW_LEAD_M` 0.89, `ARROW_LEAD_AFTER_LOAD_M` 0.68 (3cm 더, 실기 미시험)
 - 16:54 5단계 주행 (`d2cf016`): 세 번째 횡단보도 직진 표지판(0.15m) 뒤 갑자기 우회전 → 길 잃음 = 동작 끝에 왼쪽 선이 없어 오른쪽 초록 섬 테두리(x≈600)를 잡음 → 직진 동작 뒤 2초 동안 왼쪽 선만(`AFTER_STRAIGHT_STRICT_FRAMES`), 0.6m 까지 선 없으면 직진(`AFTER_STRAIGHT_BLIND_M`) (실기 미시험)
+- `f05f2cd` 주행 뒤 (사용자): 횡단보도 5cm 일찍 → `CROSSWALK_STOP_B_TRIM` −0.052 (b 0.556 → 0.542), 주차 옆이동 3cm 더 → `PARK_STRAFE_MAX_M`·`PARK_STRAFE_M` 0.46 (지난 주행은 표지판 x 가 아니라 상한 0.43m 에서 멈춤) (실기 미시험)
 
 자세한 현재 상태(환경, 원본 분석, 구현 내용, 실기 결과, 할 일, 커밋 기록)는 **`PROGRESS.md`** 에 있다. 작업을 시작할 때 먼저 읽는다.
 

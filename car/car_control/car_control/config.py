@@ -491,7 +491,8 @@ CROSSWALK_STOP_OVERSHOOT_M = (stop_overshoot_m(CROSSWALK_APPROACH_SPEED, CROSSWA
 #   아직 밀리면 ↓ (−0.03), 너무 멀리 서면(15cm 넘게) ↑
 # 2026-11-17 ONNX 주행 (85b2d00, 사용자): 두 번째 횡단보도만 안 밟고 나머지는 3cm씩 밟음 → 8cm 더 일찍
 #   −0.016 − 0.27 × 0.08 ≈ −0.038 (b 0.599 → 0.577)
-CROSSWALK_STOP_B_TRIM = -0.038
+# 2026-11-17 5단계 (사용자): 5cm 정도 더 일찍 서면 좋겠음 → −0.038 − 0.27 × 0.05 ≈ −0.052 (5단계 b 0.556 → 0.543)
+CROSSWALK_STOP_B_TRIM = -0.052
 CROSSWALK_STOP_B = (CROSSWALK_STOP_B_REF - CROSSWALK_B_PER_M * max(0.0, CROSSWALK_STOP_OVERSHOOT_M)
                     + CROSSWALK_STOP_B_TRIM)
 CROSSWALK_NEAR_SEEN_B = 0.80       # 이 이상이면 '바로 앞 횡단보도'. 이보다 위 상자만 건너편으로 봄 (주행 화면: 바로 앞 0.84, 건너편 0.65)
@@ -844,9 +845,10 @@ PARK_STRAFE_Y = -min(_slow(0.2), PARK_SPEED_CAP)           # 2026-11-17: 5단계
 PARK_STRAFE_STOP_X = min(0.90, PARK_STRAFE_STOP_X_BASE + PARK_STRAFE_X_PER_M * abs(PARK_STRAFE_Y) * PARK_BOX_LAG_SEC)   # 0.2 → 0.64
 PARK_STRAFE_MIN_SCORE = 0.2
 PARK_STRAFE_MIN_H = 0.15
+# 2026-11-17 f05f2cd 주행 (사용자: 3cm 더 들어가면 좋겠음): 옆이동 0.44m 에서 '상한 0.43m' 로 멈춤 (표지판 x 기준 0.90 은 안 걸림) → 0.43 → 0.46 둘 다
 # 2026-11-16 21:00 주행 뒤 (사용자): 옆이동 6cm 덜 → 0.60·0.50 → 0.43 둘 다 (지난 두 번 0.51·0.49m 에서 멈춤).
 #   표지판 x 로 멈추는 기준(PARK_STRAFE_STOP_X)은 0.4 m/s 에서 이미 0.84 라 더 올리면 보자마자 멈춰서 거리 상한으로 줄임
-PARK_STRAFE_MAX_M = 0.43       # 표지판을 봐도 이 거리 넘게는 안 감. 11:57 뒤 0.55 → 0.65, 12:44 뒤 → 0.60 (5cm 덜)
+PARK_STRAFE_MAX_M = 0.46       # 표지판을 봐도 이 거리 넘게는 안 감. 11:57 뒤 0.55 → 0.65, 12:44 뒤 → 0.60 (5cm 덜)
 # 옆이동 중 앞뒤 거리 맞추기 (2026-11-16 사용자, 사진 1장): 옆이동하며 표지판이 보이면, 주차 구역 노란 테두리가 화면 아래 끝에
 #   닿는 자리까지 앞뒤로도 움직임 (park_line.bottom_line_y: 아래 띠에서 노란 픽셀이 가로로 충분한 가장 아래 줄의 높이)
 #   선이 목표보다 위(멀리)면 앞으로, 아래면 뒤로. 아래 띠에 노란 줄이 없으면(선이 차 밑으로 갔거나 안 보임) 앞뒤로 안 움직임.
@@ -879,7 +881,7 @@ PARK_LINE_MAX_VX = 0.08            # 앞뒤 속도 상한
 # 2026-11-16 21:00 주행 뒤 (사용자): 후진 6cm 덜 → 0.12 → 0.06 (지난번 '띠 없음' 으로 12cm 다 후진)
 PARK_LINE_MAX_M = 0.06             # 옆이동·마무리 동안 앞뒤로 움직이는 거리 합 상한 (잘못 잡아도 크게 안 틀어지게)
 PARK_LINE_SIGN_SEC = 1.0           # 표지판을 이 시간 안에 봤을 때만 맞춤
-PARK_STRAFE_M = 0.43           # 옆이동 중 표지판을 못 보면 이 거리만. 11:57 뒤 0.45 → 0.55, 12:44 뒤 → 0.50 (5cm 덜)
+PARK_STRAFE_M = 0.46           # 옆이동 중 표지판을 못 보면 이 거리만. 11:57 뒤 0.45 → 0.55, 12:44 뒤 → 0.50 (5cm 덜)
 
 # ===== 주차 다가가기 방향: 횡단보도와 수직 (crosswalk_angle.py, 2026-11-16 사용자 결정) =====
 # True: PARK_APPROACH(표지판 도착 전 + 도착 뒤 직진) 동안 사진 1 같은 횡단보도 줄이 보이면 그 줄이 화면에서 수평이 되게 조향.
