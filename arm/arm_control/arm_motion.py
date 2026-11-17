@@ -673,6 +673,11 @@ class Arm:
         by_load = None if load is None else load > cfg.GRIP_LOAD_MIN
         print(f"[arm] 그리퍼 부하 {load} (쥠 기준 {cfg.GRIP_LOAD_MIN} 초과) → "
               f"{'모름' if by_load is None else ('쥠' if by_load else '빈 손')}")
+        self.last["grip_load"] = load
+        self.last["grip_seen_before"] = seen_before
+        if by_load:
+            # 부하로 이미 '쥠'이면 카메라를 봐도 답이 같다 ('둘 중 하나라도 쥠') → 카메라 확인 건너뜀 (약 0.45초, #98)
+            return True
 
         by_camera = None
         if seen_before is not None and seen_before < cfg.GRIP_SEEN_MIN_PX:
@@ -738,7 +743,9 @@ class Arm:
         self.go_shifted(color, ball_shift, color, slow, precise=True,       # 집는 자리: 정밀
                         sag=cfg.SAG_FIX_AT_PICK)
         self.grip(cfg.GRIPPER_CLOSE)
-        self.go_shifted(f"above_{color}", ball_shift, color, carry, precise=False)   # 공을 들고 들어 올리기
+        # 공을 들고 들어 올리기: 거의 다 올라오면(LIFT_BLEND_TOLERANCE_DEG) 멈추지 않고 바구니 쪽으로 이어 간다 (#105)
+        self.go_shifted(f"above_{color}", ball_shift, color, carry, precise=False,
+                        tolerance=cfg.LIFT_BLEND_TOLERANCE_DEG)
 
         # 들어 올린 뒤 공이 있는지 확인: 헛잡았으면 바구니에 가지 않는다 (시간 절약)
         if not self.holding_ball(color, seen_before):
