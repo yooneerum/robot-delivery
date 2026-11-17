@@ -124,6 +124,8 @@ dev(빵판 LED PR #58, 로봇팔 PR #59) 를 이 브랜치에 합침 (`56ede30`)
 
 2026-11-17 **성완님 yolo_detect 패치 (09:55, 한 화면 = 메시지 하나)**: drive_node·sign_bridge_test 둘 다 `for obj in msg.objects` 라 고칠 것 없음. **0.7 이상으로 올리기 전에 할 일 (사용자 결정)**: 성완님 실측(ONNX `threads:=3`, 결과까지 0.038초, 초당 약 15장, 문서 `docs/AI후처리_실험_1117.md` — 아직 GitHub 에 없음)으로 `CROSSWALK_BOX_LAG_SEC`·`PARK_BOX_LAG_SEC`(0.5)·`ARROW_LATENCY_SEC`(0.8) 다시 정하고, `SB_CONFIRM`·`SB_CONFIRM_BY_CLASS` 같은 'N번 연속'을 '몇 초 동안'으로. 그때 기준 거리(ARROW_LEAD_M, PARK_FORWARD_M, CROSSWALK_STOP_B_REF, PARK_STRAFE_STOP_X 등)를 같이 옮겨 0.5~0.6 에서 지금과 같은 자리가 되게 맞춤 (오늘 ONNX 주행 보정이 지금 값 위에서 맞춘 것이라). launch 에 `threads` 를 넘길지도 확인 (Pi 노드 기본값 모름). 카메라 30fps 제안(11-17 팀 메시지)도 이 정리 뒤 따로 시험: 프레임 수로 적힌 값 `LANE_TURN_RIGHT_COUNT` 3, `LANE_TRACK_RESET_FRAMES` 10, `LANE_START_STRICT_FRAMES` 45, `AFTER_ARROW_STRICT_FRAMES` 30, `ARROW_SETTLE_FRAMES` 4, `TL_COLOR_CONFIRM` 4 를 먼저 초로 바꿔야 fps 를 바꿔도 같은 동작 (PID 는 이미 dt 기준이라 괜찮음). 640×480 30fps 가 실제로 나오는지·Pi CPU(차선+yolo+영상)는 실기 확인 필요, 카메라 설정은 기존 이미지 peripherals 쪽.
 
+2026-11-17 **부저 다시 기본 켜짐 (`feature/C-buzzer-on`, 성완님 요청)**: 11-16 'DRIVE 인데 안 움직임' 때문에 꺼 두었던 `status` 기본값 `false` → `true`. 11-17 성완님 시험과 부저 켠 주행들(12:28 등)로 부저가 원인이 아님을 확인. `led:=true` 일 때만 적용, 끄려면 `status:=false`. 출발 멜로디는 성완님 PR #114(dev 합쳐짐)에 있음 (주행 영향 없음, 소리만).
+
 ---
 
 ## 1. 환경
