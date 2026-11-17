@@ -161,6 +161,50 @@ def basket_center_in(frame):
     return ball[0], ball[1], "ball", False
 
 
+def find_basket_at_ready(frame):
+    """대기 자세 화면에서 바구니 자리 (x, y, "box"/"ball") 또는 None (2026-11-17).
+    1) 바구니 상자(find_basket_in)를 찾으면 상자 가운데
+    2) 못 찾으면 공 색 덩어리 가운데 — 대기 자세에서는 공이 멀어 작게 보여서(20:52 실기 약 1200px²)
+       공 찾기(find_ball_in)의 넓이 기준 BALL_MIN_AREA_PX(1500) 대신 READY_BALL_MIN_AREA_PX 를 쓴다.
+       공은 바구니 안에 있으므로 위치가 거의 같다."""
+    box = find_basket_in(frame)
+    if box is not None:
+        return box[0], box[1], "box"
+    h, w = frame.shape[:2]
+    hsv = cv2.cvtColor(blur_color(frame), cv2.COLOR_BGR2HSV)
+    mask = color_mask(hsv, vision_cfg.RED_RANGES) | color_mask(hsv, vision_cfg.BLUE_RANGES)
+    left, top, right, bottom = cfg.BASKET_IGNORE_BOX                 # 집게 날 쪽은 뺀다
+    mask[int(top * h):int(bottom * h), int(left * w):int(right * w)] = 0
+    # 화면 위쪽(초록 바닥·노란 경계선)은 자동차 바구니가 오지 않는 곳 → 빼서 잘못 찾지 않게
+    mask[:int(cfg.READY_BALL_TOP_FRAC * h), :] = 0
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))   # 작은 공이 지워지지 않게 3x3
+    blobs, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not blobs:
+        return None
+    ball = max(blobs, key=cv2.contourArea)
+    if cv2.contourArea(ball) < cfg.READY_BALL_MIN_AREA_PX:
+        return None
+    m = cv2.moments(ball)
+    return m["m10"] / m["m00"], m["m01"] / m["m00"], "ball"
+
+
+def _save_ready_photo(frame, found):
+    """대기 자세에서 바구니를 잰 사진을 남긴다: 찾으면 ready_hit_<시각>.jpg (초록 십자), 못 찾으면 ready_miss_<시각>.jpg
+    못 찾는 원인을 나중에 사진으로 보려고 (2026-11-17 21:04~21:14: 6번 중 5번 못 찾음). 실패해도 상차에는 영향 없음."""
+    try:
+        out = frame.copy()
+        if found is not None:
+            x, y = int(found[0]), int(found[1])
+            cv2.drawMarker(out, (x, y), (0, 255, 0), cv2.MARKER_CROSS, 40, 3)
+            cv2.putText(out, f"ready {found[2]} ({x},{y})", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
+        name = f"ready_{'hit' if found is not None else 'miss'}_{time.strftime('%H%M%S')}.jpg"
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "snapshots", name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        cv2.imwrite(path, out)
+    except Exception as e:
+        print(f"[eye] 대기 자세 사진 저장 실패 ({e})", flush=True)
+
+
 def _ball_box(frame, found):
     """공 가운데를 중심으로 한 BALL_BOX_PX 크기 네모 (x1, y1, x2, y2) — 화면 밖은 잘라 낸다"""
     h, w = frame.shape[:2]
@@ -274,6 +318,7 @@ class BallEye:
         self._frame = None
         self._count = 0                            # 지금까지 읽은 화면 수 (새 화면인지 구분)
         self.last_vote_frames = []                 # 마지막 색 투표에 쓴 사진 (넣기 전 넓이를 잴 때 다시 씀)
+        self.basket_frames = []                    # 바구니를 맞추며 찍은 사진 (색 투표에 다시 씀)
         self._running = True
         self._thread = threading.Thread(target=self._read_loop, daemon=True)
         self._thread.start()
@@ -348,7 +393,8 @@ class BallEye:
         settle: 사진 찍기 전 기다릴 시간 (기본 CAMERA_SETTLE_SEC)
         only_box: True 면 상자로 찾은 사진만 쓴다 (절반을 못 넘으면 None). 맞추기 도중 기준이 바뀌지 않게"""
         time.sleep(cfg.CAMERA_SETTLE_SEC if settle is None else settle)   # 팔이 멈춘 뒤 흔들림이 가라앉을 때까지
-        found = [pos for pos in (self._locate(target, f) for f in self.frames(cfg.CAMERA_FRAMES)) if pos is not None]
+        shots = self.frames(cfg.CAMERA_FRAMES)
+        found = [pos for pos in (self._locate(target, f) for f in shots) if pos is not None]
         boxes = [pos for pos in found if pos[2] == "box"]
         if only_box:
             if len(boxes) <= cfg.CAMERA_FRAMES // 2:
@@ -362,13 +408,73 @@ class BallEye:
         # 쓴 사진 중 절반 넘게 상자가 화면 끝에 닿아 있었으면 '잘린 상자'로 본다 (맞추기에서 믿지 않게)
         touches = [pos for pos in found if len(pos) > 3 and pos[3]]
         self.last_touch_edge = len(touches) > len(found) // 2
+        if target == cfg.BASKET_TARGET:
+            # 바구니를 찾은 사진만 모아 둔다 → 맞춘 뒤 색 투표에 그대로 쓴다 (read_basket_color(reuse=True))
+            # (둘러보다 못 찾은 사진은 넣지 않는다: 공이 안 보이는 사진이 섞이면 색을 확정할 수 없다)
+            self.basket_frames = (self.basket_frames + shots)[-cfg.COLOR_REUSE_MAX_FRAMES:]
         return statistics.median(p[0] for p in found), statistics.median(p[1] for p in found)
 
-    def read_basket_color(self):
+    def basket_at_ready(self, max_sec=None, stable_px=None):
+        """대기 자세 화면에서 자동차 바구니 상자 가운데 (x, y) 를 잰다. 못 찾으면 None (2026-11-17 연주 요청).
+
+        새 대기 자세에서는 자동차가 멈추면 바구니가 화면에 보인다 (#121 사진).
+        공 찾기(find_ball_in)는 공이 멀어 작게 보여서 넓이 기준(BALL_MIN_AREA_PX)에 걸리므로, 바구니 상자 찾기를 쓴다.
+        '멈췄음'을 받은 뒤에도 자동차가 조금 더 미끄러질 수 있어서(20:52 실기: 0.5초 사이 x 411 → 253),
+        세 장씩 잰 가운데값이 앞번과 stable_px 안으로 같아질 때까지, 최대 max_sec 초 동안 다시 잰다."""
+        max_sec = cfg.READY_MEASURE_SEC if max_sec is None else max_sec
+        stable_px = cfg.READY_STABLE_PX if stable_px is None else stable_px
+        t_end = time.time() + max_sec
+        prev = last = None
+        empty = 0                                     # 바구니도 공도 하나도 못 찾은 묶음이 연달아 몇 번인지
+        shot = None                                   # 저장할 사진 (원인 찾기용)
+        while time.time() < t_end:
+            frames = self.frames(3)
+            if not frames:
+                break
+            shot = frames[-1]
+            found = [p for p in (find_basket_at_ready(f) for f in frames) if p is not None]
+            if not found:
+                # 2026-11-17 21:04~21:14 실기: 6번 중 5번 못 찾고 0.6~0.8초를 다 썼다 → 연달아 못 찾으면 일찍 포기
+                empty += 1
+                if empty >= cfg.READY_GIVE_UP_EMPTY:
+                    break
+                continue
+            empty = 0
+            if len(found) < 2:
+                continue
+            last = (statistics.median(p[0] for p in found), statistics.median(p[1] for p in found), found[-1][2])
+            if prev is not None and abs(last[0] - prev[0]) <= stable_px and abs(last[1] - prev[1]) <= stable_px:
+                break
+            prev = last
+        if cfg.READY_SAVE_PHOTO and shot is not None:
+            _save_ready_photo(shot, last)
+        return None if last is None else (last[0], last[1])   # 끝까지 안 멈췄으면 마지막 값 (없으면 None)
+
+    def reset_basket_frames(self):
+        """바구니 찾기를 새로 시작할 때 모아 둔 맞추기 사진을 비운다 (지난 자동차 사진이 섞이지 않게)"""
+        self.basket_frames = []
+
+    def read_basket_color(self, reuse=False):
         """바구니 안 반쪽 공의 색을 여러 장 보고 정한다: "red" / "blue" / None(확실하지 않음).
         B의 투표 규칙을 그대로 쓴다: VOTE_FRAMES 장 중 VOTE_REQUIRED 장 이상 같은 색이어야 확정.
         None 이면 공을 집지 않는다 (틀린 공을 넣으면 -20).
+        reuse: True 면 바구니를 맞추며 이미 찍은 사진(맞추기 1번이면 3장, 2번 이상이면 마지막 6장)으로 본다.
+               색 보기용 사진을 새로 안 찍는다 (약 0.6초 절약 — 순위에 들어가는 시간).
+               '모두' 같은 색이면 바로 확정한다.
+               한 장이라도 '모름'이거나 색이 엇갈릴 때만 새로 찍어서 본다 (틀린 색 -20 방지. 지금까지 실기에서는 늘 모두 같은 색)
         """
+        if reuse and cfg.COLOR_FROM_ALIGN_FRAMES:
+            frames = list(self.basket_frames)
+            results = [basket_color_in(frame) for frame in frames]
+            if len(results) >= cfg.COLOR_REUSE_MIN_FRAMES and results[0] is not None \
+                    and results.count(results[0]) == len(results):
+                final = results[0]
+                self.last_vote_frames = frames            # 마지막 사진이 맞춘 자리 사진 (넣기 전 넓이에 씀)
+                print(f"[eye] 바구니 공 색 투표 (맞추기 사진 {len(frames)}장 다시 씀): "
+                      f"빨강 {results.count('RED')}, 파랑 {results.count('BLUE')}, 모름 0 → {final}")
+                return COLOR_NAME.get(final)
+            print(f"[eye] 맞추기 사진 {len(frames)}장으로는 색이 확실하지 않아 새로 찍어 봅니다 "
+                  f"(빨강 {results.count('RED')}, 파랑 {results.count('BLUE')}, 모름 {results.count(None)})")
         time.sleep(cfg.CAMERA_SETTLE_SEC)
         # 시간 줄이기 실험 (2026-11-16): 먼저 COLOR_VOTE_FRAMES 장만 본다. 모두 같은 색이면 바로 확정
         frames = self.frames(cfg.COLOR_VOTE_FRAMES)

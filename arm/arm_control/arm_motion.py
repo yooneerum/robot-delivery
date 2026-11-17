@@ -21,6 +21,7 @@
 """
 import json
 import os
+import statistics
 import time
 
 import numpy as np
@@ -77,6 +78,8 @@ class Arm:
         self.last = {}
         # 맞추기(center_on)에서 가장 가까웠던 자리. 못 맞췄을 때 거기서 다시 시작한다
         self.center_best = None
+        # 유격 대책: 바구니를 보는 자리로 마지막에 다가간 '옮김' (None = 어디서 왔는지 모름). _go_look 이 씀
+        self._look_from = None
         # 연결할 때 모터 6개가 모두 응답하는지 확인한다 (안 되면 RobotError)
         self.bot = Robot(port, speed=cfg.SPEED_NORMAL, accel=cfg.ACCEL)
         # 토크 켜기: SDK가 '목표 = 지금 위치'를 먼저 써서 팔이 튀지 않는다
@@ -299,6 +302,33 @@ class Arm:
         self._go_targets(self.shifted_targets(name, shift, target, relax_tilt), speed, name, precise, tolerance,
                          sag=sag)
 
+    def _go_look(self, target, shift, speed=cfg.CENTER_SPEED, tolerance=cfg.LOOK_TOLERANCE_DEG):
+        """카메라로 볼 자리(above_<target>, '옮김' shift)로 간다. 유격 대책으로 항상 '값이 작은 쪽'에서 다가간다.
+
+        왜: 관절 톱니에 틈(유격)이 있어서, 같은 자리로 명령해도 어느 쪽에서 왔느냐에 따라 팔 끝이 달리 선다.
+            (2026-11-17 15:43 실기: 같은 명령 자리에서 화면이 (291, 152) / (320, 105) 로 달랐고,
+             몸통을 반대로 8칸 옮겼더니 화면이 0px 움직였다 → 맞추기가 잘못 배워 +9cm·-15cm 로 튐, 12.7초)
+        어떻게: 이번에 가는 쪽이 지난번보다 작아지는(되돌아가는) 축이 있으면,
+                그 축만 목표보다 조금 더(BACKLASH_*) 지나갔다가 다시 목표로 올라온다.
+                어디서 왔는지 모르면(맞추기 처음) 두 축 모두 그렇게 한다.
+                → 화면을 찍는 자세는 늘 같은 쪽 톱니가 맞물린 상태가 된다"""
+        shift = (float(shift[0]), float(shift[1]))
+        if cfg.BACKLASH_APPROACH:
+            last = self._look_from
+            back_base = last is None or shift[0] < last[0] - 1e-6     # 몸통이 되돌아가는지
+            back_reach = last is None or shift[1] < last[1] - 1e-6    # 뻗기가 되돌아가는지
+            if back_base or back_reach:
+                pre_base = shift[0] - cfg.BACKLASH_BASE if back_base else shift[0]
+                pre_reach = shift[1] - cfg.BACKLASH_REACH_M if back_reach else shift[1]
+                # 너무 멀리 가지 않게 맞추기와 같은 한계 안으로
+                pre_base = max(-cfg.MAX_BASE_CORRECTION, min(cfg.MAX_BASE_CORRECTION, pre_base))
+                pre_reach = max(-cfg.MAX_REACH_CORRECTION, min(cfg.MAX_REACH_CORRECTION, pre_reach))
+                print("[arm] 유격 대책: 조금 더 지나갔다가 같은 쪽에서 다가갑니다")
+                self.go_shifted(f"above_{target}", (pre_base, pre_reach), target, speed,
+                                precise=False, tolerance=cfg.LOOK_TOLERANCE_DEG)
+        self.go_shifted(f"above_{target}", shift, target, speed, precise=False, tolerance=tolerance)
+        self._look_from = shift
+
     def center_on(self, target, start=NO_SHIFT):
         """above_<target> 에서 카메라로 target 을 보며, 목표 화면 위치에 오도록 팔을 옮긴다.
 
@@ -411,6 +441,8 @@ class Arm:
 
             # 첫 화면에서 이미 충분히 가까우면(CENTER_ACCEPT_PX 안) 더 맞추지 않고 바로 넘어간다
             # (B 제안 #46. 화면 끝에 걸친 경우는 위치가 틀릴 수 있어 넘어가지 않는다)
+            # 이번 사진이 쓸 만큼 가까운지 (화면 끝·잘린 상자 사진은 위치가 틀려서 제외)
+            close_enough = not untrusted and np.abs(err).max() <= cfg.CENTER_ACCEPT_PX
             if step == 1 and not at_edge and np.abs(err).max() <= cfg.CENTER_ACCEPT_PX:
                 print(f"[arm] 첫 화면에서 이미 가깝습니다 (오차 {np.abs(err).max():.0f}px ≤ {cfg.CENTER_ACCEPT_PX}px) → 바로 씁니다")
                 return float(shift[0]), float(shift[1])
@@ -423,7 +455,13 @@ class Arm:
                       f"가장 가까웠던 {best[0]:.0f}px)")
                 break
 
-            if abs(err[0]) <= cfg.CENTER_TOLERANCE_PX and abs(err[1]) <= cfg.CENTER_TOLERANCE_PX:
+            within_tol = abs(err[0]) <= cfg.CENTER_TOLERANCE_PX and abs(err[1]) <= cfg.CENTER_TOLERANCE_PX
+            # 2026-11-17 실험 (연주 요청): 첫 화면에서 CENTER_ACCEPT_PX 안이면 그대로 넣으니,
+            #   2번째 사진부터도 그 안이면 똑같이 끝낸다 (16:55 실기: 33px 인데 한 번 더 맞춰 약 1.5초)
+            accept_now = cfg.CENTER_ACCEPT_ANY_STEP and close_enough and not within_tol
+            if accept_now:
+                print(f"[arm] 오차 {np.abs(err).max():.0f}px ≤ {cfg.CENTER_ACCEPT_PX}px → 여기서 맞추기를 끝냅니다")
+            if within_tol or accept_now:
                 # 맞춘 비율을 저장해 두면 다음번에는 처음부터 정확하다. 단, 기준 비율과 많이 다르면 저장하지 않는다
                 if not np.allclose(J, J_saved):
                     diff = change_from_ref(J)
@@ -469,15 +507,14 @@ class Arm:
             prev_move, prev_seen, prev_err, prev_edge = new_shift - shift, seen, err, untrusted
             shift = new_shift
             # 카메라로 볼 자리라 0.5° 안까지 기다린다 (처짐 보정은 하지 않음 — 카메라가 직접 맞추므로)
-            self.go_shifted(f"above_{target}", (shift[0], shift[1]), target, cfg.CENTER_SPEED,
-                            precise=False, tolerance=cfg.PRECISE_TOLERANCE_DEG)
+            # 되돌아가는 축이 있으면 유격 대책으로 조금 더 지나갔다가 같은 쪽에서 다가간다 (_go_look)
+            self._go_look(target, (shift[0], shift[1]), tolerance=cfg.PRECISE_TOLERANCE_DEG)
 
         # 정해진 횟수 안에 못 들어왔어도, 가장 가까웠던 자리가 충분히 가까우면 그 자리를 쓴다
         # (예전에는 ±25px 에서 버렸다가 처음부터 다시 둘러봐서 1분 넘게 걸렸다 — 2026-11-09)
         if best is not None and best[0] <= cfg.CENTER_ACCEPT_PX:
             print(f"[arm] 가장 가까웠던 자리(오차 {best[0]:.0f}px)를 씁니다")
-            self.go_shifted(f"above_{target}", (best[1][0], best[1][1]), target, cfg.CENTER_SPEED,
-                            precise=False, tolerance=cfg.PRECISE_TOLERANCE_DEG)
+            self._go_look(target, (best[1][0], best[1][1]), tolerance=cfg.PRECISE_TOLERANCE_DEG)
             return float(best[1][0]), float(best[1][1])
         print(f"[arm] 맞추기를 끝냈지만 목표에 못 들어왔습니다 (가장 가까웠던 오차 {best[0]:.0f}px)")
         return None
@@ -488,6 +525,7 @@ class Arm:
         if car_x is None or not cfg.BASKET_HINT_FROM_CAR:
             return None
         points = (load_camera_setting(cfg.BASKET_TARGET) or {}).get("hint_points") or []
+        points = [p for p in points if p[0] is not None]   # 앞쪽 끝을 못 잰 기록은 뺀다
         if len(points) < cfg.BASKET_HINT_MIN_POINTS:
             print(f"[arm] 자동차 위치 가늠: 기록이 아직 {len(points)}개라 쓰지 않습니다 "
                   f"({cfg.BASKET_HINT_MIN_POINTS}개부터)")
@@ -500,6 +538,52 @@ class Arm:
             return None
         slope, intercept = np.polyfit(xs, bases, 1)     # 몸통 = 기울기 × x + 절편 (가장 잘 맞는 직선)
         return float(slope * car_x + intercept)
+
+    def ready_basket_start(self, ready_xy, median_start=None):
+        """대기 자세 화면의 바구니 자리 (x, y) → 첫 자리 (몸통, 뻗기, 기록 수). 쓸 수 없으면 None.
+
+        기록(ready_points: [x, y, 몸통, 뻗기])이 READY_FIT_MIN_POINTS 개 이상이면
+        몸통 = a·x + b·y + c, 뻗기 = d·x + e·y + f 를 가장 잘 맞는 직선 식으로 구해 계산한다 (최소제곱).
+        계산값이 가운데값에서 READY_FIT_MAX_JUMP 넘게 벗어나면(식이 이상함) 쓰지 않는다."""
+        if ready_xy is None:
+            return None
+        setting = load_camera_setting(cfg.BASKET_TARGET) or {}
+        pts = (setting.get("ready_points") or [])[-cfg.READY_POINTS_MAX:]
+        if len(pts) < cfg.READY_FIT_MIN_POINTS:
+            print(f"[arm] 대기 자세 바구니 기록이 아직 {len(pts)}개라 계산을 안 씁니다 ({cfg.READY_FIT_MIN_POINTS}개부터)")
+            return None
+        A = np.array([[p[0], p[1], 1.0] for p in pts])
+        base_coef = np.linalg.lstsq(A, np.array([p[2] for p in pts]), rcond=None)[0]
+        reach_coef = np.linalg.lstsq(A, np.array([p[3] for p in pts]), rcond=None)[0]
+        x = np.array([ready_xy[0], ready_xy[1], 1.0])
+        base = float(x @ base_coef)
+        reach = float(x @ reach_coef)
+        if median_start is not None and abs(base - median_start[0]) > cfg.READY_FIT_MAX_JUMP:
+            print(f"[arm] 대기 자세로 계산한 몸통 {base:+.0f} 이 가운데값 {median_start[0]:+.0f} 과 너무 달라 안 씁니다")
+            return None
+        base = max(-cfg.MAX_BASE_CORRECTION, min(cfg.MAX_BASE_CORRECTION, base))
+        reach = max(-cfg.MAX_REACH_CORRECTION, min(cfg.MAX_REACH_CORRECTION, reach))
+        return base, reach, len(pts)
+
+    def median_basket_start(self):
+        """최근 바구니를 찾은 자리들의 가운데값 (몸통, 뻗기, 기록 수). 기록이 모자라면 None.
+
+        왜 (2026-11-17 16:55 실기): 정지선 310 으로 자동차가 처음 앞쪽 끝 190px 에 섰는데,
+        기록이 거의 x 23~93px 에 몰려 있어서 '자동차 위치 → 몸통' 직선이 범위 밖으로 튀었다 (+69, 실제 -19 → 88칸 빗나감).
+        Pi 기록 20개로 재 보면 직선 가늠과 가운데값의 평균 오차가 거의 같다(약 29칸). 가운데값은 튀지 않는다."""
+        setting = load_camera_setting(cfg.BASKET_TARGET) or {}
+        points = (setting.get("hint_points") or [])[-cfg.BASKET_START_MEDIAN_POINTS:]
+        if len(points) < cfg.BASKET_HINT_MIN_POINTS:
+            return None
+        base = statistics.median(p[1] for p in points)
+        # 뻗기도 기록돼 있으면(세 번째 값) 가운데값, 없으면 지난번 뻗기
+        reaches = [p[2] for p in points if len(p) > 2]
+        last = setting.get("last_shift")
+        if len(reaches) >= cfg.BASKET_HINT_MIN_POINTS:
+            reach = statistics.median(reaches)
+        else:
+            reach = float(last[1]) if last is not None else 0.0
+        return float(base), float(reach), len(points)
 
     def _hint_spots(self, hint, last):
         """가늠한 몸통 값(hint) 둘레를 가까운 순서로 둘러볼 자리 목록.
@@ -518,11 +602,13 @@ class Arm:
                 spots.append((round(base), reach))
         return spots
 
-    def locate_basket(self, car_x=None):
+    def locate_basket(self, car_x=None, ready_xy=None):
         """빈 손으로 바구니 위에 가서 카메라로 바구니 위치를 맞춘다.
 
         car_x: 자동차가 멈춘 뒤 대기 자세 사진에서 잰 자동차 앞쪽 끝 x (없으면 None).
                기록이 충분하면 이 값으로 바구니 자리를 가늠해 그 자리부터, 가까운 순서로 둘러본다.
+        ready_xy: 자동차가 멈춘 뒤 대기 자세 화면에서 잰 바구니 상자 가운데 (x, y) (eye.basket_at_ready, 없으면 None).
+               기록(ready_points)이 충분하면 이 값으로 첫 자리를 계산한다 (READY_BASKET_START).
         못 찾으면: 주변 몇 군데를 옮겨 가며 보고 → 잠깐 기다렸다 한 번 더 →
                    그래도 없으면 티칭한 위치(NO_SHIFT)를 쓴다 (BASKET_FALLBACK_TAUGHT).
         돌려주는 값: 바구니 '옮김' (몸통, 뻗기). 마지막 수단을 끈 상태에서 못 찾으면 None.
@@ -535,8 +621,19 @@ class Arm:
             return NO_SHIFT
 
         last = (load_camera_setting(target) or {}).get("last_shift")
-        hint = self.guess_basket_base(car_x)
-        if hint is not None:
+        start = self.median_basket_start() if cfg.BASKET_START_MEDIAN else None
+        hint = None if start is not None else self.guess_basket_base(car_x)
+        # 대기 자세 화면에서 본 바구니 자리로 계산할 수 있으면 그것부터 (2026-11-17 실험, READY_BASKET_START)
+        ready_start = self.ready_basket_start(ready_xy, start) if cfg.READY_BASKET_START else None
+        if ready_start is not None:
+            spots = self._hint_spots(ready_start[0], ready_start)
+            first_note = (f"대기 자세 화면의 바구니 자리 ({ready_xy[0]:.0f}, {ready_xy[1]:.0f})px 로 계산한 자리"
+                          f"(기록 {ready_start[2]}개)부터 봅니다")
+        elif start is not None:
+            # 둘러볼 자리: 최근 바구니 자리들의 가운데값 → 그 둘레를 가까운 순서로 (2026-11-17 실험)
+            spots = self._hint_spots(start[0], start)
+            first_note = f"최근 바구니 자리 가운데값(기록 {start[2]}개)부터 봅니다"
+        elif hint is not None:
             # 둘러볼 자리: 자동차 위치로 가늠한 자리 → 그 둘레를 가까운 순서로
             spots = self._hint_spots(hint, last)
             first_note = f"자동차 위치(앞쪽 끝 x {car_x:.0f}px)로 가늠한 바구니 자리부터 봅니다"
@@ -547,6 +644,9 @@ class Arm:
             if last is not None:
                 spots.insert(0, (float(last[0]), float(last[1])))
             first_note = "지난번 바구니 자리부터 봅니다" if last is not None else None
+        # 지난 상차 때 모아 둔 맞추기 사진을 비운다 (색 투표에 다시 쓰므로 이번 자동차 사진만 남게)
+        if hasattr(self.eye, "reset_basket_frames"):
+            self.eye.reset_basket_frames()
         # 그리퍼를 열면서 첫 자리로 간다 (티칭 때와 같이 집게를 연 모습으로 본다)
         self.bot.gripper(cfg.GRIPPER_OPEN, speed=cfg.GRIPPER_SPEED)
         for round_no in range(1, cfg.BASKET_SEARCH_ROUNDS + 1):
@@ -555,25 +655,35 @@ class Arm:
                     print(f"[arm] {first_note}: 몸통 {offset[0]:+.0f}, 뻗기 {offset[1] * 100:+.1f}cm")
                 elif offset != NO_SHIFT:
                     print(f"[arm] 바구니 둘러보기: 몸통 {offset[0]:+.0f}, 뻗기 {offset[1] * 100:+.0f}cm")
-                self.go_shifted(f"above_{target}", offset, target, precise=False,
-                                tolerance=cfg.LOOK_TOLERANCE_DEG)
+                if i == 0:
+                    # 첫 자리(가늠한 자리·지난번 자리)는 거의 늘 바구니가 보인다 → 처음부터 유격 대책으로 다가간다
+                    self._look_from = None                 # 대기 자세에서 와서 어느 쪽에서 왔는지 모름
+                    self._go_look(target, offset, tolerance=cfg.LOOK_TOLERANCE_DEG)
+                else:
+                    # 둘러보기 자리는 못 찾을 때가 많아 그냥 간다 (찾으면 아래에서 같은 쪽으로 다시 다가감)
+                    self.go_shifted(f"above_{target}", offset, target, precise=False,
+                                    tolerance=cfg.LOOK_TOLERANCE_DEG)
+                    self._look_from = None
                 if self.eye.find(target) is None:
                     continue
+                if i != 0:
+                    # 둘러보다 찾았다 → 맞추기의 첫 사진을 같은 쪽에서 다가간 자세로 찍도록 한 번 더 다가간다
+                    self._go_look(target, offset, tolerance=cfg.LOOK_TOLERANCE_DEG)
                 # 보이는 자리에서부터 가운데 맞추기
                 shift = self.center_on(target, start=offset)
                 if shift is None and self.center_best is not None:
                     # ③ 못 맞췄어도 바구니는 보였다 → 처음부터 둘러보지 말고 가장 가까웠던 자리에서 한 번 더 맞춘다
                     retry = self.center_best
                     print(f"[arm] 가장 가까웠던 자리(몸통 {retry[0]:+.0f}, 뻗기 {retry[1] * 100:+.1f}cm)에서 다시 맞춥니다")
-                    self.go_shifted(f"above_{target}", retry, target, cfg.CENTER_SPEED, precise=False,
-                                    tolerance=cfg.LOOK_TOLERANCE_DEG)
+                    self._go_look(target, retry, tolerance=cfg.LOOK_TOLERANCE_DEG)
                     shift = self.center_on(target, start=retry)
                 if shift is not None:
-                    self._remember_basket(shift, car_x)
+                    self._remember_basket(shift, car_x, ready_xy)
                     return shift
             if round_no < cfg.BASKET_SEARCH_ROUNDS:
                 print(f"[arm] 바구니가 안 보입니다. {cfg.BASKET_SEARCH_WAIT_SEC}초 기다렸다 다시 봅니다")
                 self.go_pose(f"above_{target}")
+                self._look_from = None
                 time.sleep(cfg.BASKET_SEARCH_WAIT_SEC)
 
         if cfg.BASKET_FALLBACK_TAUGHT:
@@ -582,18 +692,26 @@ class Arm:
             return NO_SHIFT
         return None
 
-    def _remember_basket(self, shift, car_x=None):
+    def _remember_basket(self, shift, car_x=None, ready_xy=None):
         """찾은 바구니 '옮김'을 저장해 두고 다음번에 그 자리부터 본다.
-        car_x 가 있으면 (자동차 앞쪽 끝 x, 찾은 몸통) 기록도 쌓는다 (다음번 가늠에 씀, 최근 BASKET_HINT_MAX_POINTS 개)"""
+        - hint_points: (자동차 앞쪽 끝 x, 몸통, 뻗기). 앞쪽 끝을 못 쟀으면 x 는 None 으로 넣는다
+          (가운데값 첫 자리는 몸통·뻗기만 쓰므로 계속 쌓여야 한다. 2026-11-17: 새 화면에서 앞쪽 끝이 그리퍼 네모에 가려
+           못 재는 판이 생겨, 그동안 기록이 안 쌓였다)
+        - ready_points: (대기 자세 화면의 바구니 x, y, 몸통, 뻗기). ready_xy 가 있을 때만 (READY_BASKET_START)"""
         setting = load_camera_setting(cfg.BASKET_TARGET)
         if setting is not None:
             setting["last_shift"] = [float(shift[0]), float(shift[1])]
-            if car_x is not None:
-                points = setting.get("hint_points") or []
-                points.append([float(car_x), float(shift[0])])
-                setting["hint_points"] = points[-cfg.BASKET_HINT_MAX_POINTS:]
-                print(f"[arm] 자동차 위치 기록: 앞쪽 끝 x {car_x:.0f}px → 몸통 {shift[0]:+.0f} "
-                      f"(기록 {len(setting['hint_points'])}개)")
+            points = setting.get("hint_points") or []
+            points.append([None if car_x is None else float(car_x), float(shift[0]), float(shift[1])])
+            setting["hint_points"] = points[-cfg.BASKET_HINT_MAX_POINTS:]
+            x_txt = "못 잼" if car_x is None else f"{car_x:.0f}px"
+            print(f"[arm] 바구니 자리 기록: 앞쪽 끝 x {x_txt} → 몸통 {shift[0]:+.0f} (기록 {len(setting['hint_points'])}개)")
+            if ready_xy is not None:
+                rp = setting.get("ready_points") or []
+                rp.append([float(ready_xy[0]), float(ready_xy[1]), float(shift[0]), float(shift[1])])
+                setting["ready_points"] = rp[-cfg.READY_POINTS_MAX:]
+                print(f"[arm] 대기 자세 바구니 기록: 화면 ({ready_xy[0]:.0f}, {ready_xy[1]:.0f})px → "
+                      f"몸통 {shift[0]:+.0f}, 뻗기 {shift[1] * 100:+.1f}cm (기록 {len(setting['ready_points'])}개)")
             save_camera_setting(cfg.BASKET_TARGET, setting)
 
     # ── 1.4 공 집기·넣기 ─────────────────────────────────────────────
@@ -745,6 +863,7 @@ class Arm:
             seen_before = self.eye.ball_area(color)
         ball_shift = None
         if cfg.USE_CAMERA_FOR_BALLS:
+            self._look_from = None                 # 공 위는 바구니와 다른 자세 → 어디서 왔는지 모름 (유격 대책)
             ball_shift = self.center_on(color)
         if ball_shift is None:
             ball_shift = NO_SHIFT
