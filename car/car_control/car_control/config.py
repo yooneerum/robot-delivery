@@ -836,7 +836,10 @@ PARK_ALIGN_KEEP_SEC = 0.5      # 마지막 측정이 이보다 오래되면 조�
 #   제자리 87° 회전이 끝나면 그 자리에서 PARK_ALIGN 과 같은 방법(횡단보도 줄이 화면에서 수평이 되게)으로 제자리에서만 돌려 맞춤.
 #   줄이 SIGN_ALIGN_WAIT_SEC 안에 안 보이거나, SIGN_ALIGN_MAX_SEC 가 지나거나, 무감대 안에 SIGN_ALIGN_SETTLE_SEC 머물면 끝 → 주행.
 #   SIGN_ALIGN_MAX_DEG 보다 크게 기운 값은 잘못 잰 것으로 보고 안 씀. 반대로 돌면 PARK_ALIGN_SIGN −1 (주차 다가가기와 같은 부호). TODO: 실기 확인
-SIGN_ALIGN_CROSSWALK = True
+# 2026-11-17 14:52 주행 (사용자): 우회전 표지판 회전 뒤 교차로에서 잠깐 멈칫 → 원인이 이 정렬.
+#   11-16 21:13 ~ 11-17 14:52 주행 기록 8번 모두 '횡단보도 줄이 안 보임' 으로 0.6초 서 있다 출발 (한 번도 각도를 안 맞춤).
+#   회전이 끝난 자리에서는 횡단보도가 화면 맨 아래(y ≥ 0.75)라 줄 찾는 영역(CW_ROI, 주차용 y≈0.56)에 안 들어옴 → False (동작 차이는 0.6초 정지가 없어지는 것뿐)
+SIGN_ALIGN_CROSSWALK = False
 SIGN_ALIGN_WAIT_SEC = 0.6
 SIGN_ALIGN_MAX_SEC = 1.5
 SIGN_ALIGN_SETTLE_SEC = 0.3
