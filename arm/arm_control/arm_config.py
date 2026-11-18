@@ -313,6 +313,11 @@ BASKET_START_MEDIAN_POINTS = 10      # 최근 이만큼의 기록으로 가운�
 READY_BASKET_START = True
 READY_FIT_MIN_POINTS = 4             # 이만큼 모이면 계산을 쓴다 (3개면 식이 딱 맞아 버려서 잡음에 약함)
 READY_POINTS_MAX = 30                # 최근 기록만 쓴다
+# 2026-11-17 밤 (#126 태연님 제안, 연주 요청): 기록할 때 맞추기 끝의 남은 오차(최대 60px ≈ 뻗기 2cm)를 비율로 되돌려
+#   '바구니가 정확히 가운데 오는 자리'를 저장한다. 팔이 실제로 공을 넣는 자리는 그대로. False 면 예전과 같음
+READY_RECORD_FIX = True
+READY_FIX_MAX_BASE = 50              # 고칠 양이 이보다 크면 비율이 이상한 것으로 보고 안 고침 (60px ≈ 몸통 34칸)
+READY_FIX_MAX_REACH_M = 0.03         # 〃 뻗기 (60px ≈ 2cm)
 READY_MEASURE_SEC = 0.6              # 대기 자세에서 바구니 자리를 재는 최대 시간 (자동차가 미끄러지는 동안 기다림)
 READY_STABLE_PX = 15                 # 앞번 잰 값과 이만큼 안이면 '멈췄다'고 보고 그 값을 쓴다
 READY_FIT_MAX_JUMP = 150             # 계산한 몸통이 가운데값과 이만큼(원시값) 넘게 다르면 이상한 값으로 보고 안 씀
