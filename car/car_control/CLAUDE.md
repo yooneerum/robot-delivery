@@ -225,7 +225,7 @@ ros2 launch car_control car_control.launch.py video:=true
 - `feature/C-onnx-default` (PR #128): launch 기본값 `onnx` true (PR #116 에 넣으려다 push 전에 합쳐져 따로 올림), 이어서 `signs`·`led` 도 true (사용자, `video` 는 기본 꺼짐 유지) → 인자 없이 `ros2 launch car_control car_control.launch.py` 로 주행, 화면을 보려면 `video:=true`. 끄려면 각각 `:=false`
 
 ### 2026-11-18
-- `feature/C-load-side-shift` (main 에서): 상차 뒤 우회전 때 왼쪽 황색선을 놓치고 오른쪽으로 꺾음 → 상차 끝나 출발할 때 먼저 오른쪽 5cm 옆이동 (`LOAD_SHIFT_M` 0.05, 0.2 m/s), 그 뒤는 그대로 (사용자 결정, 실기 미시험). 성완님 `status_node` 가 이 옆이동을 주차로 볼 수 있음 (오른쪽 옆이동 0.3초 → 주차 멜로디 1회) → 성완님 확인 필요
+- `feature/C-load-side-shift` (main 에서): 상차 뒤 우회전 때 왼쪽 황색선을 놓치고 오른쪽으로 꺾음 → 상차 끝나 출발할 때 먼저 오른쪽 5cm 옆이동 (`LOAD_SHIFT_M` 0.05, 0.2 m/s), 상차 뒤 직진 `ARROW_LEAD_AFTER_LOAD_M` 0.68 → 0.63 (사용자 결정, 실기 미시험). 성완님 `status_node` 가 이 옆이동을 주차로 볼 수 있음 (오른쪽 옆이동 0.3초 → 주차 멜로디 1회) → 성완님 확인 필요
 
 자세한 현재 상태(환경, 원본 분석, 구현 내용, 실기 결과, 할 일, 커밋 기록)는 **`PROGRESS.md`** 에 있다. 작업을 시작할 때 먼저 읽는다.
 
