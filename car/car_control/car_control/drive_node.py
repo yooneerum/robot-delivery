@@ -699,11 +699,19 @@ class DriveNode(Node):
         self.loaded_done = True
         self.stopped_pub.publish(Bool(data=False))
         self.set_state(DRIVE)
+        # 2026-11-18 (사용자 결정): 상차 뒤 우회전에서 왼쪽 황색선을 놓침 → 출발 전에 먼저 오른쪽으로 LOAD_SHIFT_M 옆이동
+        shift = []
+        if C.LOAD_SHIFT_M > 0:
+            shift = [Step(0.0, -abs(C.LOAD_SHIFT_SPEED), 0.0, 'y', C.LOAD_SHIFT_M)]
+            self.get_logger().warn(f'상차 끝 → 먼저 오른쪽으로 {C.LOAD_SHIFT_M * 100:.0f}cm 옆이동')
         pending, self.arrow_pending = self.arrow_pending, None
         if pending is not None and time.monotonic() - pending[0] <= C.ARROW_PENDING_SEC:
             self.get_logger().warn(f'상차 중 받은 바닥 화살표 {pending[1]} → 출발하며 적용')
             self.sign_last_time['arrow:' + pending[1]] = time.monotonic()   # 곧 다시 오는 같은 화살표로 두 번 켜지 않게
-            self.apply_arrow(pending[1], maneuver=C.ARROW_MANEUVER_AFTER_LOAD, lead_m=self.after_load_lead())
+            self.apply_arrow(pending[1], maneuver=C.ARROW_MANEUVER_AFTER_LOAD, lead_m=self.after_load_lead(),
+                             pre_steps=shift)
+        elif shift:
+            self.start_maneuver(shift, kind='LOAD_SHIFT')
 
     def after_load_lead(self):
         """상차 뒤 바닥 화살표 직진 거리: 상차 중 본 화살표 상자 b 로 상차 자리 차이를 보정 (2026-11-17, ARROW_AFTER_LOAD_*)."""
@@ -1204,7 +1212,9 @@ class DriveNode(Node):
             return
         self.apply_arrow(arrow)
 
-    def apply_arrow(self, arrow, maneuver=None, lead_m=None):
+    def apply_arrow(self, arrow, maneuver=None, lead_m=None, pre_steps=None):
+        """pre_steps: 화살표 동작 앞에 먼저 할 단계 (상차 직후 옆이동, 2026-11-18)."""
+        pre_steps = list(pre_steps or [])
         # 규정 7: 노란 LED 점멸(D) → 그 방향으로 주행
         # D 의 인식은 화살표를 지나기 몇 초 전에 보내므로, LED 는 바로 켜고
         # ARROW_LEAD_M 만큼 직진한 뒤 회전한다 (점멸 → 회전 순서도 함께 지켜짐)
@@ -1224,6 +1234,9 @@ class DriveNode(Node):
         if not maneuver:
             # 2026-11-11 16:24 뒤 (사용자 결정): 회전은 차선 추종이 노란 선 커브를 따라 부드럽게 함 (15:02·15:20 처럼).
             # 여기서는 그 방향 노란 LED 만 켜고 ARROW_LED_M 간 뒤 끔 (규정 7: 인식 → 점멸 → 그 방향 주행)
+            if pre_steps:
+                # 옆이동 먼저 (start_maneuver 가 화살표 점멸 거리를 지우므로 아래 점멸 설정보다 앞에서)
+                self.start_maneuver(pre_steps, kind='LOAD_SHIFT')
             self.clear_curve_led()        # 커브 깜빡이가 TURN OFF 를 보내 화살표 점멸을 끄지 않게
             self.send_led(led)
             self.arrow_led_off_odom = self.odom_m + C.ARROW_LED_M
@@ -1248,7 +1261,7 @@ class DriveNode(Node):
         self.get_logger().warn(f'바닥 화살표 {arrow} → {lead:.2f}m 직진(화살표 위) 후 제자리 '
                                f'{C.ARROW_SPIN_ANGLE * 57.3:.0f}° 회전 (달리던 속도 {v_now:.2f})')
         self.clear_curve_led()
-        self.start_maneuver(self.straight_then_spin(lead, sign, C.ARROW_SPIN_ANGLE), led=led,
+        self.start_maneuver(pre_steps + self.straight_then_spin(lead, sign, C.ARROW_SPIN_ANGLE), led=led,
                             no_left_after_m=C.AFTER_RIGHT_NO_LEFT_M if sign < 0 else 0.0, kind='ARROW')
 
     @staticmethod
