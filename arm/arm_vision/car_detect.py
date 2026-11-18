@@ -327,6 +327,7 @@ class CarDetector:
         self._start_frame = None    # '자동차 같음'이 처음 시작된 사진 (도착 기록용)
         self._next_big_note = 0.0
         self._next_left_note = 0.0  # '앞쪽 끝 너무 왼쪽' 글을 다음에 찍을 수 있는 시각
+        self._next_entry_note = 0.0 # '오른쪽 입구로 들어온 걸 못 봄' 글을 다음에 찍을 수 있는 시각
         self._ghost_until = None    # 이 시각까지만 잔상 지우기 (learn() 에서 정함)
         self._stuck_x = None        # car? 동안 앞쪽 끝 기준 위치 (안 움직이면 잔상)
         self._seen_right = False    # 이번 car? 동안 앞쪽 끝이 STOP_LINE_MIN_X 이상(오른쪽)에 한 번이라도 있었는지
@@ -459,6 +460,13 @@ class CarDetector:
             self.entered = True
         self.right_empty = self.right_ratio < ENTRY_MIN_RIGHT
         if ENTRY_CHECK and not self.entered and self.since is None and not self.arrived:
+            # 2026-11-18 추가: 여기서 막힐 때 기록이 없어서, 자동차가 왔는데 입구를 놓친 건지 알 수 없었다 → 글만 남긴다 (동작은 그대로)
+            #   사람·그림자 크기(상한 초과)는 바로 아래 '사람·그림자로 보고 무시' 글이 따로 찍히므로 여기서는 뺀다
+            not_too_big = CAR_SHAPE_MAX is None or car <= CAR_SHAPE_MAX
+            if car_like and not_too_big and now >= self._next_entry_note:
+                print(f"[car_detect] 자동차 모습 {car:.0%} 인데 오른쪽 입구로 들어온 걸 못 봄 → 도착으로 안 봄 "
+                      f"(오른쪽 입구 {self.right_ratio:.0%}, 전체 변화 {ratio:.0%}, 밝기 보정 x{self.gain:.2f}, 앞쪽 끝 {self.front_x}px)", flush=True)
+                self._next_entry_note = now + 2.0    # 같은 글을 2초에 한 번만
             car_like = False
         # 사람 거르기: 자동차보다 큰 변화(사람·그림자)는 자동차로 세지 않는다 (도착 판단에만. 떠났는지 볼 때는 안 씀)
         too_big = CAR_SHAPE_MAX is not None and car > CAR_SHAPE_MAX and not self.arrived
