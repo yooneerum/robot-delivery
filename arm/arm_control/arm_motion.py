@@ -367,6 +367,9 @@ class Arm:
         stuck = 0                                   # 한계에 걸린 채 오차가 줄지 않은 횟수
         best = None                                 # 가장 가까웠던 (오차 크기, 옮김)
         self.center_best = None                     # 못 맞췄을 때 다시 시작할 '가장 가까웠던 자리' (locate_basket 이 씀)
+        # 맞추기를 끝낸 순간 남은 화면 오차와 그때 쓴 비율 (대기 자세 기록 보정용, #126). 끝내지 못하면 None
+        self.center_last_err = None
+        self.center_last_J = None
         # 바구니를 한 번 '상자'로 찾으면 이 맞추기가 끝날 때까지 상자 기준만 쓴다
         # (2026-11-10 실기: 중간에 '공 가운데'로 바뀌면 목표가 50~100px 달라져 왔다 갔다 하거나 22~29px 에서 멈췄다)
         box_locked = False
@@ -445,6 +448,7 @@ class Arm:
             close_enough = not untrusted and np.abs(err).max() <= cfg.CENTER_ACCEPT_PX
             if step == 1 and not at_edge and np.abs(err).max() <= cfg.CENTER_ACCEPT_PX:
                 print(f"[arm] 첫 화면에서 이미 가깝습니다 (오차 {np.abs(err).max():.0f}px ≤ {cfg.CENTER_ACCEPT_PX}px) → 바로 씁니다")
+                self.center_last_err, self.center_last_J = err.copy(), J.copy()   # 기록 보정용 (#126)
                 return float(shift[0]), float(shift[1])
 
             # 이미 쓸 만한 자리(CENTER_ACCEPT_PX 안)를 찾았는데 이번에 더 가까워지지 않았으면 그 자리를 쓴다
@@ -472,6 +476,7 @@ class Arm:
                               f"(기준과 차이 {diff:.0%})")
                     else:
                         print(f"[arm] 고친 보정 비율이 기준과 {diff:.0%} 달라서 저장하지 않습니다 (흔들린 화면 때문일 수 있음)")
+                self.center_last_err, self.center_last_J = err.copy(), J.copy()   # 기록 보정용 (#126)
                 return float(shift[0]), float(shift[1])
 
             # ③ 기본 횟수(CENTER_MAX_STEPS)를 다 썼으면, 오차가 줄어드는 중일 때만 더 맞춘다
@@ -708,10 +713,24 @@ class Arm:
             print(f"[arm] 바구니 자리 기록: 앞쪽 끝 x {x_txt} → 몸통 {shift[0]:+.0f} (기록 {len(setting['hint_points'])}개)")
             if ready_xy is not None:
                 rp = setting.get("ready_points") or []
-                rp.append([float(ready_xy[0]), float(ready_xy[1]), float(shift[0]), float(shift[1])])
+                # 기록 보정 (#126, 태연님 제안): 맞추기는 오차가 CENTER_ACCEPT_PX(60px ≈ 뻗기 2cm) 안이면 끝내므로,
+                #   그 팔 자리를 그대로 '정답'으로 쓰면 기록에 최대 2cm 오차가 섞인다 (#125 예측 오차 평균 1.7cm 와 같은 크기)
+                #   → 남은 오차를 비율로 되돌려 '바구니가 정확히 가운데 오는 자리'를 기록한다 (팔이 넣는 자리는 그대로)
+                fixed = np.array(shift, dtype=float)
+                err = getattr(self, "center_last_err", None)
+                J = getattr(self, "center_last_J", None)
+                if cfg.READY_RECORD_FIX and err is not None and J is not None:
+                    fix = np.linalg.solve(J, -err)                 # 남은 오차를 없애는 만큼 (맞추기와 같은 식)
+                    if abs(fix[0]) <= cfg.READY_FIX_MAX_BASE and abs(fix[1]) <= cfg.READY_FIX_MAX_REACH_M:
+                        fixed = fixed + fix
+                        print(f"[arm] 기록 보정: 남은 오차 ({err[0]:+.0f}, {err[1]:+.0f})px → "
+                              f"몸통 {fix[0]:+.0f}, 뻗기 {fix[1] * 100:+.1f}cm 더해 저장")
+                    else:
+                        print(f"[arm] 기록 보정 안 함: 고칠 양이 너무 큼 (몸통 {fix[0]:+.0f}, 뻗기 {fix[1] * 100:+.1f}cm)")
+                rp.append([float(ready_xy[0]), float(ready_xy[1]), float(fixed[0]), float(fixed[1])])
                 setting["ready_points"] = rp[-cfg.READY_POINTS_MAX:]
                 print(f"[arm] 대기 자세 바구니 기록: 화면 ({ready_xy[0]:.0f}, {ready_xy[1]:.0f})px → "
-                      f"몸통 {shift[0]:+.0f}, 뻗기 {shift[1] * 100:+.1f}cm (기록 {len(setting['ready_points'])}개)")
+                      f"몸통 {fixed[0]:+.0f}, 뻗기 {fixed[1] * 100:+.1f}cm (기록 {len(setting['ready_points'])}개)")
             save_camera_setting(cfg.BASKET_TARGET, setting)
 
     # ── 1.4 공 집기·넣기 ─────────────────────────────────────────────
